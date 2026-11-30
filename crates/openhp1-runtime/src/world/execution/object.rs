@@ -315,7 +315,7 @@ impl ScriptRuntime {
         let duration = if format.eq_ignore_ascii_case("wav") {
             wav_duration(data)
         } else if format.eq_ignore_ascii_case("mp2") {
-            mpeg_layer_two_duration(data)
+            mpeg_duration(data)
         } else {
             Err(format!(
                 "GetSoundDuration does not support {format} sound data"

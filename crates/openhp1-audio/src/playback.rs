@@ -301,6 +301,27 @@ mod tests {
     }
 
     #[test]
+    fn decodes_mpeg_layer_one_for_playback() {
+        // MPEG-1 Layer I, 64 kbps, 44.1 kHz, mono, as in localized dialogue.
+        // Zeroed frame bodies allocate no subband bits and decode to silence.
+        const FRAME_SIZE: usize = (12 * 64_000 / 44_100) * 4;
+        const FRAMES: usize = 8;
+        let mut data = vec![0; FRAME_SIZE * FRAMES];
+        for frame in data.chunks_exact_mut(FRAME_SIZE) {
+            frame[..4].copy_from_slice(&0xffff_20c0_u32.to_be_bytes());
+        }
+        let clip = AudioClip {
+            format: Arc::from("mp2"),
+            data: Arc::from(data),
+            looping: false,
+        };
+
+        let decoded = decoder(&clip).unwrap();
+        assert_eq!(decoded.sample_rate, 44_100);
+        assert!(decoded.num_frames() > 0);
+    }
+
+    #[test]
     fn converts_linear_volume_to_decibels() {
         assert_eq!(linear_volume(0.0), Decibels::SILENCE);
         assert_eq!(linear_volume(1.0), Decibels::IDENTITY);

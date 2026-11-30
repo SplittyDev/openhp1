@@ -1160,14 +1160,26 @@ fn wav_duration(data: &[u8]) -> std::result::Result<f32, String> {
     }
 }
 
-fn mpeg_layer_two_duration(data: &[u8]) -> std::result::Result<f32, String> {
-    const MPEG1_BITRATES: [u32; 16] = [
+/// Sums MPEG audio frames for `GetSoundDuration`. HP1 `mp2` sound data uses
+/// Layer II in the English release and Layer I in localized dialogue such as
+/// the Dutch `AllDialog`; both are counted from their frame headers.
+fn mpeg_duration(data: &[u8]) -> std::result::Result<f32, String> {
+    const MPEG1_LAYER_ONE_BITRATES: [u32; 16] = [
+        0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0,
+    ];
+    const MPEG2_LAYER_ONE_BITRATES: [u32; 16] = [
+        0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0,
+    ];
+    const MPEG1_LAYER_TWO_BITRATES: [u32; 16] = [
         0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0,
     ];
-    const MPEG2_BITRATES: [u32; 16] = [
+    const MPEG2_LAYER_TWO_BITRATES: [u32; 16] = [
         0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
     ];
     const SAMPLE_RATES: [u32; 3] = [44_100, 48_000, 32_000];
+    // Layer bits: 3 is Layer I, 2 is Layer II.
+    const LAYER_ONE: u32 = 3;
+    const LAYER_TWO: u32 = 2;
 
     let mut offset = 0;
     let mut duration = 0.0;
@@ -1180,7 +1192,7 @@ fn mpeg_layer_two_duration(data: &[u8]) -> std::result::Result<f32, String> {
         let sample_rate_index = ((header >> 10) & 0x3) as usize;
         if header >> 21 != 0x7ff
             || version == 1
-            || layer != 2
+            || (layer != LAYER_ONE && layer != LAYER_TWO)
             || sample_rate_index == 3
             || bitrate_index == 0
             || bitrate_index == 15
@@ -1188,11 +1200,13 @@ fn mpeg_layer_two_duration(data: &[u8]) -> std::result::Result<f32, String> {
             offset += 1;
             continue;
         }
-        let bitrate = if version == 3 {
-            MPEG1_BITRATES[bitrate_index]
-        } else {
-            MPEG2_BITRATES[bitrate_index]
-        } * 1_000;
+        let bitrates = match (version, layer) {
+            (3, LAYER_ONE) => &MPEG1_LAYER_ONE_BITRATES,
+            (_, LAYER_ONE) => &MPEG2_LAYER_ONE_BITRATES,
+            (3, _) => &MPEG1_LAYER_TWO_BITRATES,
+            _ => &MPEG2_LAYER_TWO_BITRATES,
+        };
+        let bitrate = bitrates[bitrate_index] * 1_000;
         let divisor = match version {
             3 => 1,
             2 => 2,
@@ -1201,17 +1215,21 @@ fn mpeg_layer_two_duration(data: &[u8]) -> std::result::Result<f32, String> {
         };
         let sample_rate = SAMPLE_RATES[sample_rate_index] / divisor;
         let padding = (header >> 9) & 1;
-        let frame_size = (144 * bitrate / sample_rate + padding) as usize;
+        let (frame_size, samples) = if layer == LAYER_ONE {
+            (((12 * bitrate / sample_rate + padding) * 4) as usize, 384.0)
+        } else {
+            ((144 * bitrate / sample_rate + padding) as usize, 1_152.0)
+        };
         if frame_size < 4 || offset + frame_size > data.len() {
             break;
         }
-        duration += 1_152.0 / sample_rate as f32;
+        duration += samples / sample_rate as f32;
         frames += 1;
         offset += frame_size;
     }
     (frames > 0)
         .then_some(duration)
-        .ok_or_else(|| "MP2 sound has no complete Layer II frames".to_owned())
+        .ok_or_else(|| "MP2 sound has no complete Layer I or Layer II frames".to_owned())
 }
 
 #[cfg(test)]
@@ -1436,9 +1454,28 @@ mod tests {
         let mut mp2 = vec![0; frame_size * 2];
         mp2[..4].copy_from_slice(&u32::to_be_bytes(header));
         mp2[frame_size..frame_size + 4].copy_from_slice(&u32::to_be_bytes(header));
-        assert!(
-            (mpeg_layer_two_duration(&mp2).unwrap() - 2.0 * 1_152.0 / 44_100.0).abs()
-                < f32::EPSILON
-        );
+        assert!((mpeg_duration(&mp2).unwrap() - 2.0 * 1_152.0 / 44_100.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn reads_mp2_duration_from_layer_one_frames() {
+        // The Dutch dialogue header 0xFFFF20C0: MPEG-1 Layer I, 64 kbps,
+        // 44.1 kHz, mono, no CRC.
+        let header = 0xffff_20c0_u32;
+        let frame_size = 12 * 64_000 / 44_100 * 4;
+        let padded = 0xffff_22c0_u32;
+        let padded_size = (12 * 64_000 / 44_100 + 1) * 4;
+        let mut mp1 = vec![0; frame_size + padded_size];
+        mp1[..4].copy_from_slice(&u32::to_be_bytes(header));
+        mp1[frame_size..frame_size + 4].copy_from_slice(&u32::to_be_bytes(padded));
+        assert!((mpeg_duration(&mp1).unwrap() - 2.0 * 384.0 / 44_100.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn rejects_mp2_data_without_layer_one_or_two_frames() {
+        let layer_three = (0x7ff << 21) | (3 << 19) | (1 << 17) | (1 << 16) | (9 << 12);
+        let mut mp3 = vec![0; 512];
+        mp3[..4].copy_from_slice(&u32::to_be_bytes(layer_three));
+        assert!(mpeg_duration(&mp3).is_err());
     }
 }

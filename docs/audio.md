@@ -11,8 +11,13 @@ policy rather than duplicating it in the renderer.
 
 Both export classes serialize tagged properties followed by a format name, a
 lazy-array offset in newer packages, a compact data size, and the embedded
-audio bytes. HP1 `Sound` exports contain WAV or MPEG Layer II data; all 91
-locally scanned `Music` packages also contain MPEG Layer II data.
+audio bytes. HP1 `Sound` exports contain WAV or MPEG data tagged `mp2`; all 91
+locally scanned `Music` packages contain MPEG Layer II data. The English
+`AllDialog` package uses Layer II, while the Dutch retail `AllDialog.dut_uax`
+dialogue reports MPEG-1 Layer I frames (header `0xFFFF20C0`: 64 kbps, 44.1 kHz,
+mono) under the same `mp2` format name, so playback enables both Kira's `mp1`
+and `mp2` decoders. The Dutch observation comes from a user report and has not
+yet been verified against a local Dutch corpus.
 Version 70 and newer `Sound` exports append the native looping flag. Looping
 samples repeat their full embedded stream and remain live until `StopSound`.
 

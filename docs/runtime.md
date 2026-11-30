@@ -816,8 +816,10 @@ fire direction and updates its `bestAim` and `bestDist` output parameters.
 English `.int` file and returns an empty string when no entry is available.
 Native class imports without serialized class exports remain opaque class
 handles so `DynamicLoadObject` can resolve qualified resources such as sounds.
-`GetSoundDuration` reads embedded WAV metadata or sums MPEG Layer II frames for
-dialogue timing without requiring audio playback.
+`GetSoundDuration` reads embedded WAV metadata or sums MPEG Layer I and Layer
+II frames for dialogue timing without requiring audio playback. Layer I frames
+hold 384 samples and span `(12 * bitrate / rate + padding) * 4` bytes; Layer II
+frames hold 1152 samples and span `144 * bitrate / rate + padding` bytes.
 `Pawn.FindStairRotation` samples the current and forward floor through the
 walking collision path. It selects `5400` for a rising forward floor and
 `-5000` for a falling one, otherwise neutral. Delta times above `0.33` return
