@@ -820,6 +820,8 @@ handles so `DynamicLoadObject` can resolve qualified resources such as sounds.
 II frames for dialogue timing without requiring audio playback. Layer I frames
 hold 384 samples and span `(12 * bitrate / rate + padding) * 4` bytes; Layer II
 frames hold 1152 samples and span `144 * bitrate / rate + padding` bytes.
+Kira's decoded length is up to one frame shorter than the summed frame
+durations for both layers; which length the original engine used is unverified.
 `Pawn.FindStairRotation` samples the current and forward floor through the
 walking collision path. It selects `5400` for a rising forward floor and
 `-5000` for a falling one, otherwise neutral. Delta times above `0.33` return

@@ -14,10 +14,12 @@ lazy-array offset in newer packages, a compact data size, and the embedded
 audio bytes. HP1 `Sound` exports contain WAV or MPEG data tagged `mp2`; all 91
 locally scanned `Music` packages contain MPEG Layer II data. The English
 `AllDialog` package uses Layer II, while the Dutch retail `AllDialog.dut_uax`
-dialogue reports MPEG-1 Layer I frames (header `0xFFFF20C0`: 64 kbps, 44.1 kHz,
-mono) under the same `mp2` format name, so playback enables both Kira's `mp1`
-and `mp2` decoders. The Dutch observation comes from a user report and has not
-yet been verified against a local Dutch corpus.
+mixes Layer II clips with MPEG-1 Layer I clips (header `0xFFFF20C0`: 64 kbps,
+44.1 kHz, mono) under the same `mp2` format name, so playback enables both
+Kira's `mp1` and `mp2` decoders. The retail disc stores each language's
+`Default.ini`, localization files, `AllDialog.*_uax`, and `MenuArt.*_utx` in
+numbered `0`/`1`/`2` folders (English, French, Dutch) that the installer copies
+into the installed `System`, `Sounds`, and `Textures` directories.
 Version 70 and newer `Sound` exports append the native looping flag. Looping
 samples repeat their full embedded stream and remain live until `StopSound`.
 
