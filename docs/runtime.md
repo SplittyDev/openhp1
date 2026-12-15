@@ -814,7 +814,10 @@ Script `Name` comparisons treat a missing object/name value as UE's canonical
 `MetaCast` returns a class object only when it is the requested class or derives
 from it; non-class and incompatible objects become `None`.
 Numeric natives interpret a null-context scalar result as the typed zero value
-that UE writes into the expression result buffer.
+that UE writes into the expression result buffer. Mixed-type natives zero each
+argument by its declared parameter type, so HP2's
+`Spider.getNewDirection` reads `vToMarker * currentMarker.CollisionRadius`
+with no `currentMarker` as a zero vector.
 Assignments likewise preserve the destination type when a null context zeroes
 a 12-byte `Vector` or `Rotator` result.
 Shipped `Core.dll::execContext` (`0x10102ae0` -> `0x10133510`) reads the encoded

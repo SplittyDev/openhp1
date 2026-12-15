@@ -12825,3 +12825,15 @@ fn rotator_comparison_and_normalize_match_core() {
         Some(Value::Rotator([-0x8000, 0x7fff, 5]))
     );
 }
+
+#[test]
+fn null_context_vector_operands_read_as_typed_zeros() {
+    assert_eq!(
+        scalar_native(0xd4, &[Value::Vector([1.0, 2.0, 3.0]), Value::None]),
+        Ok(Value::Vector([0.0; 3]))
+    );
+    assert_eq!(
+        scalar_native(0x13c, &[Value::None, Value::Rotator([1, 2, 3])]),
+        Ok(Value::Rotator([1, 2, 3]))
+    );
+}

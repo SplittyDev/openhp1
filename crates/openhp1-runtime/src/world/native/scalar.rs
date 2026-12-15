@@ -185,23 +185,20 @@ pub(in crate::world) fn scalar_native(
 ) -> std::result::Result<Value, String> {
     let native = ScalarNative::try_from(index)
         .map_err(|()| format!("native {index:#05x} is not implemented"))?;
-    let normalized = null_scalar_value(native).and_then(|zero| {
-        arguments
-            .iter()
-            .any(|value| matches!(value, Value::None))
-            .then(|| {
-                arguments
-                    .iter()
-                    .map(|value| {
-                        if matches!(value, Value::None) {
-                            zero.clone()
-                        } else {
-                            value.clone()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
-    });
+    let normalized = arguments
+        .iter()
+        .any(|value| matches!(value, Value::None))
+        .then(|| {
+            arguments
+                .iter()
+                .enumerate()
+                .map(|(index, value)| match value {
+                    Value::None => null_argument_value(native, index),
+                    value => Some(value.clone()),
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .flatten();
     let arguments = normalized.as_deref().unwrap_or(arguments);
     if matches!(native, ScalarNative::FMin | ScalarNative::FMax) {
         let [Value::Float(left), Value::Float(right)] = arguments else {
@@ -538,6 +535,40 @@ pub(in crate::world) fn scalar_native(
             ));
         }
     })
+}
+
+/// The zero a null-context argument reads as: `execContext` zero-fills the
+/// parameter's bytes, which the native interprets as its declared type.
+fn null_argument_value(native: ScalarNative, index: usize) -> Option<Value> {
+    const VECTOR: Value = Value::Vector([0.0; 3]);
+    const ROTATOR: Value = Value::Rotator([0; 3]);
+    const FLOAT: Value = Value::Float(0.0);
+    let parameters: &[Value] = match native {
+        ScalarNative::Subtract_PreVector | ScalarNative::VSize | ScalarNative::Normal => &[VECTOR],
+        ScalarNative::Multiply_VectorFloat | ScalarNative::Divide_VectorFloat => &[VECTOR, FLOAT],
+        ScalarNative::Multiply_FloatVector => &[FLOAT, VECTOR],
+        ScalarNative::Multiply_VectorVector
+        | ScalarNative::Add_VectorVector
+        | ScalarNative::Subtract_VectorVector
+        | ScalarNative::EqualEqual_VectorVector
+        | ScalarNative::NotEqual_VectorVector
+        | ScalarNative::Dot_VectorVector
+        | ScalarNative::Cross_VectorVector
+        | ScalarNative::MirrorVectorByNormal => &[VECTOR, VECTOR],
+        ScalarNative::LessLess_VectorRotator | ScalarNative::GreaterGreater_VectorRotator => {
+            &[VECTOR, ROTATOR]
+        }
+        ScalarNative::EqualEqual_RotatorRotator
+        | ScalarNative::NotEqual_RotatorRotator
+        | ScalarNative::Add_RotatorRotator
+        | ScalarNative::Subtract_RotatorRotator => &[ROTATOR, ROTATOR],
+        ScalarNative::Multiply_RotatorFloat | ScalarNative::Divide_RotatorFloat => {
+            &[ROTATOR, FLOAT]
+        }
+        ScalarNative::Multiply_FloatRotator => &[FLOAT, ROTATOR],
+        _ => return null_scalar_value(native),
+    };
+    parameters.get(index).cloned()
 }
 
 fn null_scalar_value(native: ScalarNative) -> Option<Value> {
