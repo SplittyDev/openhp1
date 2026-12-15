@@ -299,19 +299,21 @@ impl ScriptRuntime {
         };
         let object = self.object_for_handle(handle)?;
         let object = self.resolved_object(&object)?;
-        let mut reader = object.package.export_reader(object.export_index)?;
-        while reader.next_property()?.is_some() {}
-        let format = reader.read_name_index("sound format")?;
-        let format = object.package.summary().name(format);
-        if object.package.summary().header.version >= 63 {
-            reader.read_u32()?;
+        let clip = openhp1_audio::AudioClip::decode(&object.package, object.export_index).map_err(
+            |error| DispatchError::UnresolvedObject {
+                message: error.to_string(),
+            },
+        )?;
+        // Engine.dll's USound::GetDuration returns the serialized Duration and
+        // computes it from the sample data only while it is below zero. HP1
+        // sounds serialize no duration.
+        if let Some(header) = clip.header()
+            && header.duration >= 0.0
+        {
+            return Ok(header.duration);
         }
-        let size = usize::try_from(reader.read_compact_index()?).map_err(|_| {
-            DispatchError::UnresolvedObject {
-                message: "sound data size is negative".to_owned(),
-            }
-        })?;
-        let data = reader.read_bytes(size)?;
+        let format = clip.format();
+        let data = clip.data();
         let duration = if format.eq_ignore_ascii_case("wav") {
             wav_duration(data)
         } else if format.eq_ignore_ascii_case("mp2") {
