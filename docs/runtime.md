@@ -768,6 +768,17 @@ frame. This debug fast-forward preserves event ordering and latent callbacks
 rather than jumping runtime state; held movement/casting input repeats while
 one-shot jump and mouse input do not.
 
+The shell resolves movement keys from the active user configuration's
+`[Engine.Input]` section as `UInput::Exec` does: a key's `|`-separated commands
+run `Axis <name> Speed=<value>` directly or through the first alias with that
+name, and each held key adds `Speed * 20` to `aBaseX`, `aBaseY`, or `aStrafe`.
+HP2's `DefUser.ini` binds `A`/`D` to `StrafeLeft`/`StrafeRight` and the arrow
+keys to `RotLeft`/`RotRight` (`aBaseX` speed 200) without strafing, while HP1
+binds `Left`/`Right` to `RotLeft | StrafeLeft` and leaves `W`, `S`, and `D`
+unbound. A letter key whose binding has no movement axis keeps the shell's
+convenience copy of the matching arrow key, which preserves HP1's WASD. The
+shell re-reads the bindings when play regains input after a menu.
+
 The `` ` `` key toggles a resizable developer console pinned to the bottom of
 the game window. While it is open, egui receives keyboard and mouse input and
 game input remains released. Its vertically scrollable, wrapping output and

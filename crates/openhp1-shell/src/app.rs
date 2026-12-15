@@ -36,6 +36,7 @@ use self::{
     audio_device::{AudioDevice, audio_settings},
     console::DeveloperConsole,
     graphics_settings::window_size,
+    key_axes::KeyAxes,
     presentation::Presentation,
 };
 pub use self::{
@@ -52,6 +53,7 @@ mod console;
 mod gameplay_settings;
 mod graphics_settings;
 mod input_key;
+mod key_axes;
 mod presentation;
 
 const ROTATOR_RADIANS: f32 = TAU / 65_536.0;
@@ -427,6 +429,7 @@ struct InputState {
     space_release_requested: bool,
     jump_requested: bool,
     captured: bool,
+    key_axes: KeyAxes,
 }
 
 impl InputState {
@@ -501,18 +504,15 @@ impl InputState {
         let pressed = |keys: &HashSet<KeyCode>, choices: &[KeyCode]| {
             choices.iter().any(|key| keys.contains(key)) as u8 as f32
         };
-        let forward = pressed(&self.keys, &[KeyCode::KeyW, KeyCode::ArrowUp]);
-        let backward = pressed(&self.keys, &[KeyCode::KeyS, KeyCode::ArrowDown]);
-        let left = pressed(&self.keys, &[KeyCode::KeyA, KeyCode::ArrowLeft]);
-        let right = pressed(&self.keys, &[KeyCode::KeyD, KeyCode::ArrowRight]);
+        let movement = self.key_axes.held(|key| self.keys.contains(&key));
         let broom_pitch_up = pressed(&self.keys, &[KeyCode::KeyW, KeyCode::ArrowUp]) != 0.0;
         let broom_pitch_down = pressed(&self.keys, &[KeyCode::KeyS, KeyCode::ArrowDown]) != 0.0;
         let casting =
             self.cast_mouse || pressed(&self.keys, &[KeyCode::AltLeft, KeyCode::AltRight]) != 0.0;
         let input = PlayerInput {
-            base_x: (right - left) * 3_000.0,
-            base_y: forward * 6_000.0 - backward * 3_000.0,
-            strafe: (right - left) * 6_000.0,
+            base_x: movement.base_x,
+            base_y: movement.base_y,
+            strafe: movement.strafe,
             mouse_x: mouse_axis(self.mouse_delta.0, delta_time, 6.0),
             mouse_y: mouse_axis(-self.mouse_delta.1, delta_time, 6.0),
             alt_fire: casting,
@@ -880,7 +880,7 @@ impl Graphics {
                 },
             },
         )?;
-        Ok(Self {
+        let mut graphics = Self {
             window,
             surface,
             device,
@@ -920,7 +920,9 @@ impl Graphics {
             graphics_settings,
             display_settings,
             screen_flash: player_view.flash_fog,
-        })
+        };
+        graphics.refresh_key_axes();
+        Ok(graphics)
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -939,7 +941,14 @@ impl Graphics {
         self.input.set_mouse_button(button, state);
     }
 
+    /// Re-reads the movement key bindings, which menus may have changed.
+    fn refresh_key_axes(&mut self) {
+        self.input.key_axes =
+            KeyAxes::from_config(|key| self.console.config_value("User", "Engine.Input", key));
+    }
+
     fn capture_input(&mut self) {
+        self.refresh_key_axes();
         let result = self
             .window
             .set_cursor_grab(CursorGrabMode::Locked)
