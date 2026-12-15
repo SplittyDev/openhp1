@@ -1373,3 +1373,51 @@ fn object_constants_resolve_signed_package_references() {
         Value::Object(23)
     );
 }
+
+#[test]
+fn switch_compares_name_indices_with_resolved_names_by_text() {
+    let mut bytes = vec![0x05, 4, 0x00];
+    bytes.extend(7_i32.to_le_bytes());
+    bytes.push(0x0a);
+    let next_case = bytes.len();
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.push(0x21);
+    bytes.extend(5_i32.to_le_bytes());
+    bytes.extend([0x0f, 0x00]);
+    bytes.extend(8_i32.to_le_bytes());
+    bytes.extend([0x2c, 20, 0x06]);
+    let end_jump = bytes.len();
+    bytes.extend(0_u16.to_le_bytes());
+    let default_case = u16::try_from(bytes.len()).unwrap();
+    bytes[next_case..next_case + 2].copy_from_slice(&default_case.to_le_bytes());
+    bytes.push(0x0a);
+    bytes.extend(u16::MAX.to_le_bytes());
+    bytes.extend([0x0f, 0x00]);
+    bytes.extend(8_i32.to_le_bytes());
+    bytes.extend([0x2c, 30]);
+    let end = u16::try_from(bytes.len()).unwrap();
+    bytes[end_jump..end_jump + 2].copy_from_slice(&end.to_le_bytes());
+    bytes.extend([0x04, 0x00]);
+    bytes.extend(8_i32.to_le_bytes());
+    let bytecode = Bytecode {
+        version: 79,
+        raw_len: bytes.len(),
+        bytes,
+        tokens: Vec::new(),
+    };
+    let run = |condition: &str| {
+        let mut frame = Frame::new(&bytecode);
+        frame.set_local(7, Value::NameText(condition.to_owned()));
+        frame
+            .execute_hosted(|request| match request {
+                FrameRequest::NameToString {
+                    value: Value::Name(5),
+                } => Ok(FrameResponse::Value(Value::String("Walking".to_owned()))),
+                _ => panic!("unexpected frame request"),
+            })
+            .unwrap()
+    };
+
+    assert_eq!(run("walking"), Value::Int(20));
+    assert_eq!(run("Flying"), Value::Int(30));
+}

@@ -156,7 +156,32 @@ impl<'a> Frame<'a> {
                         }
                         let case = self.expression(host)?;
                         let case = self.value(case, host)?;
-                        if switch_values_equal(&condition, &case)? {
+                        // A package-local name index and a resolved name compare
+                        // by text, as UE1's global FName table does.
+                        let mut pair = [condition.clone(), case];
+                        if matches!(
+                            &pair,
+                            [Value::Name(_), Value::NameText(_)]
+                                | [Value::NameText(_), Value::Name(_)]
+                        ) {
+                            for value in &mut pair {
+                                if let Value::Name(_) = value {
+                                    let name = host(
+                                        FrameRequest::NameToString {
+                                            value: value.clone(),
+                                        },
+                                        &mut self.instance,
+                                    )
+                                    .and_then(FrameResponse::into_value)
+                                    .map_err(|message| Error::Context { message })?;
+                                    if let Value::String(name) = name {
+                                        *value = Value::NameText(name);
+                                    }
+                                }
+                            }
+                        }
+                        let [resolved_condition, case] = pair;
+                        if switch_values_equal(&resolved_condition, &case)? {
                             break;
                         }
                         self.jump(usize::from(next))?;
