@@ -12733,3 +12733,71 @@ fn hp2_render_device_and_key_state_natives_follow_engine_state() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn has_anim_answers_from_the_mesh_sequences() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-has-anim-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, class.export_index);
+    let mesh_field = runtime_actor_id(800);
+    runtime.fields.insert(
+        (class_id.clone(), "mesh".to_owned()),
+        Some(mesh_field.clone()),
+    );
+    let mut has_anim = |runtime: &mut ScriptRuntime, mesh: Option<ObjectId>, sequence: &str| {
+        let mut instance = [(mesh_field.clone(), StoredValue::Object(mesh))]
+            .into_iter()
+            .collect::<InstanceState>();
+        runtime.native(
+            0,
+            &class,
+            &package,
+            HAS_ANIM,
+            &[Value::NameText(sequence.to_owned())],
+            &mut instance,
+            &mut Vec::new(),
+            0,
+        )
+    };
+
+    assert_eq!(has_anim(&mut runtime, None, "Walk"), Ok(Value::Bool(false)));
+    let mesh = Some(runtime_actor_id(801));
+    assert!(has_anim(&mut runtime, mesh.clone(), "Walk").is_err());
+    runtime.animation_sequences.insert(
+        0,
+        [(
+            "walk".to_owned(),
+            AnimationSequence {
+                group: String::new(),
+                rate: 1.0,
+                frame_count: 1,
+                notifications: Vec::new(),
+            },
+        )]
+        .into_iter()
+        .collect(),
+    );
+    assert_eq!(
+        has_anim(&mut runtime, mesh.clone(), "Walk"),
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(has_anim(&mut runtime, mesh, "Run"), Ok(Value::Bool(false)));
+
+    fs::remove_dir_all(root).unwrap();
+}

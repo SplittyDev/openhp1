@@ -104,6 +104,7 @@ const ROT_RAND: u16 = 0x140;
 const WARP: u16 = 0x13a;
 const UNWARP: u16 = 0x13b;
 const GET_ANIM_GROUP: u16 = 0x125;
+const HAS_ANIM: u16 = 0x107;
 const BONE_NUMBER: u16 = 0x10c;
 const TWEEN_ANIM: u16 = 0x126;
 const FINISH_INTERPOLATION: u16 = 0x12d;

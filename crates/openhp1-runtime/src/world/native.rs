@@ -624,6 +624,27 @@ impl ScriptRuntime {
             }
             return Ok(channel);
         }
+        if index == HAS_ANIM {
+            let [sequence] = arguments else {
+                return Err(format!(
+                    "HasAnim expects one name, found {}",
+                    arguments.len()
+                ));
+            };
+            // Engine.dll's execHasAnim logs "HasAnim: No mesh" and leaves the
+            // result unwritten without a mesh, which conditions read as false.
+            // Otherwise it reports whether AActor::GetAnim finds the sequence
+            // in the mesh, or in the skeletal mesh's animation.
+            if self.actor_object(actor_class, instance, "Mesh")?.is_none() {
+                return Ok(Value::Bool(false));
+            }
+            let sequence = runtime_name(source, sequence)?.to_ascii_lowercase();
+            let sequences = self
+                .animation_sequences
+                .get(&actor)
+                .ok_or_else(|| format!("HasAnim found no animation sequences for actor {actor}"))?;
+            return Ok(Value::Bool(sequences.contains_key(&sequence)));
+        }
         if index == GET_ANIM_GROUP {
             let [sequence] = arguments else {
                 return Err(format!(
