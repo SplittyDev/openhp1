@@ -2940,7 +2940,7 @@ fn player_hud_initialization_spawns_the_configured_hud_subclass_once() {
     let system = root.join("System");
     fs::create_dir_all(&system).unwrap();
     fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
-    let package_path = system.join("Test.u");
+    let package_path = system.join("HPMenu.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
     let hud_game_package_path = system.join("HPBase.u");
     fs::write(

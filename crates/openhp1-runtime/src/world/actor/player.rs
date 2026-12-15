@@ -701,6 +701,15 @@ impl ScriptRuntime {
             .cloned()
             .ok_or(DispatchError::UnregisteredActor { actor: hud })?;
         let hud_class = self.resolved_object(&hud_class_id)?;
+        // This mirrors HPMenu.QuidHud.PostRender. Other HUD classes, such as
+        // HP2's, declare their own bPlayQHUDGame with different rules.
+        let Some(quid_hud) = self.packages.find_object("HPMenu.QuidHud", "Class")? else {
+            return Ok(Vec::new());
+        };
+        let hud_class_for_test = self.resolved_object(&hud_class_id)?;
+        if !self.class_is_a(hud_class_for_test, &quid_hud)? {
+            return Ok(Vec::new());
+        }
         let hud_instance = self
             .instances
             .get(&hud)
