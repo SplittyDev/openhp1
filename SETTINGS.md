@@ -15,6 +15,12 @@ it yourself.
 If `OPENHP1_SETTINGS_DIR` is set, OpenHP1 uses that directory instead. This is
 mainly useful for portable installations and troubleshooting.
 
+The experimental OpenHP2 executables keep their settings separately, in
+`OpenHP2.ini` inside an `OpenHP2` folder (`openhp2` on Linux) at the same
+locations, overridden by `OPENHP2_SETTINGS_DIR`. Its sections use the
+`OpenHP2.` prefix instead of `OpenHP1.`, with the same keys. OpenHP2 does not
+look for the game files automatically; choose the folder in `openhp2-launcher`.
+
 Close OpenHP1 before editing the file. Your changes are read the next time the
 game starts. Section names, key names, and named values are not case-sensitive,
 so `XeGTAO`, `xegtao`, and `XeGtAo` all mean the same thing.

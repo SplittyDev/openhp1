@@ -3,6 +3,7 @@ members = [
     "crates/openhp1-audio",
     "crates/openhp1-game",
     "crates/openhp1-launcher",
+    "crates/openhp1-launcher-shell",
     "crates/openhp1-map",
     "crates/openhp1-mesh",
     "crates/openhp1-package",
@@ -15,6 +16,8 @@ members = [
     "crates/openhp1-texture",
     "crates/openhp1-viewer",
     "crates/openhp1-window-editor",
+    "crates/openhp2-game",
+    "crates/openhp2-launcher",
 ]
 resolver = "3"
 

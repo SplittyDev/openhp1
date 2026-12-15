@@ -2091,6 +2091,15 @@ name = "openhp1-launcher"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "openhp1-launcher-shell",
+ "openhp1-package",
+]
+
+[[package]]
+name = "openhp1-launcher-shell"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "eframe",
  "image",
  "openhp1-package",
@@ -2238,6 +2247,26 @@ dependencies = [
  "openhp1-texture",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "openhp2-game"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "openhp1-package",
+ "openhp1-runtime",
+ "openhp1-shell",
+]
+
+[[package]]
+name = "openhp2-launcher"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "openhp1-launcher-shell",
+ "openhp1-package",
 ]
 
 [[package]]

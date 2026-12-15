@@ -121,6 +121,10 @@ press it again to return to the game. The console keeps command/output history
 for the current session; use up/down to revisit commands and `help` to list
 registered commands.
 
+Early, experimental work on Harry Potter and the Chamber of Secrets uses the
+same engine through `openhp2-launcher` and `openhp2-game`. HP2 is not playable
+yet; see [`docs/hp2-compatibility.md`](docs/hp2-compatibility.md).
+
 To build the release versions for all platforms, install [`cross`](https://github.com/cross-rs/cross), [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin), and LLVM, start Docker or Podman, then run:
 
 ```sh

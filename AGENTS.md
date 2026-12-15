@@ -63,9 +63,11 @@ committed copies.
   to author derived window masks without storing original texture pixels.
   `openhp1-scene` embeds those masks and associates them with decoded texture
   indices so `openhp1-render` remains independent of package names and paths.
-- `openhp1-launcher` uses eframe for game-data configuration and starts the
-  sibling `openhp1-game` executable. Both executables resolve the original
-  game root through `openhp1-package` and `OpenHP1.ini`.
+- `openhp1-launcher-shell` is the shared eframe launcher for game-data
+  configuration. `openhp1-launcher` and `openhp2-launcher` are thin binaries
+  that call it with their `GameProfile` and start the sibling `openhp1-game`
+  or `openhp2-game` executable. Launchers and games resolve the original game
+  root through `openhp1-package` and their game's settings INI.
 - Each executable states which original game it runs with a
   `GameProfile` (HP1 or HP2) and passes the resulting `GameSettings`
   explicitly to package, runtime, and scene construction. Each game has its own
@@ -79,8 +81,8 @@ committed copies.
   event loop, presentation, input, runtime and audio wiring, saves, settings,
   and the developer console. Do not make eframe own the game loop, raw input,
   cursor grabbing, fullscreen behavior, or frame scheduling.
-- Each game executable, such as `openhp1-game`, is a thin binary that supplies
-  its menus and HUD as an `openhp1_shell::Frontend` and calls
+- Each game executable, `openhp1-game` and `openhp2-game`, is a thin binary
+  that supplies its menus and HUD as an `openhp1_shell::Frontend` and calls
   `openhp1_shell::run` with its `GameProfile`. Game-specific UI, script
   function names, and map names belong in the frontend, not the shell.
 - Use `kira` for PCM playback, mixing, spatial sound, and streaming. Keep

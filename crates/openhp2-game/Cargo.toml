@@ -1,0 +1,13 @@
+[package]
+name = "openhp2-game"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+egui.workspace = true
+openhp1-package = { path = "../openhp1-package" }
+openhp1-runtime = { path = "../openhp1-runtime" }
+openhp1-shell = { path = "../openhp1-shell" }
