@@ -1421,3 +1421,33 @@ fn switch_compares_name_indices_with_resolved_names_by_text() {
     assert_eq!(run("walking"), Value::Int(20));
     assert_eq!(run("Flying"), Value::Int(30));
 }
+
+#[test]
+fn rotator_compound_assignment_wraps_each_component_without_normalizing() {
+    assert_eq!(
+        CompoundAssignment::try_from(0x13e),
+        Ok(CompoundAssignment::AddEqual_RotatorRotator)
+    );
+    assert_eq!(
+        CompoundAssignment::try_from(0x13f),
+        Ok(CompoundAssignment::SubtractEqual_RotatorRotator)
+    );
+    assert_eq!(
+        compound_assignment(
+            CompoundAssignment::AddEqual_RotatorRotator,
+            &Value::Rotator([65_000, i32::MAX, -5]),
+            &Value::Rotator([1_000, 1, 10]),
+        )
+        .unwrap(),
+        Value::Rotator([66_000, i32::MIN, 5])
+    );
+    assert_eq!(
+        compound_assignment(
+            CompoundAssignment::SubtractEqual_RotatorRotator,
+            &Value::None,
+            &Value::Rotator([1, 2, 3]),
+        )
+        .unwrap(),
+        Value::Rotator([-1, -2, -3])
+    );
+}

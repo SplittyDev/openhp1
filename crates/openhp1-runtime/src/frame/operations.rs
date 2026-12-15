@@ -216,6 +216,8 @@ pub(super) enum CompoundAssignment {
     AddEqual_VectorVector,
     SubtractEqual_VectorVector,
     MultiplyEqual_VectorVector,
+    AddEqual_RotatorRotator,
+    SubtractEqual_RotatorRotator,
 }
 
 impl TryFrom<u16> for CompoundAssignment {
@@ -236,6 +238,8 @@ impl TryFrom<u16> for CompoundAssignment {
             0xdf => Ok(Self::AddEqual_VectorVector),
             0xe0 => Ok(Self::SubtractEqual_VectorVector),
             0x129 => Ok(Self::MultiplyEqual_VectorVector),
+            0x13e => Ok(Self::AddEqual_RotatorRotator),
+            0x13f => Ok(Self::SubtractEqual_RotatorRotator),
             _ => Err(()),
         }
     }
@@ -256,6 +260,8 @@ pub(super) fn compound_assignment(
             | CompoundAssignment::DivideEqual_FloatFloat
             | CompoundAssignment::AddEqual_FloatFloat
             | CompoundAssignment::SubtractEqual_FloatFloat => Value::Float(0.0),
+            CompoundAssignment::AddEqual_RotatorRotator
+            | CompoundAssignment::SubtractEqual_RotatorRotator => Value::Rotator([0; 3]),
             _ => Value::Vector([0.0; 3]),
         };
         return compound_assignment(assignment, &zero, right);
@@ -310,6 +316,26 @@ pub(super) fn compound_assignment(
             Value::Vector(left),
             Value::Vector(right),
         ) => Value::Vector([left[0] * right[0], left[1] * right[1], left[2] * right[2]]),
+        // Core.dll adds and subtracts each component as a 32-bit integer
+        // without normalizing.
+        (
+            CompoundAssignment::AddEqual_RotatorRotator,
+            Value::Rotator(left),
+            Value::Rotator(right),
+        ) => Value::Rotator([
+            left[0].wrapping_add(right[0]),
+            left[1].wrapping_add(right[1]),
+            left[2].wrapping_add(right[2]),
+        ]),
+        (
+            CompoundAssignment::SubtractEqual_RotatorRotator,
+            Value::Rotator(left),
+            Value::Rotator(right),
+        ) => Value::Rotator([
+            left[0].wrapping_sub(right[0]),
+            left[1].wrapping_sub(right[1]),
+            left[2].wrapping_sub(right[2]),
+        ]),
         (_, left, right) => {
             return Err(Error::Type {
                 expected: "matching compound arithmetic operands",
