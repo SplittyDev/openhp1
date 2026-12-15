@@ -1,10 +1,10 @@
 use std::{io::Cursor, sync::Arc, time::Duration};
 
 use kira::{
-    AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Tween,
+    AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Tween,
     sound::{
         PlaybackState,
-        static_sound::{StaticSoundData, StaticSoundHandle},
+        static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings},
     },
 };
 
@@ -208,8 +208,39 @@ impl AudioPlayer {
 }
 
 fn decoder(clip: &AudioClip) -> Result<StaticSoundData> {
+    if clip.format.eq_ignore_ascii_case("XA") {
+        return xa_decoder(clip);
+    }
     StaticSoundData::from_cursor(Cursor::new(Arc::clone(&clip.data)))
         .map_err(|error| Error::Playback(error.to_string()))
+}
+
+/// XA data is mono 16-bit ADPCM whose sample count and rate come from the
+/// `Sound` header.
+fn xa_decoder(clip: &AudioClip) -> Result<StaticSoundData> {
+    let header = clip
+        .header
+        .as_ref()
+        .ok_or_else(|| Error::Playback("XA sound has no sample header".to_owned()))?;
+    let (Some(samples), Some(rate), Some(1), Some(16)) =
+        (header.samples, header.rate, header.channels, header.bits)
+    else {
+        return Err(Error::Playback(format!(
+            "unsupported XA sample layout {header:?}"
+        )));
+    };
+    let samples = usize::try_from(samples)
+        .map_err(|_| Error::Playback(format!("XA sample count {samples} is too large")))?;
+    let frames = crate::decode_xa(&clip.data, samples)
+        .into_iter()
+        .map(|sample| Frame::from_mono(f32::from(sample) / 32_768.0))
+        .collect();
+    Ok(StaticSoundData {
+        sample_rate: rate,
+        frames,
+        settings: StaticSoundSettings::default(),
+        slice: None,
+    })
 }
 
 pub(crate) fn duration(clip: &AudioClip) -> Result<Duration> {
@@ -291,6 +322,8 @@ mod tests {
                 &b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x04\0\0\0\x80\x80\x80\x80"[..],
             ),
             looping: false,
+            header: None,
+            secondary_data: None,
         };
 
         assert_eq!(decoder(&clip).unwrap().num_frames(), 4);
@@ -298,6 +331,32 @@ mod tests {
             clip.duration().unwrap(),
             Duration::from_secs_f64(4.0 / 8_000.0)
         );
+    }
+
+    #[test]
+    fn decodes_xa_with_the_header_sample_count_and_rate() {
+        let mut data = vec![0_u8; 30];
+        data[0] = 0x0c;
+        data[1] = 0x70;
+        let clip = AudioClip {
+            format: Arc::from("XA"),
+            data: Arc::from(data),
+            looping: false,
+            header: Some(crate::SoundHeader {
+                flags: 0x104,
+                duration: 30.0 / 22_050.0,
+                samples: Some(30),
+                bits: Some(16),
+                channels: Some(1),
+                rate: Some(22_050),
+            }),
+            secondary_data: None,
+        };
+
+        let decoded = decoder(&clip).unwrap();
+        assert_eq!(decoded.sample_rate, 22_050);
+        assert_eq!(decoded.num_frames(), 30);
+        assert_eq!(decoded.frames[0], Frame::from_mono(7.0 / 32_768.0));
     }
 
     #[test]
@@ -314,6 +373,8 @@ mod tests {
             format: Arc::from("mp2"),
             data: Arc::from(data),
             looping: false,
+            header: None,
+            secondary_data: None,
         };
 
         let decoded = decoder(&clip).unwrap();

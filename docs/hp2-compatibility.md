@@ -137,7 +137,8 @@ bytecode decodes. This has not been tested.
 
 - Texture decoding was not scanned directly. Several maps have fewer textured
   than total surfaces, which may simply be untextured surfaces.
-- No HP2 `Sound` export or Ogg stream was decoded.
+- No HP2 Ogg stream was decoded. HP2 `Sound` exports decode; see
+  [`audio.md`](audio.md#hp2-sound-exports).
 - No HP2 gameplay was run. With HP2 settings, a probe configured the game root
   (`startup.unr` from `[URL] LocalMap`, language `int`), loaded `startup.unr`,
   `Entryhall_hub.unr`, and `Grounds_hub.unr`, and initialized the script
@@ -172,7 +173,7 @@ game identity and settings folder explicitly (`GameProfile` and
 (`openhp1-shell`), with HP1's menus and HUD as a separate frontend. The
 remaining gaps are:
 
-1. HP2's added natives, Ogg music playback, and dialogue `.uax` decoding.
+1. HP2's added natives and Ogg music playback.
 2. An HP2 frontend, and HP2 counterparts for the HP1-specific runtime code
    listed above.
 3. Per-game engine evidence, because HP1's native findings cannot be assumed
