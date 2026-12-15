@@ -703,6 +703,9 @@ impl ScriptRuntime {
         let hud_class = self.resolved_object(&hud_class_id)?;
         // This mirrors HPMenu.QuidHud.PostRender. Other HUD classes, such as
         // HP2's, declare their own bPlayQHUDGame with different rules.
+        if self.packages.package_path("HPMenu").is_none() {
+            return Ok(Vec::new());
+        }
         let Some(quid_hud) = self.packages.find_object("HPMenu.QuidHud", "Class")? else {
             return Ok(Vec::new());
         };
