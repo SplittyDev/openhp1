@@ -658,7 +658,14 @@ impl<'a> Frame<'a> {
                         call: function,
                         message: format!("GetAxes expects 4 arguments, found {}", arguments.len()),
                     })?;
-            let rotation = self.value(rotation, host)?;
+            // A null context zero-fills the 12-byte rotator, which reaches
+            // here as the untyped zero vector (HP2
+            // `QuidditchCameraTarget.Pursue.Tick` reads `LookForTarget.Rotation`
+            // with no target).
+            let rotation = match self.value(rotation, host)? {
+                Value::Vector([0.0, 0.0, 0.0]) => Value::Rotator([0; 3]),
+                rotation => rotation,
+            };
             let Value::Rotator(rotation) = rotation else {
                 return Err(Error::Type {
                     expected: "rotator",

@@ -817,7 +817,11 @@ Numeric natives interpret a null-context scalar result as the typed zero value
 that UE writes into the expression result buffer. Mixed-type natives zero each
 argument by its declared parameter type, so HP2's
 `Spider.getNewDirection` reads `vToMarker * currentMarker.CollisionRadius`
-with no `currentMarker` as a zero vector.
+with no `currentMarker` as a zero vector. The 12-byte zero fill is represented
+as the zero vector because the context does not name its type; natives whose
+parameter is a rotator, including `GetAxes` and `GetUnAxes`, read it as the
+zero rotator, as HP2's `QuidditchCameraTarget.Pursue.Tick` requires for
+`LookForTarget.Rotation` with no target.
 Assignments likewise preserve the destination type when a null context zeroes
 a 12-byte `Vector` or `Rotator` result.
 Shipped `Core.dll::execContext` (`0x10102ae0` -> `0x10133510`) reads the encoded

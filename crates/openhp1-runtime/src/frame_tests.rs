@@ -455,6 +455,30 @@ fn get_axes_writes_its_vector_outputs() {
 }
 
 #[test]
+fn get_axes_reads_a_null_context_zero_fill_as_a_zero_rotator() {
+    // GetAxes(None.Rotation, X, Y, Z); return X;
+    let mut bytes = vec![0xe5, 0x19, 0x2a, 0x05, 0x00, 0x0c, 0x01];
+    bytes.extend(3_i32.to_le_bytes());
+    for field in [7_i32, 8, 9] {
+        bytes.push(0x00);
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.extend([0x16, 0x04, 0x00]);
+    bytes.extend(7_i32.to_le_bytes());
+    let bytecode = Bytecode {
+        version: 76,
+        raw_len: bytes.len(),
+        bytes,
+        tokens: Vec::new(),
+    };
+    let mut frame = Frame::new(&bytecode);
+    assert_eq!(
+        frame.execute(|_, _| unreachable!()).unwrap(),
+        Value::Vector([1.0, 0.0, 0.0])
+    );
+}
+
+#[test]
 fn reads_and_writes_vector_struct_members() {
     let mut bytes = vec![0x0f, 0x36];
     bytes.extend(9_i32.to_le_bytes());

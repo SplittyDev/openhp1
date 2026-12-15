@@ -185,16 +185,28 @@ pub(in crate::world) fn scalar_native(
 ) -> std::result::Result<Value, String> {
     let native = ScalarNative::try_from(index)
         .map_err(|()| format!("native {index:#05x} is not implemented"))?;
+    let null_context = |index: usize, value: &Value| match value {
+        Value::None => true,
+        // A null context's 12-byte zero fill is the untyped zero vector.
+        Value::Vector([0.0, 0.0, 0.0]) => {
+            matches!(null_argument_value(native, index), Some(Value::Rotator(_)))
+        }
+        _ => false,
+    };
     let normalized = arguments
         .iter()
-        .any(|value| matches!(value, Value::None))
+        .enumerate()
+        .any(|(index, value)| null_context(index, value))
         .then(|| {
             arguments
                 .iter()
                 .enumerate()
-                .map(|(index, value)| match value {
-                    Value::None => null_argument_value(native, index),
-                    value => Some(value.clone()),
+                .map(|(index, value)| {
+                    if null_context(index, value) {
+                        null_argument_value(native, index)
+                    } else {
+                        Some(value.clone())
+                    }
                 })
                 .collect::<Option<Vec<_>>>()
         })

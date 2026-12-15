@@ -12837,3 +12837,12 @@ fn null_context_vector_operands_read_as_typed_zeros() {
         Ok(Value::Rotator([1, 2, 3]))
     );
 }
+
+#[test]
+fn null_context_rotator_zero_fill_reads_as_a_rotator() {
+    assert_eq!(
+        scalar_native(0x13c, &[Value::Vector([0.0; 3]), Value::Rotator([1, 2, 3])]),
+        Ok(Value::Rotator([1, 2, 3]))
+    );
+    assert!(scalar_native(0x13c, &[Value::Vector([1.0; 3]), Value::Rotator([1, 2, 3])]).is_err());
+}
