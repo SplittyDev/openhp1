@@ -5,6 +5,8 @@ use thiserror::Error;
 pub enum Error {
     #[error(transparent)]
     Package(#[from] openhp1_package::Error),
+    #[error(transparent)]
+    Resolve(#[from] openhp1_package::ResolveError),
     #[error("{field} has invalid count {count}")]
     InvalidCount { field: &'static str, count: i32 },
     #[error("{field} lazy array ended at {actual:#x}, expected {expected:#x}")]

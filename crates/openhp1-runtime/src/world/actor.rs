@@ -77,6 +77,7 @@ impl ScriptRuntime {
             player_alt_fire_pressed: false,
             player_space_pressed: false,
             animation_sequences: HashMap::default(),
+            mesh_sequence_names: HashMap::default(),
             actor_bone_names: HashMap::default(),
             actor_bone_positions: HashMap::default(),
             actor_visual_bounds: HashMap::default(),
@@ -181,6 +182,38 @@ impl ScriptRuntime {
         self.animation_sequences.insert(actor, sequences);
         self.synchronize_animation_command(actor)
             .map_err(|message| DispatchError::UnresolvedObject { message })
+    }
+
+    /// The lowercase sequence names an actor with `mesh` and `skel_anim`
+    /// can play, decoded once per pair.
+    pub(super) fn mesh_sequence_names(
+        &mut self,
+        mesh: ObjectId,
+        skel_anim: Option<ObjectId>,
+    ) -> DispatchResult<Arc<HashSet<String>>> {
+        let key = (mesh, skel_anim);
+        if let Some(names) = self.mesh_sequence_names.get(&key) {
+            return Ok(Arc::clone(names));
+        }
+        let mesh_object = self.resolved_object(&key.0)?;
+        let skel_anim = key
+            .1
+            .as_ref()
+            .map(|animation| self.resolved_object(animation))
+            .transpose()?;
+        let sequences =
+            openhp1_mesh::actor_animation_sequences(&mut self.packages, &mesh_object, skel_anim)
+                .map_err(|error| DispatchError::UnresolvedObject {
+                    message: format!("could not read animation sequences: {error}"),
+                })?;
+        let names = Arc::new(
+            sequences
+                .into_iter()
+                .map(|sequence| sequence.name.to_ascii_lowercase())
+                .collect::<HashSet<_>>(),
+        );
+        self.mesh_sequence_names.insert(key, Arc::clone(&names));
+        Ok(names)
     }
 
     pub fn set_actor_bone_names(&mut self, actor: usize, bones: impl IntoIterator<Item = String>) {

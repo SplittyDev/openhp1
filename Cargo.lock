@@ -2160,6 +2160,7 @@ dependencies = [
  "glam 0.30.10",
  "openhp1-audio",
  "openhp1-map",
+ "openhp1-mesh",
  "openhp1-package",
  "openhp1-physics",
  "openhp1-script",

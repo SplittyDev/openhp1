@@ -635,15 +635,26 @@ impl ScriptRuntime {
             // result unwritten without a mesh, which conditions read as false.
             // Otherwise it reports whether AActor::GetAnim finds the sequence
             // in the mesh, or in the skeletal mesh's animation.
-            if self.actor_object(actor_class, instance, "Mesh")?.is_none() {
+            let Some(mesh) = self.actor_object(actor_class, instance, "Mesh")? else {
                 return Ok(Value::Bool(false));
-            }
+            };
             let sequence = runtime_name(source, sequence)?.to_ascii_lowercase();
-            let sequences = self
-                .animation_sequences
-                .get(&actor)
-                .ok_or_else(|| format!("HasAnim found no animation sequences for actor {actor}"))?;
-            return Ok(Value::Bool(sequences.contains_key(&sequence)));
+            if let Some(sequences) = self.animation_sequences.get(&actor) {
+                return Ok(Value::Bool(sequences.contains_key(&sequence)));
+            }
+            // A freshly spawned actor runs PreBeginPlay before the scene
+            // registers its sequences, so read them from its mesh.
+            let skel_anim = match self
+                .instance_property(actor_class, instance, "SkelAnim")
+                .map_err(|error| error.to_string())?
+            {
+                Some(StoredValue::Object(object)) => object,
+                _ => None,
+            };
+            let names = self
+                .mesh_sequence_names(mesh, skel_anim)
+                .map_err(|error| error.to_string())?;
+            return Ok(Value::Bool(names.contains(&sequence)));
         }
         if index == GET_ANIM_GROUP {
             let [sequence] = arguments else {

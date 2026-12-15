@@ -168,11 +168,6 @@ bytecode decodes. This has not been tested.
   report no runtime errors; `Adv12Chamber.unr` does not load because its
   world model fails to decode. No input, menus, or longer play has been
   tested. The diagnostics that remain across all maps, most common first:
-  - `HasAnim` called from `PreBeginPlay` of a freshly spawned actor. The
-    runtime learns an actor's animation sequences only after the scene
-    applies its spawn action, so it reports an error rather than guess. Most
-    "spawn action was lost after a deferred script failure" notes follow from
-    this.
   - `MultiSkins`, `Fatness`, and `DrawType` 5 are not projected into the
     scene.
   - A few `PlaySound` calls pass more arguments than HP1's signature, a

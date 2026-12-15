@@ -162,7 +162,14 @@ timer, switch it to a one-shot rate, or destroy its actor without stale firings.
   Metadata uses the same source as rendering: an explicit `SkelAnim`, otherwise
   the skeletal mesh's default animation, and otherwise legacy mesh sequences.
   Decode failures remain actor capability diagnostics instead of becoming an
-  empty sequence list silently.
+  empty sequence list silently. `openhp1_mesh::actor_animation` holds that
+  rule for both the scene and the runtime.
+- `HasAnim` (native 263) returns false without a `Mesh`; `Engine.dll` logs
+  "HasAnim: No mesh" and leaves the result unwritten, which a condition reads
+  as false. Otherwise it tests the actor's registered sequences. A freshly
+  spawned actor runs `PreBeginPlay` before the scene registers them, so the
+  runtime then decodes the sequences from its `Mesh` and `SkelAnim` itself,
+  once per pair.
 - Their native calls also update the persistent UE animation fields before the
   actor's next script tick. `AnimFrame` advances before `Tick`, including
   tweening and velocity-scaled rates, so authored transition guards observe

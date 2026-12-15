@@ -278,6 +278,9 @@ pub struct ScriptRuntime {
     player_alt_fire_pressed: bool,
     player_space_pressed: bool,
     animation_sequences: HashMap<usize, HashMap<String, AnimationSequence>>,
+    /// Lowercase sequence names by mesh and `SkelAnim`, for actors the scene
+    /// has not registered yet.
+    mesh_sequence_names: HashMap<(ObjectId, Option<ObjectId>), Arc<HashSet<String>>>,
     actor_bone_names: HashMap<usize, Vec<String>>,
     actor_bone_positions: HashMap<usize, Vec<[f32; 3]>>,
     actor_visual_bounds: HashMap<usize, (Vec3, Vec3)>,

@@ -3520,15 +3520,20 @@ fn actor_animation_source(
     mesh_object: &SceneObject,
     mesh: &Mesh,
 ) -> ActorAnimationSource {
-    let animation_object = state.skeletal_animation.clone().map_or_else(
-        || {
-            packages
-                .resolve(&mesh_object.package, mesh.default_animation)
-                .map(|animation| animation.map(SceneObject::from))
-                .map_err(|error| format!("could not resolve actor skeletal animation: {error}"))
-        },
-        |animation| Ok(Some(animation)),
-    );
+    let mesh_object = ResolvedObject {
+        package: Arc::clone(&mesh_object.package),
+        export_index: mesh_object.export_index,
+    };
+    let skel_anim = state
+        .skeletal_animation
+        .as_ref()
+        .map(|animation| ResolvedObject {
+            package: Arc::clone(&animation.package),
+            export_index: animation.export_index,
+        });
+    let animation_object = openhp1_mesh::actor_animation(packages, &mesh_object, mesh, skel_anim)
+        .map(|animation| animation.map(SceneObject::from))
+        .map_err(|error| format!("could not resolve actor skeletal animation: {error}"));
     let Some(animation_object) = (match animation_object {
         Ok(animation) => animation,
         Err(error) => return ActorAnimationSource::Error(error),
