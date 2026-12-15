@@ -61,6 +61,17 @@ The game audio adapter consumes `PlaySound` runtime actions. Sound volume,
 pitch, radius, actor attachment, spatialization, and actor/slot replacement
 follow the values supplied by the original runtime.
 
+HP2's `Actor.PlaySound` adds `optional bool Disable3D, optional bool Loop`
+after HP1's five optional parameters. `AActor::execPlaySound` (HP2
+`Engine.dll` `0x104192b0`) forwards both through `CheckHearSound` to
+`APawn::ClientHearSound` (`0x104156a0`), which turns them into audio flags:
+`Loop` sets `0x2` and `Disable3D` sets `0x10`. `UALAudioSubsystem::PlaySound`
+sets `AL_LOOPING` from `0x2` unless the sound streams, and for `0x10` places
+the source at the origin with `AL_SOURCE_RELATIVE`, so the sound plays at its
+volume without distance attenuation or panning. The shell follows both.
+`ClientHearSound` also sets `0x10` for actors owned by the view target; the
+shell does not yet model that.
+
 ## Audio subsystems
 
 `[Engine.Engine] AudioDevice` in the original `Default.ini` names the audio

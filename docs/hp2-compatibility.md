@@ -170,8 +170,7 @@ bytecode decodes. This has not been tested.
   tested. The diagnostics that remain across all maps, most common first:
   - `MultiSkins`, `Fatness`, and `DrawType` 5 are not projected into the
     scene.
-  - A few `PlaySound` calls pass more arguments than HP1's signature, a
-    `Multiply_VectorFloat` reads an unset float, native 203 is not
+  - A `Multiply_VectorFloat` reads an unset float, native 203 is not
     implemented, and one `Physics` call re-enters an active actor.
   - Brush notes ("no brush assigned", "no renderable polygons") also occur in
     HP1 maps.

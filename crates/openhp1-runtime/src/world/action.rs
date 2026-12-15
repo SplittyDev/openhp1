@@ -527,6 +527,11 @@ pub enum ActorAction {
         no_override: bool,
         radius: f32,
         pitch: f32,
+        /// HP2's `Disable3D`: ALAudio plays the source listener-relative at
+        /// the origin, without distance attenuation or panning.
+        disable_3d: bool,
+        /// The sound's own loop flag or HP2's `Loop` argument.
+        looping: bool,
     },
     ModifySound {
         actor: usize,

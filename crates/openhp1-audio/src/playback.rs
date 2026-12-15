@@ -24,7 +24,18 @@ struct ActiveSound {
     slot: u8,
     volume: f32,
     radius: f32,
+    disable_3d: bool,
     sound: StaticSoundHandle,
+}
+
+/// Playback flags `APawn::ClientHearSound` passes to the audio subsystem.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoundFlags {
+    /// `AL_LOOPING`: the sound's own loop flag or HP2's `Loop` argument.
+    pub looping: bool,
+    /// HP2's `Disable3D`: ALAudio places the source listener-relative at the
+    /// origin, so it plays without attenuation or panning.
+    pub disable_3d: bool,
 }
 
 pub struct AudioPlayer {
@@ -69,6 +80,7 @@ impl AudioPlayer {
         no_override: bool,
         radius: f32,
         pitch: f32,
+        flags: SoundFlags,
     ) -> Result<()> {
         self.sounds
             .retain(|sound| sound.sound.state() != PlaybackState::Stopped);
@@ -86,6 +98,11 @@ impl AudioPlayer {
         }
 
         let radius = if radius > 0.0 { radius } else { 1500.0 };
+        let position = if flags.disable_3d {
+            self.listener_position
+        } else {
+            position
+        };
         let mut data = decoder(clip)?
             .start_time(self.sound_latency)
             .playback_rate(f64::from(pitch))
@@ -101,7 +118,7 @@ impl AudioPlayer {
                 self.listener_orientation,
                 position,
             ));
-        if clip.looping() {
+        if flags.looping {
             data = data.loop_region(..);
         }
         let sound = self
@@ -114,6 +131,7 @@ impl AudioPlayer {
             slot,
             volume,
             radius,
+            disable_3d: flags.disable_3d,
             sound,
         });
         Ok(())
@@ -171,7 +189,7 @@ impl AudioPlayer {
         self.update_streams(delta);
         self.sounds
             .retain(|sound| sound.sound.state() != PlaybackState::Stopped);
-        for sound in &mut self.sounds {
+        for sound in self.sounds.iter_mut().filter(|sound| !sound.disable_3d) {
             if let Some(position) = actor_positions.get(sound.actor).copied() {
                 sound.sound.set_volume(
                     linear_volume(sound_gain(

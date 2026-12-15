@@ -11,8 +11,42 @@ fn omitted_sound_arguments_remain_authored_defaults() {
             no_override: false,
             radius: None,
             pitch: None,
+            disable_3d: false,
+            looping: false,
         }
     );
+}
+
+#[test]
+fn hp2_sound_arguments_carry_disable_3d_and_loop() {
+    let arguments = sound_arguments(
+        "PlaySound",
+        &[
+            Value::Object(1),
+            Value::Byte(3),
+            Value::Float(0.5),
+            Value::Bool(false),
+            Value::Float(800.0),
+            Value::Float(1.0),
+            Value::Bool(true),
+            Value::Bool(true),
+        ],
+    )
+    .unwrap();
+    assert!(arguments.disable_3d);
+    assert!(arguments.looping);
+    let too_many = [
+        Value::Object(1),
+        Value::None,
+        Value::None,
+        Value::None,
+        Value::None,
+        Value::None,
+        Value::None,
+        Value::None,
+        Value::None,
+    ];
+    assert!(sound_arguments("PlaySound", &too_many).is_err());
 }
 
 #[test]

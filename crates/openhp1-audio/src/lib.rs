@@ -12,7 +12,7 @@ mod xa;
 pub use xa::decode_xa;
 
 #[cfg(feature = "playback")]
-pub use playback::AudioPlayer;
+pub use playback::{AudioPlayer, SoundFlags};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

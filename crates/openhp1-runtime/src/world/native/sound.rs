@@ -8,6 +8,8 @@ pub(in crate::world) struct SoundArguments {
     no_override: bool,
     radius: Option<f32>,
     pitch: Option<f32>,
+    disable_3d: bool,
+    looping: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -57,11 +59,8 @@ impl ScriptRuntime {
             None => self.actor_float(actor_class, instance, "TransientSoundRadius")?,
         };
         let pitch = arguments.pitch.unwrap_or(1.0);
-        let channel_duration = if clip.looping() {
-            f32::INFINITY
-        } else {
-            duration
-        };
+        let looping = clip.looping() || arguments.looping;
+        let channel_duration = if looping { f32::INFINITY } else { duration };
         if !self.start_sound(
             actor,
             slot,
@@ -81,6 +80,8 @@ impl ScriptRuntime {
             no_override: arguments.no_override,
             radius,
             pitch,
+            disable_3d: arguments.disable_3d,
+            looping,
         });
         Ok(())
     }
@@ -208,12 +209,17 @@ pub(in crate::world) fn sound_arguments(
     let [sound, rest @ ..] = arguments else {
         return Err(format!("{function} expects a sound"));
     };
-    if !matches!(sound, Value::Object(_) | Value::None) || rest.len() > 5 {
+    // HP2 appends `optional bool Disable3D, optional bool Loop` to the
+    // HP1 declaration.
+    if !matches!(sound, Value::Object(_) | Value::None) || rest.len() > 7 {
         return Err(format!(
-            "{function} expects a sound and at most 5 optional arguments"
+            "{function} expects a sound and at most 7 optional arguments"
         ));
     }
-    for (value, kind) in rest.iter().zip(["byte", "float", "bool", "float", "float"]) {
+    for (value, kind) in rest
+        .iter()
+        .zip(["byte", "float", "bool", "float", "float", "bool", "bool"])
+    {
         let valid = match (value, kind) {
             (Value::None, _) | (Value::Byte(_), "byte") | (Value::Bool(_), "bool") => true,
             (Value::Float(value), "float") => value.is_finite(),
@@ -234,6 +240,8 @@ pub(in crate::world) fn sound_arguments(
         no_override: optional_bool(rest.get(2), false),
         radius: optional_float(rest.get(3)),
         pitch: optional_float(rest.get(4)),
+        disable_3d: optional_bool(rest.get(5), false),
+        looping: optional_bool(rest.get(6), false),
     })
 }
 

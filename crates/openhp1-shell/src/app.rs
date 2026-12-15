@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use glam::{Mat3, Quat, Vec3};
-use openhp1_audio::AudioPlayer;
+use openhp1_audio::{AudioPlayer, SoundFlags};
 use openhp1_render::{Camera, DisplaySettings, RenderStats, Renderer, RendererSettings};
 use openhp1_runtime::{
     ActorAction, ConsoleCommandAction, ConsoleCommandHost, ConsoleCommands, PlayerInput,
@@ -1243,6 +1243,10 @@ impl Graphics {
                         false,
                         2_000.0,
                         1.0,
+                        SoundFlags {
+                            looping: clip.looping(),
+                            disable_3d: false,
+                        },
                     )
                 {
                     self.last_error = Some(format!("could not play story narration: {error}"));
@@ -1866,6 +1870,8 @@ fn play_audio_action(audio: Option<&mut AudioPlayer>, action: ActorAction) -> Re
             no_override,
             radius,
             pitch,
+            disable_3d,
+            looping,
         } => audio.play_sound(
             actor,
             &clip,
@@ -1875,6 +1881,10 @@ fn play_audio_action(audio: Option<&mut AudioPlayer>, action: ActorAction) -> Re
             no_override,
             radius,
             pitch,
+            SoundFlags {
+                looping,
+                disable_3d,
+            },
         )?,
         ActorAction::ModifySound {
             actor,
