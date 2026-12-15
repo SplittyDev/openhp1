@@ -110,7 +110,8 @@ pub(super) fn switch_values_equal(condition: &Value, case: &Value) -> Result<boo
         (Value::Int(left), Value::Int(right)) => left == right,
         (Value::Bool(left), Value::Bool(right)) => left == right,
         (Value::Float(left), Value::Float(right)) => left == right,
-        (Value::String(left), Value::String(right)) => left == right,
+        // Core's execSwitch compares zero-sized (string) cases with appStricmp.
+        (Value::String(left), Value::String(right)) => left.eq_ignore_ascii_case(right),
         (Value::Name(left), Value::Name(right)) => left == right,
         (Value::NameText(left), Value::NameText(right)) => left.eq_ignore_ascii_case(right),
         (Value::Object(left), Value::Object(right)) => left == right,

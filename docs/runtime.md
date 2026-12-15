@@ -813,6 +813,11 @@ required by `Hub4.u`'s compiled `SneakFilch.LookAround` assignment at `0x0024`,
 whose nullable `LastBaseStation.Rotation` result is a rotator, not a vector.
 Switches likewise compare an untyped null-context result as zero when their
 case values establish a numeric or boolean type.
+String switch cases compare without regard to case: `Core.dll::execSwitch`
+(`0x101029d7` -> `0x10133a60`) compares zero-sized (string) case values with
+`appStricmp` and all other types with `appMemcmp`. HP2's `CutScript.ParseCommand`
+relies on this, switching on authored keywords such as `Capture` with
+upper-case cases such as `"CAPTURE"`.
 
 HP1 `CreateAnimChannel` creates the requested channel through the normal actor
 spawn lifecycle with the source actor as `Owner`, matching

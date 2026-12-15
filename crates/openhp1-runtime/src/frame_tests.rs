@@ -195,6 +195,24 @@ fn switch_selects_matching_and_default_cases() {
 }
 
 #[test]
+fn switch_compares_strings_without_case() {
+    assert_eq!(
+        switch_values_equal(
+            &Value::String("Capture".to_owned()),
+            &Value::String("CAPTURE".to_owned())
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        switch_values_equal(
+            &Value::String("Capture".to_owned()),
+            &Value::String("RECAPTURE".to_owned())
+        ),
+        Ok(false)
+    );
+}
+
+#[test]
 fn switch_allows_adjacent_fallthrough_cases() {
     let mut bytes = vec![0x05, 3, 0x00];
     bytes.extend(7_i32.to_le_bytes());
