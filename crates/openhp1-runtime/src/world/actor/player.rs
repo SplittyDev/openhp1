@@ -1229,6 +1229,20 @@ impl ScriptRuntime {
         result
     }
 
+    /// Record whether the viewport holds `key`, an `EInputKey` value, for
+    /// HP2's `GetCurrentKeyState`. Values above 254 are ignored.
+    pub fn set_key_down(&mut self, key: u8, down: bool) {
+        if let Some(state) = self.keys_down.get_mut(usize::from(key)) {
+            *state = down;
+        }
+    }
+
+    /// UInput's key-down entry for `key`, clamped to 0..=254 as HP2's
+    /// `execGetCurrentKeyState` does.
+    pub(crate) fn key_down(&self, key: u8) -> bool {
+        self.keys_down[usize::from(key).min(INPUT_KEY_COUNT - 1)]
+    }
+
     pub fn set_player_input(&mut self, input: PlayerInput) -> DispatchResult<()> {
         if ![
             input.base_x,

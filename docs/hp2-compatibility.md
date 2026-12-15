@@ -108,11 +108,28 @@ declared native indices of `Function` exports in the shipped `.u` packages.
 
 - All 259 HP1 native indices exist in HP2 with the same index and name.
 - HP2 adds indexed natives 328 `BoneRot`, 329 `IsSoftwareRendering`, and
-  330 `GetCurrentKeyState`.
+  330 `GetCurrentKeyState`. Shipped bytecode calls each of them; see
+  [HP2 indexed natives](#hp2-indexed-natives).
 - `Engine.dll` also adds `PlayMusic`, `StopMusic`, and `StopAllMusic` on
   `AActor`. They are implemented; see [`audio.md`](audio.md#hp2-music). `Core.dll` adds `execDebugInfo` on `UObject`, the script token described under
   [Script bytecode](#script-bytecode).
 - No HP1 native is missing from HP2.
+
+### HP2 indexed natives
+
+| Native | Callers in shipped bytecode | `Engine.dll` behavior | OpenHP1 |
+| --- | --- | --- | --- |
+| 329 `IsSoftwareRendering()` | `Actor.PreBeginPlay`, `CreatureGenerator.GenerateCreature`, `FESoundVideoPage` (3) | true when GConfig's `[Engine.Engine] GameRenderDevice` equals `SoftDrv.SoftwareRenderDevice`, ignoring case | implemented |
+| 330 `GetCurrentKeyState(Key)` | `harry.PlayerInput` (3), for `IK_LeftMouse`, `IK_RightMouse`, and `IK_MiddleMouse` | clamps `Key` to 0..254 and returns the first viewport's `UInput` key-down entry, or false without a viewport | implemented |
+| 328 `BoneRot(Bone)` | `Basilisk.Tick` | for a skeletal mesh, finds the bone with `BoneIndex`, asks the mesh (virtual slot `0x9c`) for that bone's coordinates on this actor, and returns their `OrthoRotation`; otherwise it writes no result | not implemented |
+
+The shell reports held keys and mouse buttons to the runtime by their
+`EInputKey` values from HP2's `Engine.u`. Those values equal Windows
+virtual-key codes, so either Shift, Control, or Alt key reports the generic
+`IK_Shift`, `IK_Ctrl`, or `IK_Alt`. `BoneRot` needs the actor's animated
+bone transform in world space inside the runtime, and the mesh method at
+slot `0x9c` has not been identified. The only map that places a `Basilisk` is
+`Adv12Chamber.unr`, which does not load yet.
 
 Matching names and indices do not prove matching behavior. HP2's DLLs differ
 in size from HP1's (for example, `Engine.dll` is 2,142,208 bytes against
@@ -182,7 +199,7 @@ game identity and settings folder explicitly (`GameProfile` and
 (`openhp1-shell`), with HP1's menus and HUD as a separate frontend. The
 remaining gaps are:
 
-1. HP2's added indexed natives.
+1. `BoneRot`, the remaining HP2 indexed native.
 2. An HP2 frontend, and HP2 counterparts for the HP1-specific runtime code
    listed above.
 3. Per-game engine evidence, because HP1's native findings cannot be assumed

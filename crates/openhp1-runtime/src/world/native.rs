@@ -83,6 +83,30 @@ impl ScriptRuntime {
                 .map(Value::Bool)
                 .map_err(|error| error.to_string());
         }
+        if index == IS_SOFTWARE_RENDERING {
+            // HP2 Engine.dll compares GConfig's GameRenderDevice with the
+            // software renderer's class name.
+            return Ok(Value::Bool(
+                self.packages
+                    .config_value("Engine.Engine", "GameRenderDevice")
+                    .is_some_and(|device| {
+                        device.eq_ignore_ascii_case("SoftDrv.SoftwareRenderDevice")
+                    }),
+            ));
+        }
+        if index == GET_CURRENT_KEY_STATE {
+            let [Value::Byte(key)] = arguments else {
+                return Err(format!(
+                    "GetCurrentKeyState expects one input key, found {}",
+                    arguments
+                        .iter()
+                        .map(Value::kind)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            };
+            return Ok(Value::Bool(self.key_down(*key)));
+        }
         if index == CLASS_IS_CHILD_OF {
             let [test, parent] = arguments else {
                 return Err(format!(

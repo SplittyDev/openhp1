@@ -39,6 +39,7 @@ impl ScriptRuntime {
             zero_values: HashMap::default(),
             frame_arguments: HashMap::default(),
             music_handle: 0,
+            keys_down: [false; INPUT_KEY_COUNT],
             frame_zero_values: HashMap::default(),
             struct_members: HashMap::default(),
             actor_classes: HashMap::default(),

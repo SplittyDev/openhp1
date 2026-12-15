@@ -108,6 +108,11 @@ const BONE_NUMBER: u16 = 0x10c;
 const TWEEN_ANIM: u16 = 0x126;
 const FINISH_INTERPOLATION: u16 = 0x12d;
 const IS_A: u16 = 0x12f;
+/// HP2-only natives; HP1 declares no native at these indices.
+const IS_SOFTWARE_RENDERING: u16 = 329;
+const GET_CURRENT_KEY_STATE: u16 = 330;
+/// Size of UInput's key-down table; HP2 clamps `EInputKey` values to 0..=254.
+const INPUT_KEY_COUNT: usize = 255;
 const MOVE_TO: u16 = 500;
 const MOVE_TOWARD: u16 = 502;
 const TURN_TO: u16 = 508;
@@ -233,6 +238,8 @@ pub struct ScriptRuntime {
     frame_arguments: HashMap<ObjectId, ArgumentBindings>,
     /// Last handle returned by HP2's `PlayMusic` native.
     music_handle: i32,
+    /// Keys held on the viewport, indexed by `EInputKey`.
+    keys_down: [bool; INPUT_KEY_COUNT],
     frame_zero_values: HashMap<ObjectId, Arc<FrameZeroValues>>,
     struct_members: HashMap<ObjectId, Arc<Vec<(i32, StructMember)>>>,
     actor_classes: HashMap<usize, ObjectId>,

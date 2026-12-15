@@ -12593,8 +12593,11 @@ fn music_natives_resolve_ogg_files_and_return_handles() {
     fs::create_dir_all(root.join("Music")).unwrap();
     fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
     fs::write(root.join("Music/Hub.ogg"), b"").unwrap();
-    let mut runtime =
-        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let settings = openhp1_package::GameSettings::new(
+        openhp1_package::GameProfile::HP2,
+        root.join("Settings"),
+    );
+    let mut runtime = ScriptRuntime::new(&root, &settings).unwrap();
     let mut actions = Vec::new();
     let mut call = |runtime: &mut ScriptRuntime, function, arguments: &[Value]| {
         runtime
@@ -12660,6 +12663,73 @@ fn music_natives_resolve_ogg_files_and_return_handles() {
                 fade_out: 0.0,
             },
         ]
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn hp2_render_device_and_key_state_natives_follow_engine_state() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-hp2-natives-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
+    let run = |device: &str, key: u8, held: &[u8]| {
+        fs::write(
+            system.join("Default.ini"),
+            format!("[Core.System]\nPaths=*.u\n[Engine.Engine]\nGameRenderDevice={device}\n"),
+        )
+        .unwrap();
+        let settings = openhp1_package::GameSettings::new(
+            openhp1_package::GameProfile::HP2,
+            root.join("Settings"),
+        );
+        let mut runtime = ScriptRuntime::new(&root, &settings).unwrap();
+        let package = runtime.packages.load_path(&package_path).unwrap();
+        let class = ResolvedObject {
+            package: Arc::clone(&package),
+            export_index: 0,
+        };
+        for &key in held {
+            runtime.set_key_down(key, true);
+        }
+        let mut instance = InstanceState::default();
+        let mut call = |index, arguments: &[Value]| {
+            runtime
+                .native(
+                    1,
+                    &class,
+                    &package,
+                    index,
+                    arguments,
+                    &mut instance,
+                    &mut Vec::new(),
+                    0,
+                )
+                .unwrap()
+        };
+        (
+            call(IS_SOFTWARE_RENDERING, &[]),
+            call(GET_CURRENT_KEY_STATE, &[Value::Byte(key)]),
+        )
+    };
+
+    assert_eq!(
+        run("softdrv.softwarerenderdevice", 1, &[1]),
+        (Value::Bool(true), Value::Bool(true))
+    );
+    assert_eq!(
+        run("D3DDrv.D3DRenderDevice", 2, &[1]),
+        (Value::Bool(false), Value::Bool(false))
+    );
+    // HP2 clamps the key to 254, the last entry of UInput's key table.
+    assert_eq!(
+        run("D3DDrv.D3DRenderDevice", 255, &[254]),
+        (Value::Bool(false), Value::Bool(true))
     );
     fs::remove_dir_all(root).unwrap();
 }

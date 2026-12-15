@@ -51,6 +51,7 @@ mod audio_device;
 mod console;
 mod gameplay_settings;
 mod graphics_settings;
+mod input_key;
 mod presentation;
 
 const ROTATOR_RADIANS: f32 = TAU / 65_536.0;
@@ -416,6 +417,7 @@ impl SavedGame {
 #[derive(Default)]
 struct InputState {
     keys: HashSet<KeyCode>,
+    buttons: HashSet<MouseButton>,
     mouse_delta: (f64, f64),
     cast_mouse: bool,
     boost_mouse: bool,
@@ -459,6 +461,11 @@ impl InputState {
     }
 
     fn set_mouse_button(&mut self, button: MouseButton, state: ElementState) {
+        if state == ElementState::Pressed {
+            self.buttons.insert(button);
+        } else {
+            self.buttons.remove(&button);
+        }
         match button {
             MouseButton::Left => {
                 let pressed = state == ElementState::Pressed;
@@ -475,6 +482,24 @@ impl InputState {
             }
             _ => {}
         }
+    }
+
+    /// The viewport's key-down table, indexed by `EInputKey`.
+    fn keys_down(&self) -> [bool; 255] {
+        let mut keys = [false; 255];
+        let held = self
+            .keys
+            .iter()
+            .filter_map(|&code| input_key::keyboard_input_key(code))
+            .chain(
+                self.buttons
+                    .iter()
+                    .filter_map(|&button| input_key::mouse_input_key(button)),
+            );
+        for key in held {
+            keys[usize::from(key)] = true;
+        }
+        keys
     }
 
     fn player_input(&mut self, delta_time: f32) -> PlayerInput {
@@ -517,6 +542,7 @@ impl InputState {
 
     fn clear(&mut self) {
         self.keys.clear();
+        self.buttons.clear();
         self.mouse_delta = (0.0, 0.0);
         self.cast_mouse = false;
         self.boost_mouse = false;
@@ -1546,6 +1572,9 @@ impl Graphics {
             self.gameplay_settings.instant_pickup_wizard_cards,
             self.runtime.player_state_name(),
         );
+        for (key, down) in (0..=u8::MAX).zip(self.input.keys_down()) {
+            self.runtime.set_key_down(key, down);
+        }
         match self
             .runtime
             .set_player_input(input)
