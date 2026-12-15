@@ -11,7 +11,9 @@ use crate::{
 };
 
 const MIN_SUPPORTED_VERSION: u16 = 61;
-const MAX_SUPPORTED_VERSION: u16 = 76;
+/// HP1 ships versions up to 76 and HP2 ships version 79. Versions 77 and 78
+/// were not observed in either game but are accepted with the same layout.
+const MAX_SUPPORTED_VERSION: u16 = 79;
 
 pub(crate) fn read_summary(bytes: &[u8], source: Arc<str>) -> Result<PackageSummary> {
     let mut archive = Archive::new(bytes, Arc::clone(&source));
@@ -275,7 +277,48 @@ fn archive_source(archive: &Archive<'_>) -> Arc<str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::ObjectReference;
+    use crate::{Error, ObjectReference, PACKAGE_MAGIC};
+
+    /// A generation-header package with one `None` name and empty object tables.
+    fn minimal_package(version: u16) -> Vec<u8> {
+        const HEADER_LEN: u32 = 64;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&PACKAGE_MAGIC.to_le_bytes());
+        bytes.extend_from_slice(&version.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        let tables_end = HEADER_LEN + 1 + 5 + 4;
+        for value in [1, HEADER_LEN, 0, tables_end, 0, tables_end] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 16]);
+        for value in [1u32, 0, 1] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(bytes.len(), HEADER_LEN as usize);
+        bytes.push(5);
+        bytes.extend_from_slice(b"None\0");
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn accepts_generation_versions_through_hp2() {
+        for version in [68, 76, 77, 78, 79] {
+            let summary = super::read_summary(&minimal_package(version), "test".into()).unwrap();
+            assert_eq!(summary.header.version, version);
+            assert_eq!(summary.names.len(), 1);
+        }
+    }
+
+    #[test]
+    fn rejects_versions_above_hp2() {
+        let error = super::read_summary(&minimal_package(80), "test".into()).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::UnsupportedVersion { version: 80, .. }
+        ));
+    }
 
     #[test]
     fn object_reference_sign_selects_table() {

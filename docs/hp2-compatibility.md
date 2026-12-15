@@ -3,8 +3,9 @@
 This note records a first survey of whether the PC release of Harry Potter and
 the Chamber of Secrets (HP2) can share OpenHP1's decoders and runtime. It
 covers what was measured, what differs from HP1, and what remains unverified.
-It is a feasibility assessment, not a claim of HP2 support. OpenHP1 currently
-accepts package versions 61 through 76 only.
+It is a feasibility assessment, not a claim of HP2 support. The package loader
+now accepts versions 61 through 79, but HP2's bytecode, natives, and audio are
+not yet supported.
 
 All measurements were taken by temporarily raising `MAX_SUPPORTED_VERSION` in
 `openhp1-package` to 79 and running the repository's own scan examples, plus
@@ -130,12 +131,14 @@ bytecode decodes.
 
 HP2 fits OpenHP1's architecture as a second supported game, not a separate
 project. The shared package, mesh, map, scene, and most of the script layers
-accept HP2 content with only the version limit raised. The concrete gaps are:
+accept HP2 content with only the version limit raised. Two prerequisites are
+done: the loader accepts package versions up to 79, and executables pass their
+game identity and settings folder explicitly (`GameProfile` and
+`GameSettings` in `openhp1-package`). The remaining gaps are:
 
-1. Accept package versions up to 79, with synthetic tests.
-2. Version-79 bytecode token changes, traced from HP2's `Core.dll`.
-3. HP2's added natives, Ogg music playback, and dialogue `.uax` decoding.
-4. Separating HP1-specific shell code in `openhp1-game`, such as the HUD and
+1. Version-79 bytecode token changes, traced from HP2's `Core.dll`.
+2. HP2's added natives, Ogg music playback, and dialogue `.uax` decoding.
+3. Separating HP1-specific shell code in `openhp1-game`, such as the HUD and
    menus, from shared code.
-5. Per-game engine evidence, because HP1's native findings cannot be assumed
+4. Per-game engine evidence, because HP1's native findings cannot be assumed
    to carry over to HP2's binaries.

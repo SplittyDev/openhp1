@@ -1,4 +1,5 @@
-//! Read-only support for the Unreal Engine 1 package container used by HP1.
+//! Read-only support for the Unreal Engine 1 package container used by HP1 and
+//! HP2.
 //!
 //! Maps (`.unr`), textures (`.utx`), sounds (`.uax`), music (`.umx`), and
 //! compiled script packages (`.u`) share this container. This crate parses the

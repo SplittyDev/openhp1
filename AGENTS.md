@@ -93,8 +93,8 @@ Detailed package and map notes live in
 [`docs/map-format.md`](docs/map-format.md).
 
 - `.unr`, `.utx`, `.uax`, `.umx`, and `.u` share the Unreal package container
-  with little-endian magic `0x9E2A83C1`. Support the local package-version range
-  from 61 through 76.
+  with little-endian magic `0x9E2A83C1`. Support package versions 61 through
+  79: HP1 ships 61 through 76, and HP2 ships 79.
 - Discover packages from configured `[Core.System] Paths`, confirm package
   magic, and resolve package names and Windows-era filenames
   case-insensitively. Do not trust only the final extension; localized files
