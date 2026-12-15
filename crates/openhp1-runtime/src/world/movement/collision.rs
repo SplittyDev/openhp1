@@ -33,17 +33,22 @@ pub(super) fn collision_actor_from_fields(
         Some(value) => Err(format!("actor property {name} is {value:?}")),
         None => Ok(Vec3::ZERO),
     };
-    let float = |field: &ObjectId, name| match instance.get(field) {
-        Some(StoredValue::Value(Value::Float(value))) if value.is_finite() && *value >= 0.0 => {
-            Ok(*value)
-        }
-        Some(value) => Err(format!("actor property {name} is {value:?}")),
-        None => Ok(0.0),
-    };
     let boolean = |field: &ObjectId, name| match instance.get(field) {
         Some(StoredValue::Value(Value::Bool(value))) => Ok(*value),
         Some(value) => Err(format!("actor property {name} is {value:?}")),
         None => Ok(false),
+    };
+    // Engine.dll's FCollisionHash::AddActor asserts bCollideActors, so the
+    // engine never reads the collision size of an actor that does not
+    // collide. Shipped HP2 maps author unusable sizes on such actors.
+    let collide_actors = boolean(&fields.collide_actors, "bCollideActors")?;
+    let float = |field: &ObjectId, name| match instance.get(field) {
+        Some(StoredValue::Value(Value::Float(value))) if value.is_finite() && *value >= 0.0 => {
+            Ok(*value)
+        }
+        Some(StoredValue::Value(Value::Float(value))) if !collide_actors => Ok(*value),
+        Some(value) => Err(format!("actor property {name} is {value:?}")),
+        None => Ok(0.0),
     };
     let byte = |field: &ObjectId, name| match instance.get(field) {
         Some(StoredValue::Value(Value::Byte(value))) => Ok(*value),
@@ -88,7 +93,7 @@ pub(super) fn collision_actor_from_fields(
         ),
         collide_type: byte(&fields.collide_type, "CollideType")?,
         b_static: boolean(&fields.b_static, "bStatic")?,
-        collide_actors: boolean(&fields.collide_actors, "bCollideActors")?,
+        collide_actors,
         block_actors: boolean(&fields.block_actors, "bBlockActors")?,
         block_players: boolean(&fields.block_players, "bBlockPlayers")?,
         player_collision: fields.player_collision,
@@ -416,6 +421,45 @@ mod tests {
             main_scale: Vec3::ONE,
             shape_bounds: None,
         }
+    }
+
+    #[test]
+    fn only_colliding_actors_require_a_usable_collision_size() {
+        let field = |index: usize| runtime_actor_id(900 + index);
+        let fields = CollisionFields {
+            location: field(0),
+            height: field(1),
+            radius: field(2),
+            width: field(3),
+            rotation: field(4),
+            collide_type: field(5),
+            b_static: field(6),
+            collide_actors: field(7),
+            block_actors: field(8),
+            block_players: field(9),
+            brush: field(10),
+            pre_pivot: field(11),
+            main_scale: None,
+            player_collision: false,
+        };
+        let mut instance = InstanceState::default();
+        instance.insert(
+            fields.width.clone(),
+            StoredValue::Value(Value::Float(-553_295_800_000.0)),
+        );
+        instance.insert(
+            fields.collide_actors.clone(),
+            StoredValue::Value(Value::Bool(false)),
+        );
+        let actor = collision_actor_from_fields(1, &instance, &fields, None, None).unwrap();
+        assert!(!actor.collide_actors);
+        assert_eq!(actor.width, -553_295_800_000.0);
+
+        instance.insert(
+            fields.collide_actors.clone(),
+            StoredValue::Value(Value::Bool(true)),
+        );
+        assert!(collision_actor_from_fields(1, &instance, &fields, None, None).is_err());
     }
 
     #[test]
