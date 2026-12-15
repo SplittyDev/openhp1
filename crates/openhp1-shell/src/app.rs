@@ -488,14 +488,9 @@ impl InputState {
     fn keys_down(&self) -> [bool; 255] {
         let mut keys = [false; 255];
         let held = self
-            .keys
+            .buttons
             .iter()
-            .filter_map(|&code| input_key::keyboard_input_key(code))
-            .chain(
-                self.buttons
-                    .iter()
-                    .filter_map(|&button| input_key::mouse_input_key(button)),
-            );
+            .filter_map(|&button| input_key::mouse_input_key(button));
         for key in held {
             keys[usize::from(key)] = true;
         }

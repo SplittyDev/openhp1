@@ -123,10 +123,10 @@ declared native indices of `Function` exports in the shipped `.u` packages.
 | 330 `GetCurrentKeyState(Key)` | `harry.PlayerInput` (3), for `IK_LeftMouse`, `IK_RightMouse`, and `IK_MiddleMouse` | clamps `Key` to 0..254 and returns the first viewport's `UInput` key-down entry, or false without a viewport | implemented |
 | 328 `BoneRot(Bone)` | `Basilisk.Tick` | for a skeletal mesh, finds the bone with `BoneIndex`, asks the mesh (virtual slot `0x9c`) for that bone's coordinates on this actor, and returns their `OrthoRotation`; otherwise it writes no result | not implemented |
 
-The shell reports held keys and mouse buttons to the runtime by their
-`EInputKey` values from HP2's `Engine.u`. Those values equal Windows
-virtual-key codes, so either Shift, Control, or Alt key reports the generic
-`IK_Shift`, `IK_Ctrl`, or `IK_Alt`. `BoneRot` needs the actor's animated
+The shell reports held mouse buttons to the runtime by their `EInputKey`
+values from HP2's `Engine.u`. Keyboard keys are not reported yet: no shipped
+script queries one, and how the original viewport fills the table for them
+has not been traced. `BoneRot` needs the actor's animated
 bone transform in world space inside the runtime, and the mesh method at
 slot `0x9c` has not been identified. The only map that places a `Basilisk` is
 `Adv12Chamber.unr`, which does not load yet.

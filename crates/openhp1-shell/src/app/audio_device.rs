@@ -67,7 +67,8 @@ impl AudioDevice {
             }
             // ALAudio registers both volumes as float config properties and
             // clamps them to 0..1 in `PostEditChange`. It has no output
-            // latency setting.
+            // latency setting. HP2's `Default.ini` sets both volumes; the
+            // 0.0 fallback for a missing key is not taken from ALAudio.
             Self::OpenAl => {
                 let volume = |key| {
                     config(key)

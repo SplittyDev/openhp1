@@ -122,8 +122,13 @@ than an ALAudio source index; shipped scripts only test the handle against 0
 and pass it back to `StopMusic`. The shell streams each handle through Kira
 with ALAudio's fade state machine. The shell drops its audio player on level
 change, which stops music as `SetViewport` does. One `MusicTrigger` in
-`Grandstaircase_hub.unr` names `SM_SCL_StealthSneak_01_E.ogg`, which HP2 does
-not ship, so it gets handle 0 in both engines.
+`Grandstaircase_hub.unr` names `SM_SCL_StealthSneak_01_E.ogg`. HP2 ships
+`SM_SCL_StealthSneak_01E.ogg` but no file with that name, so the trigger gets
+handle 0 in both engines.
+
+While the level is paused, ALAudio's `Update` calls `PauseSounds`, which
+pauses every playing source, music included. The shell does not pause sounds
+or music yet, so fades keep advancing while a menu pauses the game.
 Actor-channel replacement and `StopSound` stop the prior voice immediately,
 matching Galaxy rather than overlapping it with Kira's default fade.
 Actor sounds enter Kira after the configured Galaxy `Latency` delay. Replaced
