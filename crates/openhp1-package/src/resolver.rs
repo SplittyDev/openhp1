@@ -495,7 +495,7 @@ impl PackageStore {
         selected_directory
             .into_iter()
             .chain(std::iter::once(self.system_dir.as_path()))
-            .find_map(|directory| find_file(directory, &language_file))
+            .find_map(|directory| find_relative_file(directory, &language_file))
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| localization_value(&String::from_utf8_lossy(&bytes), section, key))
             .unwrap_or_default()
@@ -994,6 +994,31 @@ fn find_music_file(game_root: &Path, song: &str) -> Option<PathBuf> {
     } else {
         find_file(&directory, &format!("{song}.ogg"))
     }
+}
+
+/// Resolves a Windows-style relative path such as `Cutscenes\\Intro.int`,
+/// matching each directory and the file name case-insensitively.
+fn find_relative_file(directory: &Path, relative: &str) -> Option<PathBuf> {
+    let mut components = relative
+        .split(['\\', '/'])
+        .filter(|component| !component.is_empty())
+        .collect::<Vec<_>>();
+    let file = components.pop()?;
+    let mut current = directory.to_path_buf();
+    for component in components {
+        current = fs::read_dir(&current)
+            .ok()?
+            .filter_map(Result::ok)
+            .find(|entry| {
+                entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|actual| actual.eq_ignore_ascii_case(component))
+            })?
+            .path();
+    }
+    find_file(&current, file)
 }
 
 fn find_file(directory: &Path, name: &str) -> Option<PathBuf> {
@@ -1955,6 +1980,20 @@ mod tests {
             Some("Localized.int_utx")
         );
         assert_eq!(store.localize("Pickup", "all", "Greeting"), "Welcome");
+        fs::create_dir_all(system.join("CUTSCENES")).unwrap();
+        fs::write(
+            system.join("CUTSCENES/00001Intro.int"),
+            "[Thread_0]\nline_0=Sleep 1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            store.localize("Cutscenes\\00001intro", "thread_0", "line_0"),
+            "Sleep 1"
+        );
+        assert_eq!(
+            store.localize("Missing\\00001intro", "thread_0", "line_0"),
+            ""
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

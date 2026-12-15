@@ -851,6 +851,9 @@ matching the skeletal-mesh pointer copied by the native function.
 fire direction and updates its `bestAim` and `bestDist` output parameters.
 `Object.Localize` reads case-insensitive section/key values from the package's
 English `.int` file and returns an empty string when no entry is available.
+A package name containing `\` or `/` is a path relative to the `System`
+directory, as in HP2's `Cutscenes\00001PrivetIntro`; each directory matches
+case-insensitively.
 Native class imports without serialized class exports remain opaque class
 handles so `DynamicLoadObject` can resolve qualified resources such as sounds.
 `GetSoundDuration` reads embedded WAV metadata or sums MPEG Layer I and Layer

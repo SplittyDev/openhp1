@@ -35,10 +35,12 @@ Notable differences in the file inventory:
   `.FRE_uax`, `.SPA_uax`). Other sounds are in `HPSounds.u` and map packages.
 - Music is shipped as loose Ogg Vorbis files, not `.umx` packages. The audio
   device is `ALAudio.ALAudioSubsystem`, backed by OpenAL and the Vorbis DLLs.
-- Cutscenes are scripted in about 200 per-cutscene `.int` text files under
+- Cutscenes are scripted in 214 per-cutscene `.int` text files under
   `System/CUTSCENES`. Each file is a `[Thread_N]` section of numbered
   `line_N` commands, such as camera moves, spline following, triggers, and
-  sleeps.
+  sleeps. The cabinet installs them, with `System/Thumbnails`, from
+  `Component_5`; an installation copied without those subdirectories still
+  loads every map, but no cutscene can run.
 
 ## Package container
 
@@ -147,8 +149,22 @@ before they are relied on.
 
 The cutscene interpreter is UnrealScript in `HGame.u` (`CutScene`,
 `CutScript`, `CutSceneManager`, `CutScriptDisk`, and related classes). It does
-not appear to be native code, so it can run on the existing VM now that its
-bytecode decodes. This has not been tested.
+not appear to be native code, so it runs on the existing VM.
+`CutScene.CreateThreads` and `CutScriptDisk.load` read each script line with
+`Localize("thread_N", "line_N", "Cutscenes\\" $ FileName)`, so the package
+argument names a file in a subdirectory of `System`. `PackageStore::localize`
+follows each backslash- or slash-separated directory case-insensitively.
+
+`PrivetDr.unr`, the first story map (entry 0 of `FEMainPage.LevelList`), is a
+cutscene stage rather than a free-roaming level: it holds Harry's bedroom,
+Privet Drive at night, the flying-car set, and the Flourish and Blotts street.
+Its `CutScene3` has `bLevelLoadStarts` and plays `00001PrivetIntro`, which in
+turn triggers `PrivetIntroPart2`. With the scripts present, the headless probe
+shows `BaseCam` leaving its start position and moving between those sets.
+Without them, the view stays at the camera's start position on the street set,
+whose unfinished brick shell is never seen in the original. Whether the
+sequence's timing matches the original has not been checked: its `say` lines
+wait on dialogue playback.
 
 ## Not yet verified
 
