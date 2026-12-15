@@ -160,11 +160,15 @@ bytecode decodes. This has not been tested.
   `MusicTrigger`s resolves except one the game does not ship; see
   [`audio.md`](audio.md#hp2-music). Music has not been heard in a running
   game.
-- No HP2 gameplay was run. With HP2 settings, a probe configured the game root
-  (`startup.unr` from `[URL] LocalMap`, language `int`), loaded `startup.unr`,
-  `Entryhall_hub.unr`, and `Grounds_hub.unr`, and initialized the script
-  runtime for each. `openhp2-game` has not been launched in a window, and
-  initialization does not show that HP2 scripts run correctly.
+- HP2 maps run without a window through
+  `cargo run -p openhp1-scene --example runtime_probe -- hp2 <map.unr> [seconds]`,
+  which repeats the game shell's runtime setup, player possession, and
+  per-frame updates with no player input and lists each distinct error. With
+  10 seconds per map, 38 of the 41 maps report no errors. `Adv12Chamber.unr`
+  does not load. `Ch3Diffindo.unr` fails while possessing the player, because
+  `SetPhysics` reads a garbage `CollisionWidth`. `Quidditch.unr` fails from
+  frame 129 with "assignment target is not a variable". No input, menus,
+  or longer play has been tested.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD
   are a separate frontend. `openhp1-runtime` still contains HP1-specific code
   that HP2 will need its own versions of: HUD state readers in
