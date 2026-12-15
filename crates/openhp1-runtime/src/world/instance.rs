@@ -1330,8 +1330,13 @@ impl ScriptRuntime {
             self.frame_arguments.insert(key, Arc::clone(&bindings));
             bindings
         };
+        // Core.dll's UObject::CallFunction zero-fills the new frame before it
+        // evaluates the arguments, so an omitted optional parameter keeps the
+        // zero value of its declared type.
         for &(field, argument, _) in bindings.iter() {
-            if let Some(value) = arguments.get(argument) {
+            if let Some(value) = arguments.get(argument)
+                && !matches!(value, Value::None)
+            {
                 frame.set_local(field, value.clone());
             }
         }
