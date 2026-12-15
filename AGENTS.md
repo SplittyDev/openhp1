@@ -148,6 +148,9 @@ Keep the focused notes in
 - UE1 skeletal meshes use a mirrored ActorX local Y axis. Mirror Y, reverse
   triangle winding, negate `RotationOrigin.Yaw`, and conjugate ActorX bone
   orientations before hierarchy composition.
+- Script opcode bytes depend on the package version: version 79 inserts a
+  token at 0x38 and shifts 0x38 through 0x45 up by one. Interpret opcodes
+  through `openhp1_script::token_code` rather than matching raw bytes there.
 - State frames retain their instruction pointer and locals across latent
   actions. Runtime actions must update persistent actor state and the
   corresponding scene state without later animation ticks undoing them.

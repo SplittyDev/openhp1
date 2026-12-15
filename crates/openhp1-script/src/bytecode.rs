@@ -9,8 +9,9 @@ const MAX_DEPTH: u8 = 64;
 /// HP2's `Core.dll` (package version 79) stores `execDebugInfo` in `GNatives`
 /// slot 0x38 and moves `GlobalFunction` and the conversions `RotatorToVector`
 /// through `FloatToBool` up one slot each, into 0x39 through 0x46. HP1's
-/// `Core.dll` (package versions 61 through 76) leaves slot 0x46 empty. Every
-/// other token and native keeps its slot. Versions 77 and 78 are unobserved.
+/// `Core.dll` (package versions 61 through 76) registers no handler found in
+/// slot 0x46, and both keep `ObjectToBool` at 0x47. Every other token and
+/// native keeps its slot. Versions 77 and 78 are unobserved.
 const DEBUG_INFO_VERSION: u16 = 79;
 
 /// The only `EX_DebugInfo` format version `execDebugInfo` accepts.

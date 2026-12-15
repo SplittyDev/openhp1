@@ -75,8 +75,10 @@ HP1's. Each Core registers its `exec*` handlers by storing them into
 | `RotatorToVector` … `FloatToBool`   | 0x39–0x45   | 0x3A–0x46   |
 | `ObjectToBool` … `StringToName`     | 0x47–0x5A   | 0x47–0x5A   |
 
-HP1 leaves slot 0x46 empty, and HP2's inserted `DebugInfo` token moves the 14
-tokens in between up by one. Every other token slot and every native from
+The scan found no HP1 handler in slot 0x46. In both DLLs `ObjectToBool` is at
+0x47, and in HP2 `FloatToBool` is at 0x46, so HP2's inserted `DebugInfo` token
+moves the 14 tokens from 0x38 through 0x45 up by one without moving anything
+after them. Every other token slot and every native from
 0x60 up are the same in both DLLs. The registration pattern the scan matched
 does not cover every slot (for example 0x30 and 0x31 were not found in
 either DLL), so the exact-size decode of every shipped script is what shows
@@ -84,15 +86,17 @@ that nothing else changed.
 
 HP2's `execDebugInfo` reads a 32-bit format version and accepts only 100,
 then reads a line, a text position, and a NUL-terminated byte string. With no
-script debugger attached it has no other effect. No shipped HP2 script
-contains the token.
+script debugger attached it has no other effect. None of HP2's shipped script
+exports contains the token.
 
 `openhp1_script::token_code` applies this mapping from package version 79 on,
 and both the decoder and the runtime VM use it. With it, `ScriptExport::decode`
 decodes every `Struct`, `Function`, `State`, and `Class` export in HP2's
 `System/*.u` packages (8,452, including 1,725 in `Engine.u` and 4,948 in
-`HGame.u`) and the script exports in its maps, each to exactly its serialized
-execution size. All 6,770 HP1 script exports still decode. Versions 77 and 78
+`HGame.u`), each to exactly its serialized execution size. HP2's maps contain
+no script exports. Neither game's scripts use HP2's token 0x46, so that end of
+the shift rests on the `Core.dll` table and a synthetic test. Decoding does
+not show that HP2 scripts execute correctly. All 6,770 HP1 script exports still decode. Versions 77 and 78
 were not observed, so the mapping's lower bound is only known to lie between
 77 and 79.
 
