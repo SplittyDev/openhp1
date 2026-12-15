@@ -181,6 +181,39 @@ impl Mesh {
         )
     }
 
+    pub fn sample_skeletal_pose(
+        &self,
+        animation: &SkeletalAnimation,
+        sequence: usize,
+        phase: f32,
+        extract_root_motion: bool,
+    ) -> Result<SkeletalPose> {
+        if !phase.is_finite() {
+            return Err(Error::InvalidAnimationPhase(phase));
+        }
+        let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
+        animation.local_pose(skeletal, sequence, phase, extract_root_motion)
+    }
+
+    pub fn skeletal_pose_vertices(&self, pose: &SkeletalPose) -> Result<MeshSample> {
+        let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
+        if pose.bones.len() != skeletal.bones.len() {
+            return Err(Error::InvalidIndex {
+                field: "skeletal pose bone",
+                index: pose.bones.len(),
+                length: skeletal.bones.len(),
+            });
+        }
+        let (positions, root_motion, bone_transforms) = skin_pose(skeletal, pose);
+        let normals = vertex_normals(&positions, &self.face_vertices);
+        Ok(MeshSample {
+            positions,
+            normals,
+            root_motion,
+            bone_transforms,
+        })
+    }
+
     pub fn sample_skeletal_vertices(
         &self,
         animation: &SkeletalAnimation,
@@ -373,6 +406,17 @@ impl SkeletalAnimation {
         phase: f32,
         extract_root_motion: bool,
     ) -> Result<(Vec<Vec3>, Vec3, Vec<Mat4>)> {
+        let pose = self.local_pose(mesh, sequence, phase, extract_root_motion)?;
+        Ok(skin_pose(mesh, &pose))
+    }
+
+    fn local_pose(
+        &self,
+        mesh: &SkeletalMesh,
+        sequence: usize,
+        phase: f32,
+        extract_root_motion: bool,
+    ) -> Result<SkeletalPose> {
         let sequence_index = sequence;
         let sequence = self
             .sequences
@@ -429,34 +473,73 @@ impl SkeletalAnimation {
                 local[mesh_bone].1 = fallback.1;
             }
         }
+        Ok(SkeletalPose {
+            bones: local,
+            root_motion,
+        })
+    }
+}
 
-        let mut global = Vec::with_capacity(mesh.bones.len());
-        for (index, bone) in mesh.bones.iter().enumerate() {
-            let (orientation, position) = local[index];
-            let orientation = orientation.conjugate();
-            let transform = Mat4::from_rotation_translation(orientation, position);
-            global.push(if bone.parent == index {
-                transform
-            } else {
-                global[bone.parent] * transform
-            });
-        }
+/// Composes a local bone pose through the hierarchy and skins the mesh points.
+fn skin_pose(mesh: &SkeletalMesh, pose: &SkeletalPose) -> (Vec<Vec3>, Vec3, Vec<Mat4>) {
+    let local = &pose.bones;
+    let root_motion = pose.root_motion;
+    let mut global = Vec::with_capacity(mesh.bones.len());
+    for (index, bone) in mesh.bones.iter().enumerate() {
+        let (orientation, position) = local[index];
+        let orientation = orientation.conjugate();
+        let transform = Mat4::from_rotation_translation(orientation, position);
+        global.push(if bone.parent == index {
+            transform
+        } else {
+            global[bone.parent] * transform
+        });
+    }
 
-        let mut points = mesh.points.clone();
-        for (point, influences) in points.iter_mut().zip(&mesh.influences) {
-            if influences.is_empty() {
-                continue;
-            }
-            *point = influences.iter().fold(Vec3::ZERO, |position, influence| {
-                position
-                    + global[influence.bone].transform_point3(influence.local_position)
-                        * influence.weight
-            });
+    let mut points = mesh.points.clone();
+    for (point, influences) in points.iter_mut().zip(&mesh.influences) {
+        if influences.is_empty() {
+            continue;
         }
-        points
-            .iter_mut()
-            .for_each(|point| *point = mirror_skeletal_position(*point));
-        Ok((points, mirror_skeletal_position(root_motion), global))
+        *point = influences.iter().fold(Vec3::ZERO, |position, influence| {
+            position
+                + global[influence.bone].transform_point3(influence.local_position)
+                    * influence.weight
+        });
+    }
+    points
+        .iter_mut()
+        .for_each(|point| *point = mirror_skeletal_position(*point));
+    (points, mirror_skeletal_position(root_motion), global)
+}
+
+/// A skeletal mesh's local bone rotations and translations before hierarchy
+/// composition, plus the root motion extracted while sampling it.
+#[derive(Clone, Debug)]
+pub struct SkeletalPose {
+    bones: Vec<(Quat, Vec3)>,
+    root_motion: Vec3,
+}
+
+impl SkeletalPose {
+    /// Blends from this pose toward `target` bone by bone, as
+    /// `USkeletalMesh::ApplyAnim` tweens: rotations slerp and translations
+    /// lerp by `alpha`. The target's root motion is kept.
+    pub fn tween(&self, target: &Self, alpha: f32) -> Self {
+        Self {
+            bones: self
+                .bones
+                .iter()
+                .zip(&target.bones)
+                .map(|(from, to)| {
+                    (
+                        from.0.slerp(to.0, alpha).normalize(),
+                        from.1.lerp(to.1, alpha),
+                    )
+                })
+                .collect(),
+            root_motion: target.root_motion,
+        }
     }
 }
 
@@ -505,6 +588,29 @@ impl AnimationTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tweens_skeletal_poses_per_bone_without_collapsing_rotations() {
+        let from = SkeletalPose {
+            bones: vec![(Quat::IDENTITY, Vec3::ZERO)],
+            root_motion: Vec3::ZERO,
+        };
+        let to = SkeletalPose {
+            bones: vec![(
+                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                Vec3::new(2.0, 0.0, 0.0),
+            )],
+            root_motion: Vec3::new(0.0, 1.0, 0.0),
+        };
+        let halfway = from.tween(&to, 0.5);
+        let (rotation, translation) = halfway.bones[0];
+        assert!((rotation.length() - 1.0).abs() < 1e-5);
+        assert!(rotation.angle_between(Quat::from_rotation_z(std::f32::consts::FRAC_PI_4)) < 1e-4);
+        assert_eq!(translation, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(halfway.root_motion, to.root_motion);
+        let rotated = rotation * Vec3::X;
+        assert!((rotated.length() - 1.0).abs() < 1e-5);
+    }
 
     #[test]
     fn extracts_skeletal_root_translation_from_the_pose() {

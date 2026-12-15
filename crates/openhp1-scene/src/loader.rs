@@ -692,6 +692,7 @@ impl LoadedScene {
         };
         animation.phase = frame;
         animation.tween_from = None;
+        animation.tween_pose_from = None;
         animation.tween_attachment_from = None;
         animation.tween_bone_positions_from = None;
         let sample = animation.sample()?;
@@ -1720,6 +1721,7 @@ impl LoadedScene {
                     .tween_from
                     .as_ref()
                     .zip(tween)
+                    .filter(|_| animation.tween_pose_from.is_none())
                     .map_or(*target, |(from, tween)| from[index].lerp(*target, tween));
                 if collapsed {
                     self.hidden_actor_positions
@@ -1755,6 +1757,7 @@ impl LoadedScene {
             }
             if tween == Some(1.0) {
                 animation.tween_from = None;
+                animation.tween_pose_from = None;
                 animation.tween_attachment_from = None;
                 animation.tween_bone_positions_from = None;
             }
@@ -2008,8 +2011,13 @@ impl LoadedScene {
             .then(|| animation.local_attachment())
             .transpose()?
             .flatten();
-        let tween_bone_positions_from =
-            (tween_time > 0.0).then(|| animation.bone_positions.clone());
+        let tween_pose_from = (tween_time > 0.0)
+            .then(|| animation.skeletal_pose())
+            .transpose()?
+            .flatten();
+        let tween_bone_positions_from = (tween_time > 0.0 && tween_pose_from.is_none())
+            .then(|| animation.bone_positions.clone());
+        animation.tween_pose_from = tween_pose_from;
         animation.tween_attachment_from = tween_attachment_from;
         animation.tween_bone_positions_from = tween_bone_positions_from;
         // ponytail: keep the displayed render-space pose until moving actors need
@@ -2202,6 +2210,7 @@ struct AnimatedActorMesh {
     root_motion: bool,
     root_motion_position: Vec3,
     tween_from: Option<Vec<Vec3>>,
+    tween_pose_from: Option<openhp1_mesh::SkeletalPose>,
     tween_attachment_from: Option<Mat4>,
     tween_bone_positions_from: Option<Vec<Vec3>>,
     bone_positions: Vec<Vec3>,
@@ -2741,17 +2750,32 @@ impl AnimatedActorMesh {
     }
 
     fn sample(&self) -> openhp1_mesh::Result<openhp1_mesh::MeshSample> {
-        if let Some(animation) = &self.skeletal_animation {
-            self.mesh.sample_skeletal_vertices(
-                animation,
-                self.sequence,
-                self.phase,
-                self.root_motion,
-            )
+        if let Some(pose) = self.skeletal_pose()? {
+            self.mesh.skeletal_pose_vertices(&pose)
         } else {
             self.mesh
                 .sample_sequence_vertices(&self.mesh.animation_sequences[self.sequence], self.phase)
         }
+    }
+
+    /// The displayed local bone pose: the current sequence sample, tweened
+    /// bone by bone from the pose captured when the tween began.
+    fn skeletal_pose(&self) -> openhp1_mesh::Result<Option<openhp1_mesh::SkeletalPose>> {
+        let Some(animation) = &self.skeletal_animation else {
+            return Ok(None);
+        };
+        let target = self.mesh.sample_skeletal_pose(
+            animation,
+            self.sequence,
+            self.phase,
+            self.root_motion,
+        )?;
+        Ok(Some(match &self.tween_pose_from {
+            Some(from) if self.tween_duration > 0.0 => {
+                from.tween(&target, self.tween_elapsed / self.tween_duration)
+            }
+            _ => target,
+        }))
     }
 
     fn attachment(&self) -> openhp1_mesh::Result<Option<Mat4>> {
@@ -4172,6 +4196,7 @@ fn append_actor_mesh(
             root_motion: false,
             root_motion_position: Vec3::ZERO,
             tween_from: None,
+            tween_pose_from: None,
             tween_attachment_from: None,
             tween_bone_positions_from: None,
             bone_positions,

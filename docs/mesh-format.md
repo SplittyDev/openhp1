@@ -63,3 +63,13 @@ Do not replace this with linear signed normalization.
 Vertex and skeletal sequences interpolate between adjacent samples and wrap at
 the sequence boundary. Runtime playback treats `AnimLast` as completion rather
 than waiting for the sampler to wrap toward frame zero.
+
+Tweens between sequences blend skeletal meshes per bone, not per vertex.
+`USkeletalMesh::ApplyAnim` (HP1 body `0x1041ba60`, blend at
+`0x1041d422..0x1041d520`; HP2 body `0x1042a520`, `SlerpQuat` at `0x1042be92`)
+slerps each stored local bone rotation toward the new sequence and lerps its
+translation by the tween alpha, then composes the hierarchy and skins the mesh.
+OpenHP1 captures the displayed local pose when a tweened animation starts and
+blends it the same way; vertex meshes keep their vertex-space tween. Lerping
+skinned vertices instead collapses a bone that turns during the tween, such as
+HP2 Harry's head between idle and run, so it reads as flat.
