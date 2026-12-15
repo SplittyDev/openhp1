@@ -719,7 +719,7 @@ made from this research. Line numbers may move during implementation.
    amplify the script's wall-avoidance behavior.
 
 4. **Broom speed bindings are hard-coded instead of using active input
-   bindings.** `crates/openhp1-game/src/app.rs` maps right mouse or Shift to
+   bindings.** `crates/openhp1-shell/src/app.rs` maps right mouse or Shift to
    boost and left mouse or Z to brake. Shift is not a shipped boost default,
    A is omitted, and X cannot become brake through the options binding shown to
    the player. The UI in `app/ui.rs` displays Z and X as static text while the

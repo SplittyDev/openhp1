@@ -200,7 +200,7 @@ directly observable result.
 
 OpenHP1 currently captures the newly rendered internal presentation texture
 before egui/HUD/console and before Classic gamma/RGB565/scaling
-([app.rs:976-1037](../crates/openhp1-game/src/app.rs#L976)), then writes a
+([app.rs:976-1037](../crates/openhp1-shell/src/app.rs#L976)), then writes a
 top-down 32-bit BMP. The narrow host seam is a retained previous completed
 logical viewport updated after UI but before Classic display gamma; Classic
 then applies the separate `Brightness*1.5` readback LUT. Modern retains its

@@ -123,16 +123,27 @@ bytecode decodes.
 - Texture decoding was not scanned directly. Several maps have fewer textured
   than total surfaces, which may simply be untextured surfaces.
 - No HP2 `Sound` export or Ogg stream was decoded.
-- No HP2 gameplay was run. Map loading does not demonstrate script execution.
+- No HP2 gameplay was run. With HP2 settings, a probe configured the game root
+  (`startup.unr` from `[URL] LocalMap`, language `int`), loaded `startup.unr`,
+  `Entryhall_hub.unr`, and `Grounds_hub.unr`, and initialized the script
+  runtime for each. `openhp2-game` has not been launched in a window, and
+  initialization does not show that HP2 scripts run correctly.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD
   are a separate frontend. `openhp1-runtime` still contains HP1-specific code
   that HP2 will need its own versions of: HUD state readers in
   `world/actor/player.rs` (for example `Fluffy`, `Peeves`, and
   `baseQHudGame`), the `FEBook`, `FEQuidMatchPage`, and `HPConsole` menu
   bridges in `world/execution`, and the `baseHarry`/`KillHarry` handling when
-  an actor falls out of the world in `world/physics/events.rs`. The shell's
-  optional instant wizard-card pickup also checks HP1's `PickingUpWizardCard`
-  player state.
+  an actor falls out of the world in `world/physics/events.rs`.
+- `openhp1-shell` still has some HP1 specifics:
+  - Optional instant wizard-card pickup checks HP1's `PickingUpWizardCard`
+    player state.
+  - The audio fallback is `Galaxy.GalaxyAudioSubsystem` when `Default.ini`
+    names no `AudioDevice`. HP2's `Default.ini` names `ALAudio`.
+  - The gameplay options (`AutoLearnSpells`, `InstantPickupWizardCards`, and
+    others) come from HP1. They are also written to `OpenHP2.ini`.
+- The viewer, window editor, and scan examples use HP1 settings. Pointed at
+  HP2 data, they read and write HP1's settings folder.
 
 ## Assessment
 

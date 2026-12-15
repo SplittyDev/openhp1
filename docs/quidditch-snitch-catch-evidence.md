@@ -281,7 +281,7 @@ those shipped defaults. `HarryPotter.BroomHarry.PlayerInput` compiled export
 
 OpenHP1's host mapping is deliberately different and broader:
 
-- `crates/openhp1-game/src/app.rs` maps a fresh Space, either Control key, or a
+- `crates/openhp1-shell/src/app.rs` maps a fresh Space, either Control key, or a
   fresh right-click to the one-frame `PlayerInput.jump` action;
 - `crates/openhp1-runtime/src/world/actor/player.rs` writes that action to
   `bBroomAction`;

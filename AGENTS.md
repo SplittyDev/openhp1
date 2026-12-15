@@ -83,8 +83,9 @@ committed copies.
   cursor grabbing, fullscreen behavior, or frame scheduling.
 - Each game executable, `openhp1-game` and `openhp2-game`, is a thin binary
   that supplies its menus and HUD as an `openhp1_shell::Frontend` and calls
-  `openhp1_shell::run` with its `GameProfile`. Game-specific UI, script
-  function names, and map names belong in the frontend, not the shell.
+  `openhp1_shell::run` with its `GameProfile`. Put game-specific UI, script
+  function names, and map names in the frontend, not the shell. The shell's
+  remaining HP1 specifics are listed in `docs/hp2-compatibility.md`.
 - Use `kira` for PCM playback, mixing, spatial sound, and streaming. Keep
   package decoding and platform playback in `openhp1-audio`, and keep the
   original game's playback policy in the runtime and game.

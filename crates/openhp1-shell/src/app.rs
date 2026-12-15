@@ -714,7 +714,7 @@ impl Graphics {
         };
         let player = runtime
             .player_actor()
-            .context("Lev_Tut1 has no registered PlayerPawn actor")?;
+            .context("the map has no registered PlayerPawn actor")?;
         if let Some(saved) = saved {
             let map = map_identifier(&scene.path, &game_root)?;
             let actions = runtime.restore_game(&map, saved)?;

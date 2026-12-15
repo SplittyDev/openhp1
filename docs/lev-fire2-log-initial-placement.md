@@ -46,7 +46,7 @@ mcp__semble__search
 ```
 
 Semble located
-`crates/openhp1-game/src/app/console/commands/report.rs:22`. Reading the
+`crates/openhp1-shell/src/app/console/commands/report.rs:22`. Reading the
 function established that reports are written below the active settings
 directory in `Reports/`; the report includes every named actor within 2048
 Unreal units and records package path, zero-based export index, class,
