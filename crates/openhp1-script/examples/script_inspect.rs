@@ -26,15 +26,57 @@ fn main() -> Result<(), Box<dyn Error>> {
         script.bytecode.raw_len,
         script.bytecode.bytes.len()
     );
-    for token in script.bytecode.tokens {
+    let bytes = &script.bytecode.bytes;
+    let summary = package.summary();
+    let object_name = |reference: i32| -> String {
+        if reference > 0 {
+            summary.exports.get(reference as usize - 1).map_or_else(
+                || format!("export {reference}"),
+                |export| summary.name(export.object_name).to_owned(),
+            )
+        } else if reference < 0 {
+            summary.imports.get((-reference) as usize - 1).map_or_else(
+                || format!("import {reference}"),
+                |import| summary.name(import.object_name).to_owned(),
+            )
+        } else {
+            "None".to_owned()
+        }
+    };
+    for token in &script.bytecode.tokens {
+        let name = token_name(token.opcode, script.bytecode.version);
+        let operand = bytes.get(token.offset + 1..);
+        let i32_at = |start: usize| {
+            operand
+                .and_then(|operand| operand.get(start..start + 4))
+                .map(|value| i32::from_le_bytes(value.try_into().unwrap()))
+        };
+        let detail = match name {
+            "LocalVariable" | "InstanceVariable" | "DefaultVariable" | "StructMember"
+            | "ObjectConst" => i32_at(0).map(|reference| format!(" {}", object_name(reference))),
+            "Jump" | "JumpIfNot" => operand
+                .and_then(|operand| operand.get(..2))
+                .map(|value| format!(" -> {:#06x}", u16::from_le_bytes([value[0], value[1]]))),
+            "FloatConst" => i32_at(0).map(|value| format!(" {}", f32::from_bits(value as u32))),
+            "IntConst" => i32_at(0).map(|value| format!(" {value}")),
+            "StringConst" => operand.map(|operand| {
+                let text = operand.split(|byte| *byte == 0).next().unwrap_or_default();
+                format!(" {:?}", String::from_utf8_lossy(text))
+            }),
+            "IntConstByte" | "ByteConst" => operand
+                .and_then(|operand| operand.first())
+                .map(|value| format!(" {value}")),
+            _ => None,
+        }
+        .unwrap_or_default();
         println!(
-            "  {:#06x} {:indent$}{}{call}",
+            "  {:#06x} {:indent$}{name}{detail}{call}",
             token.offset,
             "",
-            token_name(token.opcode, script.bytecode.version),
             indent = usize::from(token.depth) * 2,
             call = token
                 .call
+                .as_ref()
                 .map(|call| format!(" {call:?}"))
                 .unwrap_or_default()
         );
