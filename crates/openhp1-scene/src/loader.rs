@@ -63,6 +63,7 @@ pub struct LoadedScene {
     sprites: Vec<SpriteActor>,
     root_motions: Vec<(usize, Vec3)>,
     hidden_actor_positions: HashMap<usize, Vec<Vec3>>,
+    destroyed_actors: HashSet<usize>,
     attached_weapons: HashMap<usize, SceneObject>,
     water_animations: TextureAnimations,
     changed_lightmaps: Vec<usize>,
@@ -422,6 +423,7 @@ impl LoadedScene {
             sprites,
             root_motions: Vec::new(),
             hidden_actor_positions,
+            destroyed_actors: HashSet::new(),
             attached_weapons: HashMap::new(),
             water_animations,
             changed_lightmaps: Vec::new(),
@@ -1461,6 +1463,7 @@ impl LoadedScene {
             .get_mut(actor_index)
             .context("runtime refers to a missing scene actor")?;
         actor.hidden = true;
+        self.destroyed_actors.insert(actor_index);
         self.hidden_actor_positions.remove(&actor_index);
         let render = actor.render.take();
         let animated = actor.animation.take().is_some();
@@ -1564,7 +1567,11 @@ impl LoadedScene {
             .actors
             .get(actor)
             .is_some_and(|target| target.draw_type == 2 && target.mesh.is_some());
+        // Script that destroys its actor keeps running until the function
+        // returns, so it may still request animations on it.
+        let destroyed = self.destroyed_actors.contains(&actor);
         rendered_mesh
+            && !destroyed
             && self
                 .actor_animation_sequences(actor)
                 .iter()
@@ -6290,6 +6297,24 @@ mod tests {
                 .any(|diagnostic| diagnostic == "runtime could not play animation breathE")
         );
 
+        // Script may keep animating an actor it destroyed until its function
+        // returns; that is not a missing capability.
+        scene.actors[0].diagnostics.clear();
+        scene.destroy_actor(0).unwrap();
+        crate::apply_runtime_actions(
+            &mut scene,
+            &mut runtime,
+            vec![ActorAction::PlayAnimation {
+                actor: 0,
+                sequence: "Breathe".to_owned(),
+                rate: 1.0,
+                tween_time: 0.0,
+                root_motion: false,
+            }],
+        )
+        .unwrap();
+        assert!(scene.actors[0].diagnostics.is_empty());
+
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -7208,6 +7233,7 @@ mod tests {
             sprites: Vec::new(),
             root_motions: Vec::new(),
             hidden_actor_positions: Default::default(),
+            destroyed_actors: Default::default(),
             attached_weapons: Default::default(),
             water_animations: super::TextureAnimations::default(),
             changed_lightmaps: Vec::new(),
