@@ -1779,7 +1779,9 @@ mod tests {
     fn tut1_windows_feed_a_finite_number_of_shaft_prisms() {
         let level =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res/Maps/Lev_Tut1.unr");
-        let scene = openhp1_scene::LoadedScene::load(level).unwrap();
+        let scene =
+            openhp1_scene::LoadedScene::load(level, &openhp1_scene::GameProfile::HP1.settings())
+                .unwrap();
         let aperture_layers = scene
             .render
             .surface_materials
@@ -1879,7 +1881,9 @@ mod tests {
     fn tut1_lantern_fixtures_contain_transmissive_panes_and_opaque_frames() {
         let level =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res/Maps/Lev_Tut1.unr");
-        let loaded = openhp1_scene::LoadedScene::load(level).unwrap();
+        let loaded =
+            openhp1_scene::LoadedScene::load(level, &openhp1_scene::GameProfile::HP1.settings())
+                .unwrap();
         let scene = &loaded.render;
         let corona_actors = scene
             .coronas

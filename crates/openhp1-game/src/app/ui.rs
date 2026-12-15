@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use egui::{Align2, Color32, FontId, Id, LayerId, Order, Pos2, Rect, Sense, TextureHandle, Vec2};
 use openhp1_audio::AudioClip;
-use openhp1_package::{ConfigEntry, ObjectReference, PackageStore, ResolvedObject};
+use openhp1_package::{ConfigEntry, GameSettings, ObjectReference, PackageStore, ResolvedObject};
 use openhp1_render::{AmbientOcclusion, Antialiasing, DisplaySettings, RendererMode, ToneMapper};
 use openhp1_runtime::{BossHealthUiState, HudGameKind, PlayerUiState, ScriptRuntime};
 use openhp1_texture::{Palette, Texture};
@@ -586,7 +586,7 @@ pub(super) struct GameUi {
     gameplay: GameplaySettings,
     open_combo: Option<usize>,
     game_root: PathBuf,
-    settings_dir: PathBuf,
+    settings: GameSettings,
     quidditch_unlocked: u8,
     quidditch: QuidditchLeague,
     player: PlayerUiState,
@@ -659,11 +659,11 @@ impl GameUi {
         context: &egui::Context,
         game_root: &Path,
         map: &Path,
-        settings_dir: &Path,
+        settings: &GameSettings,
         save_dir: &Path,
         options: OptionsState,
     ) -> Result<Self> {
-        let mut packages = PackageStore::scan_game_root_with_settings_dir(game_root, settings_dir)?;
+        let mut packages = PackageStore::scan_game_root(game_root, settings)?;
         let textures = UiTextures {
             main_background: (1..=6)
                 .map(|index| {
@@ -1191,9 +1191,10 @@ impl GameUi {
                 .flatten()
         });
         let mut quidditch_unlocked = quidditch_unlock(&packages);
-        let misplaced_quidditch_unlocked = quidditch_unlock(
-            &PackageStore::scan_game_root_with_settings_dir(game_root, save_dir)?,
-        );
+        let misplaced_quidditch_unlocked = quidditch_unlock(&PackageStore::scan_game_root(
+            game_root,
+            &settings.with_dir(save_dir),
+        )?);
         if misplaced_quidditch_unlocked > quidditch_unlocked {
             quidditch_unlocked = misplaced_quidditch_unlocked;
             save_quidditch_unlock(&packages, quidditch_unlocked)?;
@@ -1219,7 +1220,7 @@ impl GameUi {
             gameplay,
             open_combo: None,
             game_root: game_root.to_path_buf(),
-            settings_dir: settings_dir.to_path_buf(),
+            settings: settings.clone(),
             quidditch_unlocked,
             quidditch: QuidditchLeague::default(),
             player: PlayerUiState::default(),
@@ -1315,7 +1316,7 @@ impl GameUi {
             return Ok(());
         }
         save_quidditch_unlock(
-            &PackageStore::scan_game_root_with_settings_dir(&self.game_root, &self.settings_dir)?,
+            &PackageStore::scan_game_root(&self.game_root, &self.settings)?,
             level,
         )?;
         self.quidditch_unlocked = level;
@@ -1663,8 +1664,7 @@ impl GameUi {
             self.action = self.story_event.take().map(Action::DispatchStoryEvent);
             return Ok(());
         }
-        let mut packages =
-            PackageStore::scan_game_root_with_settings_dir(&self.game_root, &self.settings_dir)?;
+        let mut packages = PackageStore::scan_game_root(&self.game_root, &self.settings)?;
         self.story_pages = load_story_pages(&self.context, &mut packages, pages)?;
         self.open = true;
         self.page = Page::StoryBook;
@@ -4069,7 +4069,9 @@ mod tests {
     #[ignore = "requires local original game files"]
     fn all_story_assets_load_from_shipped_packages() {
         let game_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res");
-        let mut packages = PackageStore::scan_game_root(&game_root).unwrap();
+        let mut packages =
+            PackageStore::scan_game_root(&game_root, &openhp1_package::GameProfile::HP1.settings())
+                .unwrap();
         let context = egui::Context::default();
         let loaded = STORY_BOOKS
             .iter()
@@ -4102,15 +4104,15 @@ mod tests {
         ));
         let save_dir = settings_dir.join("Saves");
         fs::create_dir_all(&save_dir).unwrap();
-        let misplaced =
-            PackageStore::scan_game_root_with_settings_dir(&game_root, &save_dir).unwrap();
+        let hp1 = GameSettings::new(openhp1_package::GameProfile::HP1, &settings_dir);
+        let misplaced = PackageStore::scan_game_root(&game_root, &hp1.with_dir(&save_dir)).unwrap();
         save_quidditch_unlock(&misplaced, 1).unwrap();
 
         let mut ui = GameUi::load(
             &egui::Context::default(),
             &game_root,
             &game_root.join("Maps/startup.unr"),
-            &settings_dir,
+            &hp1,
             &save_dir,
             OptionsState {
                 graphics: GraphicsSettings::default(),
@@ -4123,8 +4125,7 @@ mod tests {
 
         assert_eq!(ui.quidditch_unlocked, 1);
         ui.unlock_quidditch(2).unwrap();
-        let settings =
-            PackageStore::scan_game_root_with_settings_dir(&game_root, &settings_dir).unwrap();
+        let settings = PackageStore::scan_game_root(&game_root, &hp1).unwrap();
         assert_eq!(quidditch_unlock(&settings), 2);
         assert_eq!(quidditch_unlock(&misplaced), 1);
         fs::remove_dir_all(settings_dir).unwrap();

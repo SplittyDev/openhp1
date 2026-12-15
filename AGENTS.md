@@ -66,6 +66,11 @@ committed copies.
 - `openhp1-launcher` uses eframe for game-data configuration and starts the
   sibling `openhp1-game` executable. Both executables resolve the original
   game root through `openhp1-package` and `OpenHP1.ini`.
+- Each executable states which original game it runs with a
+  `GameProfile` (HP1 or HP2) and passes the resulting `GameSettings`
+  explicitly to package, runtime, and scene construction. Each game has its own
+  settings folder, INI, override variable, and inferred install roots. Shared
+  crates never hardcode a game's identity or infer it from installed files.
 - Classic and modern rendering share one scene, batching, material, sky, and
   animation path. Keep HDR post-processing, GI, and reflection resources
   internal to `openhp1-render` rather than duplicating the renderer or exposing

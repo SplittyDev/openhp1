@@ -12,7 +12,9 @@ use openhp1_map::{
     TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at, hsb_to_rgb,
 };
 use openhp1_mesh::{Mesh, MeshAnimationSequence, SkeletalAnimation};
-use openhp1_package::{ObjectReference, Package, PackageStore, ResolveError, ResolvedObject};
+use openhp1_package::{
+    GameSettings, ObjectReference, Package, PackageStore, ResolveError, ResolvedObject,
+};
 use openhp1_physics::BspCollision;
 use openhp1_runtime::{
     ParticleColor, ParticleEmitter, ParticleFloat, ParticleWind, RuntimeObject, WeaponAttachment,
@@ -109,6 +111,11 @@ impl LoadedScene {
         self.actor_render.packages.config_value(section, key)
     }
 
+    /// The game identity and settings folder the scene was loaded with.
+    pub fn settings(&self) -> &GameSettings {
+        self.actor_render.packages.settings()
+    }
+
     pub fn config_value_in(&self, config: &str, section: &str, key: &str) -> Option<String> {
         self.actor_render
             .packages
@@ -117,7 +124,9 @@ impl LoadedScene {
             .next()
     }
 
-    pub fn load(path: PathBuf) -> Result<Self> {
+    /// Loads a map of the game described by `settings`. The map must be in
+    /// the installation's `Maps` directory.
+    pub fn load(path: PathBuf, settings: &GameSettings) -> Result<Self> {
         let path = path
             .canonicalize()
             .with_context(|| format!("failed to locate {}", path.display()))?;
@@ -125,8 +134,8 @@ impl LoadedScene {
             .parent()
             .and_then(|directory| directory.parent())
             .context("map path must be inside the game's Maps directory")?;
-        let mut packages =
-            PackageStore::scan_game_root(game_root).context("failed to discover game packages")?;
+        let mut packages = PackageStore::scan_game_root(game_root, settings)
+            .context("failed to discover game packages")?;
         let map_directory = path.parent().expect("validated map path");
         let mut levels = packages
             .package_paths()
@@ -6149,7 +6158,8 @@ mod tests {
         let system = root.join("System");
         fs::create_dir_all(&system).unwrap();
         fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
-        let mut runtime = ScriptRuntime::new(&root).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let mut scene = particle_test_scene();
         assert!(!scene.actor_states[0].is_light);
 
@@ -6183,7 +6193,8 @@ mod tests {
         let system = root.join("System");
         fs::create_dir_all(&system).unwrap();
         fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
-        let mut runtime = ScriptRuntime::new(&root).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let mut scene = particle_test_scene();
 
         assert_eq!(
@@ -7089,7 +7100,9 @@ mod tests {
         fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
         let package_path = system.join("Test.u");
         fs::write(&package_path, synthetic_level_package()).unwrap();
-        let mut packages = PackageStore::scan_game_root(&root).unwrap();
+        let mut packages =
+            PackageStore::scan_game_root(&root, &openhp1_package::GameProfile::HP1.settings())
+                .unwrap();
         let map = packages.load_path(&package_path).unwrap();
         fs::remove_dir_all(&root).unwrap();
 
@@ -7264,7 +7277,8 @@ mod tests {
         let system = root.join("System");
         fs::create_dir_all(&system).unwrap();
         fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
-        let runtime = ScriptRuntime::new(&root).unwrap();
+        let runtime =
+            ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         (root, runtime)
     }
 

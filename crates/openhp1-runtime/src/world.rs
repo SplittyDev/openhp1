@@ -4,8 +4,8 @@ use glam::Vec3;
 use openhp1_audio::AudioClip;
 use openhp1_map::{Level, Model};
 use openhp1_package::{
-    ConfigEntry, ObjectReader, ObjectReference, Package, PackageStore, PropertyKind, ResolveError,
-    ResolvedObject,
+    ConfigEntry, GameSettings, ObjectReader, ObjectReference, Package, PackageStore, PropertyKind,
+    ResolveError, ResolvedObject,
 };
 use openhp1_physics::BspCollision;
 use openhp1_script::{

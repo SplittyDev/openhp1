@@ -4,13 +4,14 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 use eframe::egui;
-use openhp1_package::{PackageStore, resolve_game_installation};
+use openhp1_package::{GameProfile, PackageStore, resolve_game_installation};
 
 use crate::app::WindowEditor;
 
 fn main() -> Result<()> {
-    let installation = resolve_game_installation()?;
-    let packages = PackageStore::scan_game_root(installation.root())?;
+    let settings = GameProfile::HP1.settings();
+    let installation = resolve_game_installation(&settings)?;
+    let packages = PackageStore::scan_game_root(installation.root(), &settings)?;
     let state_path = PathBuf::from("window_editor.state.json");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]),

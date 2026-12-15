@@ -601,11 +601,14 @@ Classes apply those values while constructing defaults, resolving a missing
 derived `ClassConfigName` through its base class. `SaveConfig` refreshes cached
 defaults afterwards, including cached derived classes that share a
 `globalconfig` field.
-The writable OpenHP1 settings directory holds the executable-named INI for
-`System`, `User.ini` for `User`, and one INI per other declared config name.
+The writable settings directory holds the executable-named INI for `System`,
+`User.ini` for `User`, and one INI per other declared config name. Each
+supported game has its own directory because the original games share names
+such as `User.ini`. The executable's `GameProfile` names it: for HP1,
 `OPENHP1_SETTINGS_DIR` overrides the location; otherwise it is OpenHP1 under
-macOS Application Support, Linux XDG config (or `~/.config`), or Windows
-`APPDATA`.
+macOS Application Support, Linux XDG config (`openhp1`, or `~/.config`), or
+Windows `APPDATA`. HP2 uses the same scheme with OpenHP2, `openhp2`, and
+`OPENHP2_SETTINGS_DIR`.
 Missing files are seeded from their read-only installed counterparts and,
 respectively, `Default.ini` or `DefUser.ini`. Each update is atomic; package
 files and all installed INIs remain read-only.

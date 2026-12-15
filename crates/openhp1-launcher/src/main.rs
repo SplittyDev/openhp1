@@ -2,7 +2,10 @@ use std::{path::PathBuf, process::Command};
 
 use anyhow::{Context, Result, anyhow, bail};
 use eframe::egui::{self, Color32, RichText, TextureHandle, Vec2};
-use openhp1_package::{GameInstallation, configure_game_installation, resolve_game_installation};
+use openhp1_package::{
+    GameInstallation, GameProfile, GameSettings, configure_game_installation,
+    resolve_game_installation,
+};
 
 const SPLASH: &[u8] = include_bytes!("../../../splash.jpg");
 
@@ -23,6 +26,7 @@ fn main() -> Result<()> {
 }
 
 struct Launcher {
+    settings: GameSettings,
     splash: TextureHandle,
     installation: Option<GameInstallation>,
     status: String,
@@ -40,7 +44,8 @@ impl Launcher {
             egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
             egui::TextureOptions::LINEAR,
         );
-        let (installation, status, status_color) = match resolve_game_installation() {
+        let settings = GameProfile::HP1.settings();
+        let (installation, status, status_color) = match resolve_game_installation(&settings) {
             Ok(installation) => {
                 let status = format!("Game files: {}", installation.root().display());
                 (Some(installation), status, Color32::from_rgb(150, 210, 150))
@@ -48,6 +53,7 @@ impl Launcher {
             Err(error) => (None, error.to_string(), Color32::from_rgb(235, 185, 110)),
         };
         Ok(Self {
+            settings,
             splash,
             installation,
             status,
@@ -62,14 +68,14 @@ impl Launcher {
         else {
             return;
         };
-        match configure_game_installation(&root, None) {
+        match configure_game_installation(&self.settings, &root, None) {
             Ok(installation) => self.set_installation(installation),
             Err(error) => self.set_error(error),
         }
     }
 
     fn select_language(&mut self, root: &PathBuf, language: &str) {
-        match configure_game_installation(root, Some(language)) {
+        match configure_game_installation(&self.settings, root, Some(language)) {
             Ok(installation) => self.set_installation(installation),
             Err(error) => self.set_error(error),
         }

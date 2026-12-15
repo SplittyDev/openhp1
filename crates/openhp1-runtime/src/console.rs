@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use openhp1_package::{ConfigEntry, PackageStore};
+use openhp1_package::{ConfigEntry, GameSettings, PackageStore};
 
 use crate::{ConsoleCommandHost, ConsoleCommandResponse};
 
@@ -44,15 +44,17 @@ struct ConsoleState {
 impl ConsoleCommands {
     pub fn production(
         game_root: impl AsRef<Path>,
+        settings: &GameSettings,
         resolution: (u32, u32),
         resolutions: Vec<(u32, u32)>,
     ) -> io::Result<Self> {
-        Self::from_game_root(game_root.as_ref(), resolution, resolutions, true)
+        Self::from_game_root(game_root.as_ref(), settings, resolution, resolutions, true)
     }
 
-    pub fn headless(game_root: impl AsRef<Path>) -> io::Result<Self> {
+    pub fn headless(game_root: impl AsRef<Path>, settings: &GameSettings) -> io::Result<Self> {
         Self::from_game_root(
             game_root.as_ref(),
+            settings,
             (640, 480),
             vec![(512, 384), (640, 480), (800, 600), (1024, 768)],
             false,
@@ -125,32 +127,17 @@ impl ConsoleCommands {
 
     fn from_game_root(
         game_root: &Path,
+        settings: &GameSettings,
         resolution: (u32, u32),
         resolutions: Vec<(u32, u32)>,
         persist: bool,
     ) -> io::Result<Self> {
         Self::from_packages(
-            PackageStore::scan_game_root(game_root)
+            PackageStore::scan_game_root(game_root, settings)
                 .map_err(|error| io::Error::other(error.to_string()))?,
             resolution,
             resolutions,
             persist,
-        )
-    }
-
-    #[cfg(test)]
-    fn production_with_settings_dir(
-        game_root: &Path,
-        settings_dir: &Path,
-        resolution: (u32, u32),
-        resolutions: Vec<(u32, u32)>,
-    ) -> io::Result<Self> {
-        Self::from_packages(
-            PackageStore::scan_game_root_with_settings_dir(game_root, settings_dir)
-                .map_err(|error| io::Error::other(error.to_string()))?,
-            resolution,
-            resolutions,
-            true,
         )
     }
 
@@ -720,9 +707,9 @@ mod tests {
             "[Engine.Input]\nW=MoveForward\n",
         )
         .unwrap();
-        let mut commands = ConsoleCommands::production_with_settings_dir(
+        let mut commands = ConsoleCommands::production(
             &root,
-            &settings,
+            &GameSettings::new(openhp1_package::GameProfile::HP1, &settings),
             (640, 480),
             vec![(640, 480), (1024, 768)],
         )

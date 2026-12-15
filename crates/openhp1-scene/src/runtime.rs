@@ -20,7 +20,8 @@ pub fn initialize_runtime_with(
         .parent()
         .and_then(|directory| directory.parent())
         .context("map path must be inside the game's Maps directory")?;
-    let mut runtime = ScriptRuntime::new(game_root)?;
+    let settings = scene.settings().clone();
+    let mut runtime = ScriptRuntime::new(game_root, &settings)?;
     initialize_runtime_after_creation(scene, &mut runtime, external, true)?;
     Ok(runtime)
 }
@@ -36,7 +37,8 @@ pub fn initialize_runtime_with_console(
         .parent()
         .and_then(|directory| directory.parent())
         .context("map path must be inside the game's Maps directory")?;
-    let mut runtime = ScriptRuntime::new(game_root)?;
+    let settings = scene.settings().clone();
+    let mut runtime = ScriptRuntime::new(game_root, &settings)?;
     runtime.set_console_command_host(console);
     runtime.set_in_hub_flow(in_hub_flow);
     initialize_runtime_after_creation(scene, &mut runtime, external, true)?;
@@ -55,7 +57,8 @@ pub fn initialize_runtime_with_console_unstarted(
         .parent()
         .and_then(|directory| directory.parent())
         .context("map path must be inside the game's Maps directory")?;
-    let mut runtime = ScriptRuntime::new(game_root)?;
+    let settings = scene.settings().clone();
+    let mut runtime = ScriptRuntime::new(game_root, &settings)?;
     runtime.set_console_command_host(console);
     runtime.set_in_hub_flow(in_hub_flow);
     initialize_runtime_after_creation(scene, &mut runtime, |_| Ok(()), false)?;

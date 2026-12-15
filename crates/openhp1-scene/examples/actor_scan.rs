@@ -25,7 +25,7 @@ fn main() -> Result<()> {
     let mut animated_actors = 0;
     let mut diagnostics = 0;
     for path in paths {
-        let scene = LoadedScene::load(path)?;
+        let scene = LoadedScene::load(path, &openhp1_package::GameProfile::HP1.settings())?;
         let mut ids = HashSet::new();
         for actor in &scene.actors {
             ensure!(

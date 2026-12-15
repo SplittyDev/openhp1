@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut water_maps = 0;
     let mut water_textures = 0;
     for path in paths {
-        let mut scene = LoadedScene::load(path)?;
+        let mut scene = LoadedScene::load(path, &openhp1_package::GameProfile::HP1.settings())?;
         let before = scene.render.mesh.positions.clone();
         scene.tick_animations(1.0 / 60.0)?;
         let (textures, _) = scene.tick_textures(1.0 / 30.0)?;

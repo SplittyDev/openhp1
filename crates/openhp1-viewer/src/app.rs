@@ -175,16 +175,19 @@ impl ViewerApp {
     }
 
     fn load_level(&mut self, path: PathBuf, viewport_size: [u32; 2]) {
-        let (scene, runtime) = match LoadedScene::load(path).and_then(|mut scene| {
-            let runtime = initialize_runtime(&mut scene)?;
-            Ok((scene, runtime))
-        }) {
-            Ok(scene) => scene,
-            Err(error) => {
-                self.load_error = Some(format!("{error:#}"));
-                return;
-            }
-        };
+        let (scene, runtime) =
+            match LoadedScene::load(path, &openhp1_scene::GameProfile::HP1.settings()).and_then(
+                |mut scene| {
+                    let runtime = initialize_runtime(&mut scene)?;
+                    Ok((scene, runtime))
+                },
+            ) {
+                Ok(scene) => scene,
+                Err(error) => {
+                    self.load_error = Some(format!("{error:#}"));
+                    return;
+                }
+            };
         let renderer = Renderer::new_with_settings(
             &self.state.device,
             &self.state.queue,

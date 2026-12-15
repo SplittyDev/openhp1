@@ -60,14 +60,14 @@ fn main() -> Result<()> {
 
     for path in paths {
         stats.animated_actors.clear();
-        let mut scene = LoadedScene::load(path)?;
+        let mut scene = LoadedScene::load(path, &openhp1_package::GameProfile::HP1.settings())?;
         let game_root = scene
             .path
             .parent()
             .and_then(|directory| directory.parent())
             .context("map must be inside the game's Maps directory")?;
-        let mut runtime = ScriptRuntime::new(game_root)?;
-        runtime.set_console_command_host(ConsoleCommands::headless(game_root)?);
+        let mut runtime = ScriptRuntime::new(game_root, scene.settings())?;
+        runtime.set_console_command_host(ConsoleCommands::headless(game_root, scene.settings())?);
         runtime.set_collision(scene.collision(), &scene.path)?;
         let classes = scene
             .actors

@@ -871,7 +871,9 @@ mod tests {
     fn tut1_fixture_types_keep_distinct_shadow_profiles() {
         let level =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res/Maps/Lev_Tut1.unr");
-        let scene = openhp1_scene::LoadedScene::load(level).unwrap();
+        let scene =
+            openhp1_scene::LoadedScene::load(level, &openhp1_scene::GameProfile::HP1.settings())
+                .unwrap();
         let fixtures = point_fixtures(
             &scene.render,
             &super::super::source_texture_colors(&scene.render),

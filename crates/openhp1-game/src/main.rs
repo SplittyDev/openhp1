@@ -11,23 +11,29 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use app::GameApp;
-use openhp1_package::{resolve_game_installation, settings_dir};
+use openhp1_package::{GameProfile, GameSettings, resolve_game_installation};
 use openhp1_render::RendererSettings;
 use openhp1_scene::LoadedScene;
 use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 use winit::event_loop::EventLoop;
 
+/// The original game this executable runs.
+const GAME: GameProfile = GameProfile::HP1;
+
 fn main() -> Result<()> {
-    let log_path = init_logging()?;
+    let settings = GAME.settings();
+    let log_path = init_logging(&settings)?;
     info!(path = %log_path.display(), "logging game diagnostics");
 
     let options = options()?;
     let level = match options.level {
         Some(level) => level,
-        None => resolve_game_installation()?.startup_map().to_path_buf(),
+        None => resolve_game_installation(&settings)?
+            .startup_map()
+            .to_path_buf(),
     };
-    let scene = LoadedScene::load(level)?;
+    let scene = LoadedScene::load(level, &settings)?;
     let diagnostics = scene
         .actors
         .iter()
@@ -57,8 +63,8 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn init_logging() -> Result<PathBuf> {
-    let directory = settings_dir().join("Logs");
+fn init_logging(settings: &GameSettings) -> Result<PathBuf> {
+    let directory = settings.dir().join("Logs");
     fs::create_dir_all(&directory).context("could not create logs directory")?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)

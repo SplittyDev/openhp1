@@ -903,7 +903,9 @@ mod tests {
     fn local_corona_sources_reach_volumetric_lights() {
         let level =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res/Maps/Lev_Tut1.unr");
-        let scene = openhp1_scene::LoadedScene::load(level).unwrap();
+        let scene =
+            openhp1_scene::LoadedScene::load(level, &openhp1_scene::GameProfile::HP1.settings())
+                .unwrap();
         assert!(!scene.render.coronas.is_empty());
         assert!(
             scene

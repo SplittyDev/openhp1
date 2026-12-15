@@ -1743,7 +1743,8 @@ mod iterator_tests {
     #[test]
     fn trace_actors_includes_level_bsp_hits() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let class = object_id(&source, 0);
         let level_object = runtime_actor_id(8);
@@ -1786,7 +1787,8 @@ mod iterator_tests {
     #[test]
     fn class_object_context_uses_class_defaults() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let current_class = ResolvedObject {
             package: Arc::clone(&source),
@@ -1825,7 +1827,8 @@ mod iterator_tests {
     #[test]
     fn destroyed_actor_context_still_answers_is_a() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let class = ResolvedObject {
             package: Arc::clone(&source),
@@ -1865,7 +1868,8 @@ mod iterator_tests {
     #[test]
     fn fast_trace_dispatches_numeric_native_with_optional_start() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let class = ResolvedObject {
             package: Arc::clone(&source),
@@ -1928,7 +1932,8 @@ mod iterator_tests {
     #[test]
     fn trace_texture_dispatches_through_bytecode_and_writes_surface_and_texture_flags() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let class = ResolvedObject {
             package: Arc::clone(&source),
@@ -1999,7 +2004,8 @@ mod iterator_tests {
     #[test]
     fn attach_decal_retains_surface_geometry_groups_texture_and_detaches_backward() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let collision = Arc::new(
             BspCollision::from_model(&plane_model(
@@ -2148,7 +2154,8 @@ mod iterator_tests {
     #[test]
     fn attach_decal_logs_missing_texture_and_preserves_probe_rules() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         runtime.collision = Some(Arc::new(
             BspCollision::from_model(&plane_model(
@@ -2250,7 +2257,8 @@ mod iterator_tests {
     #[test]
     fn attach_decal_collects_unique_adjacent_and_tilted_surfaces() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let collision = Arc::new(BspCollision::from_model(&adjacent_decal_model()).unwrap());
         runtime.collision = Some(Arc::clone(&collision));
@@ -2293,7 +2301,8 @@ mod iterator_tests {
     #[test]
     fn radius_actors_filters_and_assigns_the_output_actor() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         assert_eq!(source.summary().exports[1].class, ObjectReference::None);
         let base_class = object_id(&source, 0);
@@ -2400,7 +2409,8 @@ mod iterator_tests {
     #[test]
     fn meta_cast_keeps_derived_class_objects() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let base_class = object_id(&source, 0);
         let included_class = object_id(&source, 1);
@@ -2444,7 +2454,8 @@ mod iterator_tests {
     #[test]
     fn high_native_zero_dispatches_through_the_runtime_host() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let actor_class = ResolvedObject {
             package: Arc::clone(&source),
@@ -2489,7 +2500,8 @@ mod iterator_tests {
     #[test]
     fn warp_and_unwarp_round_trip_all_three_output_lvalues() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let actor_class = ResolvedObject {
             package: Arc::clone(&source),
@@ -2574,7 +2586,8 @@ mod iterator_tests {
     #[test]
     fn visible_colliding_actors_filters_cached_collisions_and_assigns_the_output_actor() {
         let root = radius_actors_test_root();
-        let mut runtime = ScriptRuntime::new(&root.0).unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root.0, &openhp1_package::GameProfile::HP1.settings()).unwrap();
         let source = runtime.packages.load("RadiusActorsTest").unwrap();
         let base_class = object_id(&source, 0);
         let included_class = object_id(&source, 1);

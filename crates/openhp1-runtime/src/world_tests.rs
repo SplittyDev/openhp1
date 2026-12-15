@@ -59,7 +59,8 @@ fn external_latent_action_suspends_its_receiver() {
         "[Core.System]\nPaths=*.u\n",
     )
     .unwrap();
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let caller = 7;
     let receiver = 8;
     for actor in [caller, receiver] {
@@ -98,7 +99,8 @@ fn mover_trace_is_opt_in_and_keeps_recent_events() {
         "[Core.System]\nPaths=*.u\n",
     )
     .unwrap();
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
 
     assert!(runtime.mover_trace().is_none());
     runtime.set_mover_trace_enabled(true);
@@ -171,7 +173,8 @@ fn pawn_region_change_and_pain_countdown_match_engine_ordering() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package_for("Pawn")).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -277,7 +280,8 @@ fn interpolation_manager_moves_its_owner_while_physics_is_none() {
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -1127,7 +1131,8 @@ fn run_save_config(
 }
 
 fn save_snapshot_runtime(root: &std::path::Path, value: i32) -> ScriptRuntime {
-    let mut runtime = ScriptRuntime::new(root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load("Test").unwrap();
     let class = object_id(&package, 0);
     let actor_object = object_id(&package, 15);
@@ -1238,7 +1243,13 @@ fn hp_menu_save_accepts_transient_audio_and_restores_non_player_state() {
     fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
     fs::write(system.join("Test.u"), synthetic_config_package()).unwrap();
 
-    let mut console = ConsoleCommands::production(&root, (640, 480), vec![(640, 480)]).unwrap();
+    let mut console = ConsoleCommands::production(
+        &root,
+        &openhp1_package::GameProfile::HP1.settings(),
+        (640, 480),
+        vec![(640, 480)],
+    )
+    .unwrap();
     let mut actions = Vec::new();
     let mut state_frames = HashMap::default();
     assert_eq!(
@@ -1431,7 +1442,8 @@ fn player_travel_state_copies_only_compiled_travel_properties() {
     fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
     fs::write(system.join("Test.u"), synthetic_config_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load("Test").unwrap();
     runtime.player_actor = Some(7);
     runtime.actor_classes.insert(7, object_id(&package, 1));
@@ -1493,7 +1505,8 @@ fn intrinsic_class_field_returns_the_runtime_actor_class() {
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = object_id(&package, 3);
     runtime.actor_classes.insert(7, class.clone());
@@ -1539,8 +1552,10 @@ fn player_console_and_menu_bridges_emit_authored_host_actions() {
         .unwrap();
     }
 
-    let console = ConsoleCommands::headless(&root).unwrap();
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let console =
+        ConsoleCommands::headless(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     runtime.set_console_command_host(console.clone());
     runtime.player_actor = Some(7);
     runtime.actor_objects.insert(7, runtime_actor_id(7));
@@ -1798,7 +1813,11 @@ fn save_config_native_persists_config_properties_without_mutating_default_ini() 
     fs::write(&package_path, synthetic_config_package()).unwrap();
 
     let settings = root.join("settings");
-    let mut runtime = ScriptRuntime::new_with_settings_dir(&root, &settings).unwrap();
+    let mut runtime = ScriptRuntime::new(
+        &root,
+        &openhp1_package::GameSettings::new(openhp1_package::GameProfile::HP1, &settings),
+    )
+    .unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -1915,7 +1934,11 @@ fn save_config_native_persists_config_properties_without_mutating_default_ini() 
         .replace("ObjectValue=Test.SomeObject", "ObjectValue=tEsT.sOmEoBjEcT")
         .replace("ClassValue=Test.SomeClass", "ClassValue=tEsT.sOmEcLaSs");
     fs::write(settings.join("User.ini"), &casefolded_ini).unwrap();
-    let mut fresh_runtime = ScriptRuntime::new_with_settings_dir(&root, &settings).unwrap();
+    let mut fresh_runtime = ScriptRuntime::new(
+        &root,
+        &openhp1_package::GameSettings::new(openhp1_package::GameProfile::HP1, &settings),
+    )
+    .unwrap();
     let fresh_package = fresh_runtime.packages.load_path(&package_path).unwrap();
     let fresh_class = ResolvedObject {
         package: Arc::clone(&fresh_package),
@@ -1970,7 +1993,11 @@ fn save_config_native_persists_config_properties_without_mutating_default_ini() 
         casefolded_ini.replacen("Mode=ModeZero", "Mode=NotAMode", 1),
     )
     .unwrap();
-    let mut malformed_runtime = ScriptRuntime::new_with_settings_dir(&root, &settings).unwrap();
+    let mut malformed_runtime = ScriptRuntime::new(
+        &root,
+        &openhp1_package::GameSettings::new(openhp1_package::GameProfile::HP1, &settings),
+    )
+    .unwrap();
     let malformed_package = malformed_runtime.packages.load_path(&package_path).unwrap();
     let malformed_class = ResolvedObject {
         package: Arc::clone(&malformed_package),
@@ -2013,7 +2040,8 @@ fn dispatched_finite_function_counts_statements_not_nested_expression_tokens() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -2114,7 +2142,8 @@ fn final_function_calls_run_prebound_natives_and_propagate_failures() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -2217,7 +2246,8 @@ fn singular_functions_do_not_reenter_the_same_actor() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -2310,7 +2340,8 @@ fn player_ui_state_reads_authored_harry_and_hud_state() {
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let boss_package = runtime.packages.load_path(&boss_package_path).unwrap();
     let warning_package = runtime.packages.load_path(&warning_package_path).unwrap();
@@ -2596,7 +2627,8 @@ fn player_input_populates_authored_channels() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -2708,7 +2740,8 @@ fn carried_actor_space_input_dispatches_alt_fire_after_updating_weapon_pose() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class_id = object_id(&package, 0);
     runtime
@@ -2916,7 +2949,8 @@ fn player_hud_initialization_spawns_the_configured_hud_subclass_once() {
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let hud_game_package = runtime.packages.load_path(&hud_game_package_path).unwrap();
     let player_class = ResolvedObject {
@@ -3322,7 +3356,8 @@ fn spawn_bytecode_uses_bsp_find_spot_before_allocating_a_handle() {
         )
     };
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let source_class = ResolvedObject {
         package: Arc::clone(&package),
@@ -3744,7 +3779,8 @@ fn looping_timer_catches_up_through_bytecode_and_honors_callback_mutation() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -3982,7 +4018,8 @@ fn outer_tick_dispatches_view_flash_once_but_physics_steps_do_not() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -4194,7 +4231,8 @@ fn fell_out_of_world_stops_harry_physics() {
     fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package_for("baseHarry")).unwrap();
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -4261,7 +4299,8 @@ fn player_can_see_me_native_skips_the_active_pawn_and_accepts_coincidence() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -4353,7 +4392,8 @@ fn attach_tag_initialization_bases_matching_actors() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class_id = object_id(&package, 0);
     runtime
@@ -4439,7 +4479,8 @@ fn set_base_excludes_level_from_based_actors_and_standing_count() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -4752,7 +4793,8 @@ fn line_of_sight_to_dispatches_numeric_native() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -4950,7 +4992,8 @@ fn actor_reachable_dispatches_check_location_and_rejects_pruned_or_blocked_route
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let pawn_package = runtime.packages.load_path(&pawn_path).unwrap();
     let navigation_package = runtime.packages.load_path(&navigation_path).unwrap();
     let pawn_class = ResolvedObject {
@@ -5367,7 +5410,8 @@ fn set_location_places_through_bytecode_and_finds_or_rejects_world_bsp() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -5638,7 +5682,8 @@ fn destroying_first_touch_actor_still_notifies_the_second_actor() {
     .unwrap();
     fs::write(&trigger_path, synthetic_runtime_package_for("Trigger")).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let projectile_package = runtime.packages.load_path(&projectile_path).unwrap();
     let trigger_package = runtime.packages.load_path(&trigger_path).unwrap();
     let projectile_class = ResolvedObject {
@@ -5930,7 +5975,8 @@ fn integer_logical_right_shift_dispatches_from_bytecode_through_runtime_native()
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6018,7 +6064,8 @@ fn cosine_dispatches_from_bytecode_through_runtime_native() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6073,7 +6120,8 @@ fn is_animating_root_bone_dispatches_to_the_matching_channel() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6151,7 +6199,8 @@ fn vector_vector_multiply_dispatches_from_extended_bytecode_through_runtime_nati
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6210,7 +6259,8 @@ fn modify_sound_dispatches_the_hp1_action() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6378,7 +6428,8 @@ fn cross_vector_vector_dispatches_from_bytecode_through_runtime_native() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6467,7 +6518,8 @@ fn startup_resets_level_time_before_automatic_physics_and_later_actor_tick() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6715,7 +6767,8 @@ fn client_travel_named_native_dispatches_through_function_execution() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6768,7 +6821,8 @@ fn scripted_level_server_travel_emits_a_host_travel_action() {
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6833,7 +6887,8 @@ fn update_url_numeric_native_dispatches_optional_defaults() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -6948,7 +7003,8 @@ fn get_player_network_address_named_native_dispatches_through_function_execution
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -7082,7 +7138,8 @@ fn find_stair_rotation_uses_floor_samples_interpolates_and_matches_pitch_normali
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -7184,7 +7241,8 @@ fn player_console_command_calls_the_host_through_bytecode() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -7280,7 +7338,8 @@ fn player_console_command_uses_the_production_host_for_queries_and_settings() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -7328,8 +7387,13 @@ fn player_console_command_uses_the_production_host_for_queries_and_settings() {
             }),
         }),
     );
-    let mut console =
-        ConsoleCommands::production(&root, (640, 480), vec![(640, 480), (1024, 768)]).unwrap();
+    let mut console = ConsoleCommands::production(
+        &root,
+        &openhp1_package::GameProfile::HP1.settings(),
+        (640, 480),
+        vec![(640, 480), (1024, 768)],
+    )
+    .unwrap();
     runtime.set_console_command_host(console.clone());
 
     assert_eq!(
@@ -7416,7 +7480,8 @@ fn pawn_stop_waiting_named_native_cancels_sleep_through_function_execution() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -7464,7 +7529,8 @@ fn pick_any_target_rejects_beyond_sight_radius_without_changing_outputs() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let receiver_class = ResolvedObject {
         package: Arc::clone(&package),
@@ -7948,7 +8014,8 @@ fn make_noise_bytecode_records_the_instigator_and_dispatches_hear_noise() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -8368,7 +8435,8 @@ fn hp1_find_path_ignores_pawn_collision_size() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -8462,7 +8530,8 @@ fn find_path_to_dispatches_numeric_native_through_navigation_graph() {
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let navigation_package = runtime.packages.load_path(&navigation_path).unwrap();
     let class = ResolvedObject {
@@ -9015,7 +9084,8 @@ fn latent_movement_matches_retail_acceleration_direction_and_cleanup() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -9735,7 +9805,8 @@ fn rot_rand_dispatches_the_extended_native_and_uses_optional_roll() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -9796,7 +9867,8 @@ fn set_rotation_matches_retail_fast_path_and_moves_based_actors() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package_for("TestPawn")).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -10129,7 +10201,8 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
     let actor_package_path = system.join("Actor.u");
     fs::write(&actor_package_path, synthetic_runtime_package_for("Actor")).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let projectile_package = runtime
         .packages
@@ -11979,7 +12052,8 @@ fn finish_anim_only_suspends_while_animation_is_in_progress() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -12098,7 +12172,8 @@ fn missing_loop_animation_is_a_no_op_through_extended_native_dispatch() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -12176,7 +12251,8 @@ fn spawned_animation_command_waits_until_sequence_metadata_is_known() {
     )
     .unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -12313,7 +12389,8 @@ fn particle_emitters_blend_immediate_superclass_defaults() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_particle_parent_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let parent_class = object_id(&package, 0);
     let child_class = object_id(&package, 1);
@@ -12441,7 +12518,8 @@ fn set_physics_clears_motion_for_none_and_rotating() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package()).unwrap();
 
-    let mut runtime = ScriptRuntime::new(&root).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),

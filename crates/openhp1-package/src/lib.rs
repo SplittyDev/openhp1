@@ -7,6 +7,7 @@
 
 mod archive;
 mod error;
+mod game;
 mod object;
 mod package;
 mod resolver;
@@ -14,12 +15,13 @@ mod summary;
 mod tables;
 
 pub use error::{Error, Result};
+pub use game::{GameProfile, GameSettings};
 pub use object::{ObjectReader, ObjectStack, PropertyKind, PropertyTag};
 pub use package::Package;
 pub use resolver::{
     ConfigEntry, GameInstallation, GameInstallationError, PackageStore, ResolveError,
     ResolveResult, ResolvedObject, configure_game_installation, resolve_game_installation,
-    settings_dir, write_derived_file_atomically,
+    write_derived_file_atomically,
 };
 pub use summary::{
     Export, Generation, HeaderHistory, Import, NameEntry, ObjectReference, PackageHeader,

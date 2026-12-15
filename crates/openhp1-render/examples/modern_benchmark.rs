@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         SIZE
     };
-    let scene = LoadedScene::load(path.into())?;
+    let scene = LoadedScene::load(path.into(), &openhp1_scene::GameProfile::HP1.settings())?;
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,

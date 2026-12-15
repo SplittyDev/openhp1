@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .into_iter()
         .collect::<Vec<_>>();
 
-    let mut runtime = ScriptRuntime::new(root)?;
+    let mut runtime = ScriptRuntime::new(root, &openhp1_package::GameProfile::HP1.settings())?;
     for action in runtime.dispatch_event_with_arguments(
         0,
         package,

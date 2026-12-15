@@ -10,7 +10,9 @@ use std::{
 
 use thiserror::Error;
 
-use crate::{Export, ObjectReference, PACKAGE_MAGIC, Package, PackageSummary};
+use crate::{
+    Export, GameProfile, GameSettings, ObjectReference, PACKAGE_MAGIC, Package, PackageSummary,
+};
 
 pub type ResolveResult<T> = std::result::Result<T, ResolveError>;
 
@@ -26,8 +28,6 @@ pub struct ConfigEntry {
     pub values: Vec<String>,
 }
 
-const OPENHP1_CONFIG: &str = "OpenHP1.ini";
-const GAME_DATA_SECTION: &str = "OpenHP1.GameData";
 const GAME_ROOT_KEY: &str = "Root";
 const GAME_LANGUAGE_KEY: &str = "Language";
 
@@ -59,38 +59,32 @@ impl GameInstallation {
 }
 
 /// Resolves the configured game root, or infers and remembers a conventional one.
-pub fn resolve_game_installation() -> Result<GameInstallation, GameInstallationError> {
-    let settings_dir = settings_dir();
-    resolve_game_installation_with(&settings_dir, inferred_game_roots()?)
+pub fn resolve_game_installation(
+    settings: &GameSettings,
+) -> Result<GameInstallation, GameInstallationError> {
+    resolve_game_installation_with(settings, inferred_game_roots(settings.profile())?)
 }
 
-/// Validates and stores the selected game root in `OpenHP1.ini`.
+/// Validates and stores the selected game root in the game's settings INI.
 pub fn configure_game_installation(
+    settings: &GameSettings,
     root: impl AsRef<Path>,
     language: Option<&str>,
 ) -> Result<GameInstallation, GameInstallationError> {
-    configure_game_installation_with_settings_dir(root.as_ref(), language, &settings_dir())
-}
-
-fn configure_game_installation_with_settings_dir(
-    root: &Path,
-    language: Option<&str>,
-    settings_dir: &Path,
-) -> Result<GameInstallation, GameInstallationError> {
-    let installation = validate_game_root(root, settings_dir, language)?;
-    write_game_installation(settings_dir, &installation)?;
+    let installation = validate_game_root(root.as_ref(), settings, language)?;
+    write_game_installation(settings, &installation)?;
     Ok(installation)
 }
 
 fn resolve_game_installation_with(
-    settings_dir: &Path,
+    settings: &GameSettings,
     inferred_roots: impl IntoIterator<Item = PathBuf>,
 ) -> Result<GameInstallation, GameInstallationError> {
-    let (configured_root, configured_language) = configured_game_data(settings_dir)?;
+    let (configured_root, configured_language) = configured_game_data(settings)?;
     let configured_error = if let Some(root) = configured_root {
-        match validate_game_root(&root, settings_dir, configured_language.as_deref()) {
+        match validate_game_root(&root, settings, configured_language.as_deref()) {
             Ok(installation) => {
-                write_game_installation(settings_dir, &installation)?;
+                write_game_installation(settings, &installation)?;
                 return Ok(installation);
             }
             Err(error) => Some(error),
@@ -99,10 +93,10 @@ fn resolve_game_installation_with(
         None
     };
     for root in inferred_roots {
-        let installation = validate_game_root(&root, settings_dir, configured_language.as_deref())
-            .or_else(|_| validate_game_root(&root, settings_dir, None));
+        let installation = validate_game_root(&root, settings, configured_language.as_deref())
+            .or_else(|_| validate_game_root(&root, settings, None));
         if let Ok(installation) = installation {
-            write_game_installation(settings_dir, &installation)?;
+            write_game_installation(settings, &installation)?;
             return Ok(installation);
         }
     }
@@ -110,19 +104,20 @@ fn resolve_game_installation_with(
 }
 
 fn configured_game_data(
-    settings_dir: &Path,
+    settings: &GameSettings,
 ) -> Result<(Option<PathBuf>, Option<String>), GameInstallationError> {
-    let path = settings_dir.join(OPENHP1_CONFIG);
-    let Some(contents) = read_openhp1_ini(settings_dir)
-        .map_err(|source| GameInstallationError::Io { path, source })?
+    let path = settings.config_path();
+    let Some(contents) =
+        read_settings_ini(settings).map_err(|source| GameInstallationError::Io { path, source })?
     else {
         return Ok((None, None));
     };
-    let root = ini_values(&contents, GAME_DATA_SECTION, GAME_ROOT_KEY)
+    let section = settings.game_data_section();
+    let root = ini_values(&contents, &section, GAME_ROOT_KEY)
         .into_iter()
         .find(|value| !value.is_empty())
         .map(PathBuf::from);
-    let language = ini_values(&contents, GAME_DATA_SECTION, GAME_LANGUAGE_KEY)
+    let language = ini_values(&contents, &section, GAME_LANGUAGE_KEY)
         .into_iter()
         .find(|value| !value.is_empty());
     Ok((root, language))
@@ -130,18 +125,18 @@ fn configured_game_data(
 
 fn validate_game_root(
     root: &Path,
-    settings_dir: &Path,
+    settings: &GameSettings,
     language: Option<&str>,
 ) -> Result<GameInstallation, GameInstallationError> {
     if !root.is_absolute() {
         return Err(GameInstallationError::InvalidRoot {
             root: root.to_path_buf(),
-            reason: "OpenHP1.ini requires an absolute path".to_owned(),
+            reason: format!("{}.ini requires an absolute path", settings.config_name()),
         });
     }
     let root = root.to_path_buf();
-    let packages = PackageStore::scan_game_root_with_language(&root, settings_dir, language)
-        .map_err(|source| match source {
+    let packages = PackageStore::scan_game_root_with_language(&root, settings, language).map_err(
+        |source| match source {
             ResolveError::UnavailableLanguage {
                 language,
                 available,
@@ -154,7 +149,8 @@ fn validate_game_root(
                 root: root.clone(),
                 reason: source.to_string(),
             },
-        })?;
+        },
+    )?;
     let local_map = packages.config_value("URL", "LocalMap").ok_or_else(|| {
         GameInstallationError::InvalidRoot {
             root: root.clone(),
@@ -184,7 +180,7 @@ fn validate_game_root(
 }
 
 fn write_game_installation(
-    settings_dir: &Path,
+    settings: &GameSettings,
     installation: &GameInstallation,
 ) -> Result<(), GameInstallationError> {
     let root = installation
@@ -193,9 +189,13 @@ fn write_game_installation(
         .filter(|value| !value.contains(['\n', '\r']))
         .ok_or_else(|| GameInstallationError::InvalidRoot {
             root: installation.root().to_path_buf(),
-            reason: "the path cannot be represented in OpenHP1.ini".to_owned(),
+            reason: format!(
+                "the path cannot be represented in {}.ini",
+                settings.config_name()
+            ),
         })?;
-    let path = settings_dir.join(OPENHP1_CONFIG);
+    let path = settings.config_path();
+    let section = settings.game_data_section();
     let contents = match fs::read_to_string(&path) {
         Ok(contents) => contents,
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -207,52 +207,64 @@ fn write_game_installation(
             &contents,
             &[
                 ConfigEntry {
-                    section: GAME_DATA_SECTION.to_owned(),
+                    section: section.clone(),
                     key: GAME_ROOT_KEY.to_owned(),
                     values: vec![root.to_owned()],
                 },
                 ConfigEntry {
-                    section: GAME_DATA_SECTION.to_owned(),
+                    section,
                     key: GAME_LANGUAGE_KEY.to_owned(),
                     values: vec![installation.language().to_owned()],
                 },
             ],
         ),
     )
-    .map_err(GameInstallationError::Settings)
+    .map_err(|source| GameInstallationError::Settings {
+        config: settings.config_name(),
+        source,
+    })
 }
 
-fn read_openhp1_ini(settings_dir: &Path) -> std::io::Result<Option<String>> {
-    match fs::read_to_string(settings_dir.join(OPENHP1_CONFIG)) {
+fn read_settings_ini(settings: &GameSettings) -> std::io::Result<Option<String>> {
+    match fs::read_to_string(settings.config_path()) {
         Ok(contents) => Ok(Some(contents)),
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(source),
     }
 }
 
-fn inferred_game_roots() -> Result<Vec<PathBuf>, GameInstallationError> {
-    let current_directory = env::current_dir().map_err(|source| GameInstallationError::Io {
-        path: PathBuf::from("current directory"),
-        source,
-    })?;
-    let mut roots = vec![current_directory.join("res")];
-    let executable = env::current_exe().map_err(|source| GameInstallationError::Io {
-        path: PathBuf::from("current executable"),
-        source,
-    })?;
-    if let Some(directory) = executable.parent() {
-        roots.push(directory.join("res"));
+fn inferred_game_roots(profile: GameProfile) -> Result<Vec<PathBuf>, GameInstallationError> {
+    let mut roots = Vec::new();
+    if !profile.local_roots().is_empty() {
+        let current_directory = env::current_dir().map_err(|source| GameInstallationError::Io {
+            path: PathBuf::from("current directory"),
+            source,
+        })?;
+        let executable = env::current_exe().map_err(|source| GameInstallationError::Io {
+            path: PathBuf::from("current executable"),
+            source,
+        })?;
+        for local_root in profile.local_roots() {
+            roots.push(current_directory.join(local_root));
+            if let Some(directory) = executable.parent() {
+                roots.push(directory.join(local_root));
+            }
+        }
     }
     #[cfg(target_os = "windows")]
     for variable in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
         if let Some(directory) = env::var_os(variable) {
-            roots.push(
-                PathBuf::from(directory)
-                    .join("EA Games")
-                    .join("Harry Potter TM"),
-            );
+            for components in profile.windows_install_dirs() {
+                roots.push(
+                    components
+                        .iter()
+                        .fold(PathBuf::from(&directory), |path, part| path.join(part)),
+                );
+            }
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = profile.windows_install_dirs();
     Ok(roots)
 }
 
@@ -264,28 +276,23 @@ pub struct PackageStore {
     loaded: HashMap<String, Arc<Package>>,
     localized_loaded: HashMap<String, Arc<Package>>,
     system_dir: PathBuf,
-    settings_dir: PathBuf,
+    settings: GameSettings,
     default_ini: PathBuf,
     language: String,
     available_languages: Vec<String>,
 }
 
 impl PackageStore {
-    pub fn scan_game_root(root: impl AsRef<Path>) -> ResolveResult<Self> {
-        Self::scan_game_root_with_settings_dir(root, settings_dir())
-    }
-
-    pub fn scan_game_root_with_settings_dir(
-        root: impl AsRef<Path>,
-        settings_dir: impl AsRef<Path>,
-    ) -> ResolveResult<Self> {
+    /// Discovers the packages of the game installed at `root`, reading and
+    /// writing derived configuration through `settings`.
+    pub fn scan_game_root(root: impl AsRef<Path>, settings: &GameSettings) -> ResolveResult<Self> {
         let root = root.as_ref();
-        let settings_dir = settings_dir.as_ref();
-        let path = settings_dir.join(OPENHP1_CONFIG);
-        let language = read_openhp1_ini(settings_dir)
+        let path = settings.config_path();
+        let section = settings.game_data_section();
+        let language = read_settings_ini(settings)
             .map_err(|source| ResolveError::Io { path, source })?
             .and_then(|contents| {
-                let configured_root = ini_values(&contents, GAME_DATA_SECTION, GAME_ROOT_KEY)
+                let configured_root = ini_values(&contents, &section, GAME_ROOT_KEY)
                     .into_iter()
                     .find(|value| !value.is_empty())
                     .map(PathBuf::from);
@@ -293,18 +300,18 @@ impl PackageStore {
                     .as_deref()
                     .is_some_and(|configured_root| same_existing_path(configured_root, root))
                     .then(|| {
-                        ini_values(&contents, GAME_DATA_SECTION, GAME_LANGUAGE_KEY)
+                        ini_values(&contents, &section, GAME_LANGUAGE_KEY)
                             .into_iter()
                             .find(|value| !value.is_empty())
                     })
                     .flatten()
             });
-        Self::scan_game_root_with_language(root, settings_dir, language.as_deref())
+        Self::scan_game_root_with_language(root, settings, language.as_deref())
     }
 
     fn scan_game_root_with_language(
         root: &Path,
-        settings_dir: &Path,
+        settings: &GameSettings,
         language: Option<&str>,
     ) -> ResolveResult<Self> {
         let system_dir = find_child_directory(root, "System").ok_or_else(|| {
@@ -368,7 +375,7 @@ impl PackageStore {
             loaded: HashMap::new(),
             localized_loaded: HashMap::new(),
             system_dir,
-            settings_dir: settings_dir.to_path_buf(),
+            settings: settings.clone(),
             default_ini: ini_path,
             language,
             available_languages,
@@ -454,10 +461,15 @@ impl PackageStore {
         self.paths.values().map(PathBuf::as_path)
     }
 
-    /// Directory owned by OpenHP1 for derived user data. Installed packages and
+    /// Directory owned by OpenHP for derived user data. Installed packages and
     /// INI templates are never written through this path.
     pub fn settings_dir(&self) -> &Path {
-        &self.settings_dir
+        self.settings.dir()
+    }
+
+    /// The game identity and settings folder this store was scanned with.
+    pub fn settings(&self) -> &GameSettings {
+        &self.settings
     }
 
     /// Root of the read-only original game installation.
@@ -666,9 +678,10 @@ impl PackageStore {
 
     fn config_files(&self, config_name: &str) -> ResolveResult<ConfigFiles> {
         if config_name.is_empty() || config_name.eq_ignore_ascii_case("System") {
-            let stem = system_ini_stem(&self.system_dir).unwrap_or_else(|| "OpenHP1".to_owned());
+            let stem = system_ini_stem(&self.system_dir)
+                .unwrap_or_else(|| self.settings.config_name().to_owned());
             return Ok(ConfigFiles {
-                destination: self.settings_dir.join(format!("{stem}.ini")),
+                destination: self.settings_dir().join(format!("{stem}.ini")),
                 fallbacks: vec![
                     self.system_dir.join(format!("{stem}.ini")),
                     self.default_ini.clone(),
@@ -681,7 +694,7 @@ impl PackageStore {
                 fallbacks.push(template);
             }
             return Ok(ConfigFiles {
-                destination: self.settings_dir.join("User.ini"),
+                destination: self.settings_dir().join("User.ini"),
                 fallbacks,
             });
         }
@@ -694,7 +707,7 @@ impl PackageStore {
             });
         }
         Ok(ConfigFiles {
-            destination: self.settings_dir.join(format!("{config_name}.ini")),
+            destination: self.settings_dir().join(format!("{config_name}.ini")),
             fallbacks: vec![self.system_dir.join(format!("{config_name}.ini"))],
         })
     }
@@ -711,37 +724,6 @@ fn same_existing_path(left: &Path, right: &Path) -> bool {
 struct ConfigFiles {
     destination: PathBuf,
     fallbacks: Vec<PathBuf>,
-}
-
-/// Returns the platform-specific directory for OpenHP1 settings and user data.
-pub fn settings_dir() -> PathBuf {
-    if let Some(path) = env::var_os("OPENHP1_SETTINGS_DIR") {
-        return PathBuf::from(path);
-    }
-
-    #[cfg(target_os = "windows")]
-    if let Some(path) = env::var_os("APPDATA") {
-        return PathBuf::from(path).join("OpenHP1");
-    }
-
-    let Some(home) = env::var_os("HOME") else {
-        return env::temp_dir().join("OpenHP1");
-    };
-
-    #[cfg(target_os = "macos")]
-    {
-        PathBuf::from(home).join("Library/Application Support/OpenHP1")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        PathBuf::from(home).join("AppData/Roaming/OpenHP1")
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    if let Some(path) = env::var_os("XDG_CONFIG_HOME") {
-        PathBuf::from(path).join("openhp1")
-    } else {
-        PathBuf::from(home).join(".config/openhp1")
-    }
 }
 
 struct ImportTarget {
@@ -1395,7 +1377,7 @@ pub enum ResolveError {
 #[derive(Debug, Error)]
 pub enum GameInstallationError {
     #[error(
-        "OpenHP1 could not find the original game files; configure the folder containing `Maps` and `System`"
+        "could not find the original game files; configure the folder containing `Maps` and `System`"
     )]
     NotConfigured,
 
@@ -1419,8 +1401,12 @@ pub enum GameInstallationError {
         source: std::io::Error,
     },
 
-    #[error("failed to update OpenHP1.ini: {0}")]
-    Settings(#[source] ResolveError),
+    #[error("failed to update {config}.ini: {source}")]
+    Settings {
+        config: &'static str,
+        #[source]
+        source: ResolveError,
+    },
 }
 
 #[cfg(test)]
@@ -1434,11 +1420,15 @@ mod tests {
     use crate::{
         Export, Import, NameEntry, ObjectReference, PackageHeader, PackageSummary,
         resolver::{
-            GameInstallationError, configure_game_installation_with_settings_dir,
-            core_system_paths, find_export, find_import_export, import_target, localization_value,
-            remove_ini_section, resolve_game_installation_with,
+            GameInstallationError, configure_game_installation, core_system_paths, find_export,
+            find_import_export, import_target, localization_value, remove_ini_section,
+            resolve_game_installation_with,
         },
     };
+
+    fn hp1(settings_dir: &std::path::Path) -> crate::GameSettings {
+        crate::GameSettings::new(crate::GameProfile::HP1, settings_dir)
+    }
 
     fn game_installation_fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         let unique = SystemTime::now()
@@ -1470,8 +1460,8 @@ mod tests {
         fs::write(settings_dir.join("OpenHP1.ini"), "[Keep]\nValue=1\n").unwrap();
 
         let configured =
-            configure_game_installation_with_settings_dir(&game_root, None, &settings_dir).unwrap();
-        let resolved = resolve_game_installation_with(&settings_dir, []).unwrap();
+            configure_game_installation(&hp1(&settings_dir), &game_root, None).unwrap();
+        let resolved = resolve_game_installation_with(&hp1(&settings_dir), []).unwrap();
 
         assert_eq!(resolved, configured);
         assert_eq!(resolved.root(), game_root);
@@ -1483,6 +1473,27 @@ mod tests {
         assert!(ini.contains("[OpenHP1.GameData]"));
         assert!(ini.contains(&format!("Root={}", resolved.root().display())));
         assert!(ini.contains("Language=int"));
+        fs::remove_dir_all(game_root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn games_keep_their_configured_roots_in_separate_inis() {
+        let (game_root, settings_dir) = game_installation_fixture("separate-games");
+        let hp2 = crate::GameSettings::new(crate::GameProfile::HP2, &settings_dir);
+
+        configure_game_installation(&hp2, &game_root, None).unwrap();
+
+        assert!(!settings_dir.join("OpenHP1.ini").exists());
+        let ini = fs::read_to_string(settings_dir.join("OpenHP2.ini")).unwrap();
+        assert!(ini.contains("[OpenHP2.GameData]"));
+        assert!(matches!(
+            resolve_game_installation_with(&hp1(&settings_dir), []),
+            Err(GameInstallationError::NotConfigured)
+        ));
+        assert_eq!(
+            resolve_game_installation_with(&hp2, []).unwrap().root(),
+            game_root
+        );
         fs::remove_dir_all(game_root.parent().unwrap()).unwrap();
     }
 
@@ -1503,9 +1514,8 @@ mod tests {
         }
 
         let configured =
-            configure_game_installation_with_settings_dir(&game_root, Some("FRE"), &settings_dir)
-                .unwrap();
-        let resolved = resolve_game_installation_with(&settings_dir, []).unwrap();
+            configure_game_installation(&hp1(&settings_dir), &game_root, Some("FRE")).unwrap();
+        let resolved = resolve_game_installation_with(&hp1(&settings_dir), []).unwrap();
 
         assert_eq!(configured.language(), "fre");
         assert_eq!(configured.available_languages(), ["eng", "fre"]);
@@ -1538,9 +1548,9 @@ mod tests {
         )
         .unwrap();
 
-        let store = super::PackageStore::scan_game_root_with_settings_dir(
+        let store = super::PackageStore::scan_game_root(
             game_root.canonicalize().unwrap(),
-            &settings_dir,
+            &hp1(&settings_dir),
         )
         .unwrap();
 
@@ -1553,8 +1563,7 @@ mod tests {
         let (game_root, settings_dir) = game_installation_fixture("missing-language");
 
         let error =
-            configure_game_installation_with_settings_dir(&game_root, Some("fre"), &settings_dir)
-                .unwrap_err();
+            configure_game_installation(&hp1(&settings_dir), &game_root, Some("fre")).unwrap_err();
 
         assert!(matches!(
             error,
@@ -1574,7 +1583,8 @@ mod tests {
         )
         .unwrap();
 
-        let resolved = resolve_game_installation_with(&settings_dir, [game_root.clone()]).unwrap();
+        let resolved =
+            resolve_game_installation_with(&hp1(&settings_dir), [game_root.clone()]).unwrap();
 
         assert_eq!(resolved.root(), game_root);
         assert!(
@@ -1589,7 +1599,8 @@ mod tests {
     fn infers_and_remembers_a_valid_game_root_when_unconfigured() {
         let (game_root, settings_dir) = game_installation_fixture("inferred-game-root");
 
-        let resolved = resolve_game_installation_with(&settings_dir, [game_root.clone()]).unwrap();
+        let resolved =
+            resolve_game_installation_with(&hp1(&settings_dir), [game_root.clone()]).unwrap();
 
         assert_eq!(resolved.root(), game_root);
         assert!(
@@ -1865,7 +1876,8 @@ mod tests {
         .unwrap();
         fs::write(system.join("0/Pickup.int"), "[all]\nGreeting=Welcome\n").unwrap();
 
-        let store = super::PackageStore::scan_game_root(&root).unwrap();
+        let store = super::PackageStore::scan_game_root(&root, &crate::GameProfile::HP1.settings())
+            .unwrap();
         assert_eq!(
             store
                 .package_path("localized")

@@ -142,9 +142,10 @@ impl ApplicationHandler for GameApp {
                 }
                 RenderOutcome::Exit => event_loop.exit(),
                 RenderOutcome::Load(saved) => {
+                    let settings = graphics.scene.settings().clone();
                     let scene = match saved
                         .map_path(&graphics.scene.path)
-                        .and_then(LoadedScene::load)
+                        .and_then(|path| LoadedScene::load(path, &settings))
                     {
                         Ok(scene) => scene,
                         Err(error) => {
@@ -178,7 +179,8 @@ impl ApplicationHandler for GameApp {
                     }
                 }
                 RenderOutcome::LoadLevel(path, save_slot, travel) => {
-                    let scene = match LoadedScene::load(path.clone()) {
+                    let settings = graphics.scene.settings().clone();
+                    let scene = match LoadedScene::load(path.clone(), &settings) {
                         Ok(scene) => scene,
                         Err(error) => {
                             graphics.last_error =
@@ -629,8 +631,10 @@ impl Graphics {
             .iter()
             .map(|(size, _)| (size[0], size[1]))
             .collect::<Vec<_>>();
+        let settings = scene.settings().clone();
         let console = ConsoleCommands::production(
             &game_root,
+            &settings,
             (initial_size.width, initial_size.height),
             resolutions,
         )
@@ -651,9 +655,8 @@ impl Graphics {
             last_error = Some(format!("could not initialize gameplay settings: {error}"));
         }
         let display_settings = graphics_settings.display();
-        let screenshot_dir = console.settings_dir().join("Screenshots");
-        let settings_dir = console.settings_dir().to_path_buf();
-        let save_dir = console.settings_dir().join("Saves");
+        let screenshot_dir = settings.dir().join("Screenshots");
+        let save_dir = settings.dir().join("Saves");
         let (music_volume, sound_volume, sound_latency) = audio_settings(&scene);
         let mut audio = match AudioPlayer::new(music_volume, sound_volume, sound_latency) {
             Ok(audio) => Some(audio),
@@ -800,7 +803,7 @@ impl Graphics {
             &egui_context,
             &game_root,
             &scene.path,
-            &settings_dir,
+            &settings,
             &save_dir,
             ui::OptionsState {
                 graphics: graphics_settings,
@@ -2315,14 +2318,15 @@ mod tests {
     fn saved_quidditch_runtime_reconstructs_hoop_particle_owners() {
         let game_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res");
         let map = game_root.join("Maps/Lev_Tut2.unr");
-        let mut source_scene = LoadedScene::load(map.clone()).unwrap();
-        let source_console = ConsoleCommands::headless(&game_root).unwrap();
+        let settings = openhp1_package::GameProfile::HP1.settings();
+        let mut source_scene = LoadedScene::load(map.clone(), &settings).unwrap();
+        let source_console = ConsoleCommands::headless(&game_root, &settings).unwrap();
         let (source, _) =
             initialize_saved_runtime(&mut source_scene, source_console, true).unwrap();
         let snapshot = source.save_game("Maps/Lev_Tut2.unr").unwrap();
 
-        let mut scene = LoadedScene::load(map).unwrap();
-        let console = ConsoleCommands::headless(&game_root).unwrap();
+        let mut scene = LoadedScene::load(map, &settings).unwrap();
+        let console = ConsoleCommands::headless(&game_root, &settings).unwrap();
         let (mut runtime, _) = initialize_saved_runtime(&mut scene, console, true).unwrap();
         let actions = runtime
             .restore_game("Maps/Lev_Tut2.unr", &snapshot)
