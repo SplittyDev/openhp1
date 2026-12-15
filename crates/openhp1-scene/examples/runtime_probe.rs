@@ -96,6 +96,21 @@ fn main() -> Result<()> {
         seconds * 60,
         errors.seen.len()
     );
+    let mut diagnostics = BTreeMap::<String, usize>::new();
+    for actor in &scene.actors {
+        for diagnostic in &actor.diagnostics {
+            *diagnostics.entry(diagnostic.to_string()).or_default() += 1;
+        }
+    }
+    println!(
+        "{} capability diagnostics",
+        diagnostics.values().sum::<usize>()
+    );
+    let mut diagnostics = diagnostics.into_iter().collect::<Vec<_>>();
+    diagnostics.sort_by(|left, right| right.1.cmp(&left.1));
+    for (message, count) in diagnostics {
+        println!("{count:5}  {message}");
+    }
     let mut seen = errors.seen.into_iter().collect::<Vec<_>>();
     seen.sort_by_key(|(_, (frame, _))| *frame);
     for (message, (frame, count)) in seen {

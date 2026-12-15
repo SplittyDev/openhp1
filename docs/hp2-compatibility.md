@@ -163,12 +163,23 @@ bytecode decodes. This has not been tested.
 - HP2 maps run without a window through
   `cargo run -p openhp1-scene --example runtime_probe -- hp2 <map.unr> [seconds]`,
   which repeats the game shell's runtime setup, player possession, and
-  per-frame updates with no player input and lists each distinct error. With
-  10 seconds per map, 38 of the 41 maps report no errors. `Adv12Chamber.unr`
-  does not load. `Ch3Diffindo.unr` fails while possessing the player, because
-  `SetPhysics` reads a garbage `CollisionWidth`. `Quidditch.unr` fails from
-  frame 129 with "assignment target is not a variable". No input, menus,
-  or longer play has been tested.
+  per-frame updates with no player input. It lists each distinct error and the
+  scene's capability diagnostics. With 10 seconds per map, 40 of the 41 maps
+  report no runtime errors; `Adv12Chamber.unr` does not load because its
+  world model fails to decode. No input, menus, or longer play has been
+  tested. The diagnostics that remain across all maps, most common first:
+  - `HasAnim` called from `PreBeginPlay` of a freshly spawned actor. The
+    runtime learns an actor's animation sequences only after the scene
+    applies its spawn action, so it reports an error rather than guess. Most
+    "spawn action was lost after a deferred script failure" notes follow from
+    this.
+  - `MultiSkins`, `Fatness`, and `DrawType` 5 are not projected into the
+    scene.
+  - A few `PlaySound` calls pass more arguments than HP1's signature, a
+    `Multiply_VectorFloat` reads an unset float, native 203 is not
+    implemented, and one `Physics` call re-enters an active actor.
+  - Brush notes ("no brush assigned", "no renderable polygons") also occur in
+    HP1 maps.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD
   are a separate frontend. `openhp1-runtime` still contains HP1-specific code
   that HP2 will need its own versions of: HUD state readers in
