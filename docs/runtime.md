@@ -451,6 +451,10 @@ and every `Pawn` subclass receives that yaw in `ViewRotation`.
 After loaded actors finish `SetInitialState`, native `InitBase` applies a
 non-`None` `AttachTag` by basing every actor with the matching `Tag` on that
 actor. Spawned actors run the same attachment step after their startup events.
+While a moving actor carries its based actors, its own state stays readable to
+their scripts: HP2's `Ch4Spongify` bases `ElevatorMover3` on `ChestGold0`
+through `AttachTag`, and the elevator's `EncroachingOn` calls `IsA` on the
+chest while the chest falls.
 `GetWorldCollisionBox(true)` transforms the mesh's serialized primitive bounds
 through its mesh and current actor transforms; the default form returns the
 actor's collision bounds instead.

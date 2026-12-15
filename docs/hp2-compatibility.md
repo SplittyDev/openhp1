@@ -170,7 +170,10 @@ bytecode decodes. This has not been tested.
   tested. The diagnostics that remain across all maps, most common first:
   - `MultiSkins`, `Fatness`, and `DrawType` 5 are not projected into the
     scene.
-  - One `Physics` call re-enters an active actor.
+  - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
+    `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
+    `RenderHudItemManager(Canvas)` sets. The shell does not draw HP2's HUD
+    yet, so the sizes stay zero and the flight target is not finite.
   - Brush notes ("no brush assigned", "no renderable polygons") also occur in
     HP1 maps.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD

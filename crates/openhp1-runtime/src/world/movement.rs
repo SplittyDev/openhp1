@@ -1120,30 +1120,47 @@ impl ScriptRuntime {
             self.set_actor_rotation(actor, actor_class, instance, rotation, actions)?;
         }
         let actually_moved = delta * blocking_hit.fraction;
-        for based_actor in self.based_actors(actor)? {
-            let class = self
-                .actor_classes
-                .get(&based_actor)
-                .cloned()
-                .ok_or(DispatchError::UnregisteredActor { actor: based_actor })
-                .map_err(|error| error.to_string())?;
-            let class = self
-                .resolved_object(&class)
-                .map_err(|error| error.to_string())?;
-            let mut based_instance = self
+        let based_actors = self.based_actors(actor)?;
+        if !based_actors.is_empty() {
+            // Script run by a based actor's move, such as a mover's
+            // EncroachingOn, may read the actor carrying it.
+            if self.instances.contains_key(&actor) {
+                return Err(DispatchError::ActiveActorContext { actor }.to_string());
+            }
+            self.instances.insert(actor, std::mem::take(instance));
+            let result = (|| {
+                for based_actor in based_actors {
+                    let class = self
+                        .actor_classes
+                        .get(&based_actor)
+                        .cloned()
+                        .ok_or(DispatchError::UnregisteredActor { actor: based_actor })
+                        .map_err(|error| error.to_string())?;
+                    let class = self
+                        .resolved_object(&class)
+                        .map_err(|error| error.to_string())?;
+                    let mut based_instance = self
+                        .instances
+                        .remove(&based_actor)
+                        .ok_or_else(|| format!("based actor {based_actor} instance is active"))?;
+                    let result = self.try_move_actor_inner(
+                        based_actor,
+                        &class,
+                        actually_moved.to_array(),
+                        None,
+                        false,
+                        &mut based_instance,
+                        Some(actions),
+                    );
+                    self.instances.insert(based_actor, based_instance);
+                    result?;
+                }
+                Ok::<_, String>(())
+            })();
+            *instance = self
                 .instances
-                .remove(&based_actor)
-                .ok_or_else(|| format!("based actor {based_actor} instance is active"))?;
-            let result = self.try_move_actor_inner(
-                based_actor,
-                &class,
-                actually_moved.to_array(),
-                None,
-                false,
-                &mut based_instance,
-                Some(actions),
-            );
-            self.instances.insert(based_actor, based_instance);
+                .remove(&actor)
+                .ok_or_else(|| DispatchError::ActiveActorContext { actor }.to_string())?;
             result?;
         }
         if blocking_hit.fraction == 1.0
