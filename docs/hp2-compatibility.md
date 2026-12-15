@@ -155,7 +155,12 @@ bytecode decodes. This has not been tested.
   - Optional instant wizard-card pickup checks HP1's `PickingUpWizardCard`
     player state.
   - The audio fallback is `Galaxy.GalaxyAudioSubsystem` when `Default.ini`
-    names no `AudioDevice`. HP2's `Default.ini` names `ALAudio`.
+    names no `AudioDevice`. HP2's `Default.ini` names `ALAudio`, and the
+    shell applies ALAudio's volume and music policy for it; see
+    [`audio.md`](audio.md#audio-subsystems).
+  - The console's `MusicVolume` and `SoundVolume` actions and the frontend's
+    volume sliders carry Galaxy's byte volumes. ALAudio's volumes are floats
+    from 0 to 1.
   - The gameplay options (`AutoLearnSpells`, `InstantPickupWizardCards`, and
     others) come from HP1. They are also written to `OpenHP2.ini`.
 - The viewer, window editor, and scan examples use HP1 settings. Pointed at

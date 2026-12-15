@@ -32,7 +32,12 @@ use winit::{
     window::{CursorGrabMode, Window, WindowAttributes, WindowId},
 };
 
-use self::{console::DeveloperConsole, graphics_settings::window_size, presentation::Presentation};
+use self::{
+    audio_device::{AudioDevice, audio_settings},
+    console::DeveloperConsole,
+    graphics_settings::window_size,
+    presentation::Presentation,
+};
 pub use self::{
     gameplay_settings::GameplaySettings,
     graphics_settings::{ColorDepth, GraphicsSettings, RESOLUTION_PRESETS},
@@ -42,6 +47,7 @@ use crate::{
     frontend::{DynFrontend, FrontendLoader},
 };
 
+mod audio_device;
 mod console;
 mod gameplay_settings;
 mod graphics_settings;
@@ -548,6 +554,7 @@ struct Graphics {
     runtime: ScriptRuntime,
     console: ConsoleCommands,
     audio: Option<AudioPlayer>,
+    audio_device: AudioDevice,
     player: usize,
     input: InputState,
     last_frame: Instant,
@@ -691,8 +698,12 @@ impl Graphics {
         let display_settings = graphics_settings.display();
         let screenshot_dir = settings.dir().join("Screenshots");
         let save_dir = settings.dir().join("Saves");
-        let (music_volume, sound_volume, sound_latency) = audio_settings(&scene);
-        let mut audio = match AudioPlayer::new(music_volume, sound_volume, sound_latency) {
+        let (audio_device, audio_settings) = audio_settings(&scene);
+        let mut audio = match AudioPlayer::new(
+            audio_settings.music_volume,
+            audio_settings.sound_volume,
+            audio_settings.sound_latency,
+        ) {
             Ok(audio) => Some(audio),
             Err(error) => {
                 last_error = Some(error.to_string());
@@ -843,8 +854,8 @@ impl Graphics {
                 options: OptionsState {
                     graphics: graphics_settings,
                     gameplay: gameplay_settings,
-                    music_volume,
-                    sound_volume,
+                    music_volume: audio_settings.music_volume,
+                    sound_volume: audio_settings.sound_volume,
                 },
             },
         )?;
@@ -861,6 +872,7 @@ impl Graphics {
             runtime,
             console,
             audio,
+            audio_device,
             player,
             input: InputState::default(),
             last_frame: Instant::now(),
@@ -1573,7 +1585,13 @@ impl Graphics {
             Ok(actions) => self.apply_actions(actions),
             Err(error) => self.last_error = Some(format!("trigger update failed: {error}")),
         }
-        match self.runtime.take_player_music() {
+        match self
+            .audio_device
+            .follows_player_song()
+            .then(|| self.runtime.take_player_music())
+            .transpose()
+            .map(Option::flatten)
+        {
             Ok(Some(music)) => {
                 if let Some(audio) = self.audio.as_mut() {
                     let result = match music.clip {
@@ -1799,28 +1817,6 @@ fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let mut command = Command::new("xdg-open");
     command.arg(url).spawn().map(|_| ())
-}
-
-fn audio_settings(scene: &LoadedScene) -> (f32, f32, Duration) {
-    let subsystem = scene
-        .config_value("Engine.Engine", "AudioDevice")
-        .unwrap_or_else(|| "Galaxy.GalaxyAudioSubsystem".to_owned());
-    let volume = |key, fallback| {
-        scene
-            .config_value(&subsystem, key)
-            .and_then(|value| value.parse::<f32>().ok())
-            .unwrap_or(fallback)
-            / 255.0
-    };
-    let latency = scene
-        .config_value(&subsystem, "Latency")
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(40);
-    (
-        volume("MusicVolume", 160.0),
-        volume("SoundVolume", 200.0),
-        Duration::from_millis(latency),
-    )
 }
 
 fn play_audio_action(audio: Option<&mut AudioPlayer>, action: ActorAction) -> Result<()> {

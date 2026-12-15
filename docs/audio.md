@@ -57,13 +57,32 @@ header's rate.
 
 Original game packages remain read-only and are never copied into public tests.
 
-The game audio adapter consumes `PlaySound` runtime actions. Background music
-follows the original `PlayerPawn.Song`, `SongSection`, and `Transition`
-properties; the host only turns those authored state changes into playback.
-Sound volume, pitch, radius, actor attachment, spatialization, and actor/slot
-replacement follow the values supplied by the original runtime. Global music
-and sound volume come from the audio subsystem selected by the original
-`Default.ini`. Transition fading is not implemented yet.
+The game audio adapter consumes `PlaySound` runtime actions. Sound volume,
+pitch, radius, actor attachment, spatialization, and actor/slot replacement
+follow the values supplied by the original runtime.
+
+## Audio subsystems
+
+`[Engine.Engine] AudioDevice` in the original `Default.ini` names the audio
+subsystem, and the shell follows that subsystem's behavior. When the key is
+missing it falls back to `Galaxy.GalaxyAudioSubsystem`.
+
+| | Galaxy (HP1) | ALAudio (HP2) |
+| --- | --- | --- |
+| `MusicVolume`, `SoundVolume` | bytes, divided by 255; fallbacks 160 and 200 | floats clamped to 0..1 |
+| Output latency | `Latency` milliseconds, fallback 40 | none |
+| Background music | follows `PlayerPawn.Song` | `PlayMusic` natives only |
+
+Under Galaxy, background music follows the original `PlayerPawn.Song`,
+`SongSection`, and `Transition` properties; the host only turns those authored
+state changes into playback. Transition fading is not implemented yet.
+
+HP2's `ALAudio.dll` registers `MusicVolume` and `SoundVolume` as
+`UFloatProperty` config properties and clamps both to 0..1 in
+`PostEditChange`. Its `Update` never reads the view actor's `Song` or
+`Transition`; music starts only through the `PlayMusic` natives. Under
+ALAudio the shell therefore never polls `PlayerPawn.Song`, which HP2 declares
+as a string.
 Actor-channel replacement and `StopSound` stop the prior voice immediately,
 matching Galaxy rather than overlapping it with Kira's default fade.
 Actor sounds enter Kira after the configured Galaxy `Latency` delay. Replaced
