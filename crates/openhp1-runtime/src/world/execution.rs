@@ -25,7 +25,9 @@ impl CallOutput {
             .iter()
             .zip(output_arguments)
             .enumerate()
-            .filter_map(|(index, (input, output))| (input != &output).then_some((index, output)))
+            .filter_map(|(index, (input, output))| {
+                (!input.is_identical(&output)).then_some((index, output))
+            })
             .collect();
         Self { value, outputs }
     }

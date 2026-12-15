@@ -20,6 +20,36 @@ pub enum Value {
 }
 
 impl Value {
+    /// Reports whether two values hold the same data. Unlike `==`, a float
+    /// compares by its bits, so an unchanged NaN stays identical to itself.
+    pub(crate) fn is_identical(&self, other: &Self) -> bool {
+        let floats = |left: &[f32], right: &[f32]| {
+            left.iter()
+                .zip(right)
+                .all(|(left, right)| left.to_bits() == right.to_bits())
+        };
+        match (self, other) {
+            (Self::Float(left), Self::Float(right)) => left.to_bits() == right.to_bits(),
+            (Self::Vector(left), Self::Vector(right)) => floats(left, right),
+            (Self::Struct(left), Self::Struct(right)) => {
+                left.len() == right.len()
+                    && left.iter().all(|(name, left)| {
+                        right
+                            .get(name)
+                            .is_some_and(|right| left.is_identical(right))
+                    })
+            }
+            (Self::Array(left), Self::Array(right)) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|(left, right)| left.is_identical(right))
+            }
+            (left, right) => left == right,
+        }
+    }
+
     pub(crate) fn truthy(&self) -> Result<bool> {
         match self {
             Self::None | Self::Object(0) => Ok(false),
@@ -51,5 +81,25 @@ impl Value {
             Self::Struct(_) => "struct",
             Self::Array(_) => "array",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_values_include_unchanged_nan_floats() {
+        assert!(Value::Float(f32::NAN).is_identical(&Value::Float(f32::NAN)));
+        assert!(
+            Value::Vector([f32::NAN, 1.0, 2.0]).is_identical(&Value::Vector([f32::NAN, 1.0, 2.0]))
+        );
+        assert!(
+            Value::Array(vec![Value::Float(f32::NAN)])
+                .is_identical(&Value::Array(vec![Value::Float(f32::NAN)]))
+        );
+        assert!(!Value::Float(0.0).is_identical(&Value::Float(-0.0)));
+        assert!(!Value::Float(1.0).is_identical(&Value::Float(2.0)));
+        assert!(!Value::Int(1).is_identical(&Value::Float(1.0)));
     }
 }
