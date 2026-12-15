@@ -477,6 +477,15 @@ impl PackageStore {
         self.system_dir.parent().unwrap_or(&self.system_dir)
     }
 
+    /// Finds the file HP2's ALAudio opens for `PlayMusic(Song)`:
+    /// `..\music\<Song>` relative to the System directory, with `.ogg`
+    /// appended unless the name already has that extension. Directory and file
+    /// names match case-insensitively. Returns `None` for an empty song, the
+    /// name `none`, or a file that does not exist.
+    pub fn music_path(&self, song: &str) -> Option<PathBuf> {
+        find_music_file(self.game_root(), song)
+    }
+
     pub fn localize(&self, package: &str, section: &str, key: &str) -> String {
         let language_file = format!("{package}.{}", self.language);
         let selected_directory = self
@@ -959,6 +968,32 @@ fn discover_game_languages(system_dir: &Path) -> ResolveResult<Vec<GameLanguageC
         languages.push(GameLanguageConfig { code, default_ini });
     }
     Ok(languages)
+}
+
+fn find_music_file(game_root: &Path, song: &str) -> Option<PathBuf> {
+    if song.is_empty() || song.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let directory = fs::read_dir(game_root)
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("music"))
+        })?
+        .path();
+    let has_ogg_extension = Path::new(song)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("ogg"));
+    if has_ogg_extension {
+        find_file(&directory, song)
+    } else {
+        find_file(&directory, &format!("{song}.ogg"))
+    }
 }
 
 fn find_file(directory: &Path, name: &str) -> Option<PathBuf> {
@@ -1845,6 +1880,32 @@ mod tests {
 
         let import = import_target(&source, 3).unwrap();
         assert_eq!(find_import_export(&target, &import), Some(1));
+    }
+
+    #[test]
+    fn finds_music_files_case_insensitively_beside_the_system_directory() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("openhp1-music-{unique}"));
+        fs::create_dir_all(root.join("MUSIC")).unwrap();
+        fs::write(root.join("MUSIC/Hub_Theme.OGG"), b"").unwrap();
+
+        let expected = root.join("MUSIC/Hub_Theme.OGG");
+        assert_eq!(
+            super::find_music_file(&root, "hub_theme"),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            super::find_music_file(&root, "HUB_THEME.ogg"),
+            Some(expected)
+        );
+        assert_eq!(super::find_music_file(&root, "missing"), None);
+        assert_eq!(super::find_music_file(&root, ""), None);
+        assert_eq!(super::find_music_file(&root, "None"), None);
+        assert_eq!(super::find_music_file(&root, "../MUSIC/Hub_Theme"), None);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

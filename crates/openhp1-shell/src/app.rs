@@ -1854,6 +1854,16 @@ fn play_audio_action(audio: Option<&mut AudioPlayer>, action: ActorAction) -> Re
         ActorAction::StopSound { actor, clip, slot } => {
             audio.stop_sound(actor, clip.as_ref(), slot)
         }
+        ActorAction::PlayMusic {
+            handle,
+            path,
+            fade_in,
+            ..
+        } => audio.play_music_stream(handle, &path, fade_in)?,
+        ActorAction::StopMusic {
+            handle, fade_out, ..
+        } => audio.stop_music_stream(handle, fade_out),
+        ActorAction::StopAllMusic { fade_out, .. } => audio.stop_all_music_streams(fade_out),
         _ => {}
     }
     Ok(())

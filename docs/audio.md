@@ -83,6 +83,47 @@ HP2's `ALAudio.dll` registers `MusicVolume` and `SoundVolume` as
 `Transition`; music starts only through the `PlayMusic` natives. Under
 ALAudio the shell therefore never polls `PlayerPawn.Song`, which HP2 declares
 as a string.
+
+## HP2 music
+
+HP2 ships its music as loose Ogg Vorbis files in `Music/` and plays them only
+through three `final` natives on `Actor`. `Engine.dll` forwards each to the
+audio subsystem, and returns 0 from `PlayMusic` when there is no audio device.
+HP2's `ALAudio.dll` implements them as follows:
+
+- `PlayMusic(Song, FadeInTime)` returns 0 when `Song` is empty or `none`.
+  Otherwise it opens `..\music\<Song>` relative to `System/`, appending `.ogg`
+  unless the name already ends in it, as a transient `Sound` with format
+  `ogg` and flags `0xc`. It plays that sound with no actor, volume
+  `MusicVolume`, radius 1000, pitch 1, and flags `0x1c`, then returns the
+  index of the source holding it plus one. When the file cannot be opened,
+  `RegisterSound` fails, no source takes the sound, and the result is 0.
+- `StopMusic(SongHandle, FadeOutTime)` ignores an out-of-range handle. With a
+  positive fade time it starts a fade-out; otherwise it stops the source.
+- `StopAllMusic(FadeOutTime)` calls `StopMusic` for every source carrying the
+  music flag `0x8`.
+
+Music sources loop: `RegisterSound` creates the stream with `FFileStream` type
+2 when the sound's flag `0x8` is set, and `Core.dll`'s Ogg reader seeks back
+to the start at end of file for type 2. A music source's gain is
+`MusicVolume` times its fade factor. `Update` measures the wall-clock time
+since its previous call, clamped to 0.0001..1 seconds. A fade advances only
+while that delta is below one second. Fading in starts silent, scales the gain
+by `elapsed / FadeInTime`, and ends at full gain; it happens only when
+`FadeInTime` is positive. Fading out scales it by
+`1 - elapsed / FadeOutTime` and stops the source when the fade completes.
+`SetViewport` stops every source, so music does not survive a level change.
+
+OpenHP1 resolves the file through `PackageStore::music_path`, which matches
+the `Music` directory and file name case-insensitively and accepts only a
+file directly inside that directory. The runtime returns 0 for the same
+cases as ALAudio. Otherwise it returns a handle from its own counter rather
+than an ALAudio source index; shipped scripts only test the handle against 0
+and pass it back to `StopMusic`. The shell streams each handle through Kira
+with ALAudio's fade state machine. The shell drops its audio player on level
+change, which stops music as `SetViewport` does. One `MusicTrigger` in
+`Grandstaircase_hub.unr` names `SM_SCL_StealthSneak_01_E.ogg`, which HP2 does
+not ship, so it gets handle 0 in both engines.
 Actor-channel replacement and `StopSound` stop the prior voice immediately,
 matching Galaxy rather than overlapping it with Kira's default fade.
 Actor sounds enter Kira after the configured Galaxy `Latency` delay. Replaced

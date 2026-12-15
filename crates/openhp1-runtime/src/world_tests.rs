@@ -12580,3 +12580,86 @@ fn set_physics_clears_motion_for_none_and_rotating() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn music_natives_resolve_ogg_files_and_return_handles() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-music-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::create_dir_all(root.join("Music")).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    fs::write(root.join("Music/Hub.ogg"), b"").unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let mut actions = Vec::new();
+    let mut call = |runtime: &mut ScriptRuntime, function, arguments: &[Value]| {
+        runtime
+            .music_native(4, function, arguments, &mut actions)
+            .unwrap()
+            .unwrap()
+    };
+
+    let play = [Value::String("hub".to_owned()), Value::Float(3.0)];
+    assert_eq!(call(&mut runtime, "PlayMusic", &play), Value::Int(1));
+    assert_eq!(call(&mut runtime, "playmusic", &play), Value::Int(2));
+    for song in ["", "None", "Missing"] {
+        let arguments = [Value::String(song.to_owned()), Value::Float(0.0)];
+        assert_eq!(call(&mut runtime, "PlayMusic", &arguments), Value::Int(0));
+    }
+    assert_eq!(
+        call(
+            &mut runtime,
+            "StopMusic",
+            &[Value::Int(1), Value::Float(2.0)]
+        ),
+        Value::None
+    );
+    assert_eq!(
+        call(&mut runtime, "StopAllMusic", &[Value::Float(0.0)]),
+        Value::None
+    );
+    assert!(
+        runtime
+            .music_native(4, "PlayMusic", &[Value::Float(0.0)], &mut Vec::new())
+            .unwrap()
+            .is_err()
+    );
+    assert!(
+        runtime
+            .music_native(4, "PlaySound", &[], &mut Vec::new())
+            .is_none()
+    );
+
+    let path = root.join("Music/Hub.ogg");
+    assert_eq!(
+        actions,
+        [
+            ActorAction::PlayMusic {
+                actor: 4,
+                handle: 1,
+                path: path.clone(),
+                fade_in: 3.0,
+            },
+            ActorAction::PlayMusic {
+                actor: 4,
+                handle: 2,
+                path,
+                fade_in: 3.0,
+            },
+            ActorAction::StopMusic {
+                actor: 4,
+                handle: 1,
+                fade_out: 2.0,
+            },
+            ActorAction::StopAllMusic {
+                actor: 4,
+                fade_out: 0.0,
+            },
+        ]
+    );
+    fs::remove_dir_all(root).unwrap();
+}

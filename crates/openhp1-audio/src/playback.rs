@@ -1,4 +1,9 @@
-use std::{io::Cursor, sync::Arc, time::Duration};
+use std::{
+    io::Cursor,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use kira::{
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Tween,
@@ -8,7 +13,10 @@ use kira::{
     },
 };
 
+use self::music::{Fade, MusicStream};
 use crate::{AudioClip, Error, Result};
+
+mod music;
 
 struct ActiveSound {
     actor: usize,
@@ -28,6 +36,8 @@ pub struct AudioPlayer {
     sound_latency: Duration,
     sounds: Vec<ActiveSound>,
     music: Option<StaticSoundHandle>,
+    streams: Vec<MusicStream>,
+    last_update: Instant,
 }
 
 impl AudioPlayer {
@@ -43,6 +53,8 @@ impl AudioPlayer {
             sound_latency,
             sounds: Vec::new(),
             music: None,
+            streams: Vec::new(),
+            last_update: Instant::now(),
         })
     }
 
@@ -153,6 +165,10 @@ impl AudioPlayer {
     ) {
         self.listener_position = listener_position;
         self.listener_orientation = listener_orientation;
+        let now = Instant::now();
+        let delta = music::update_delta((now - self.last_update).as_secs_f32());
+        self.last_update = now;
+        self.update_streams(delta);
         self.sounds
             .retain(|sound| sound.sound.state() != PlaybackState::Stopped);
         for sound in &mut self.sounds {
@@ -195,11 +211,81 @@ impl AudioPlayer {
         }
     }
 
+    /// Start HP2 `PlayMusic` stream `handle` from a looping Ogg Vorbis file.
+    pub fn play_music_stream(&mut self, handle: i32, path: &Path, fade_in: f32) -> Result<()> {
+        let fade = Fade::fade_in(fade_in);
+        let data =
+            music::open(path)?.volume(linear_volume(self.music_volume * fade.initial_gain()));
+        let sound = self
+            .manager
+            .play(data)
+            .map_err(|error| Error::Playback(error.to_string()))?;
+        self.streams.push(MusicStream {
+            handle,
+            sound,
+            fade,
+        });
+        Ok(())
+    }
+
+    /// HP2 `StopMusic`: fade the stream out over a positive time, otherwise
+    /// stop it at once. Unknown handles are ignored.
+    pub fn stop_music_stream(&mut self, handle: i32, fade_out: f32) {
+        if let Some(index) = self
+            .streams
+            .iter()
+            .position(|stream| stream.handle == handle)
+        {
+            self.stop_stream_at(index, fade_out);
+        }
+    }
+
+    /// HP2 `StopAllMusic`: apply `StopMusic` to every stream.
+    pub fn stop_all_music_streams(&mut self, fade_out: f32) {
+        for index in (0..self.streams.len()).rev() {
+            self.stop_stream_at(index, fade_out);
+        }
+    }
+
+    fn stop_stream_at(&mut self, index: usize, fade_out: f32) {
+        if fade_out > 0.0 {
+            self.streams[index].fade = Fade::Out {
+                elapsed: 0.0,
+                time: fade_out,
+            };
+        } else {
+            let mut stream = self.streams.swap_remove(index);
+            stream.sound.stop(immediate_tween());
+        }
+    }
+
+    fn update_streams(&mut self, delta: f32) {
+        let music_volume = self.music_volume;
+        self.streams.retain_mut(|stream| {
+            if stream.sound.state() == PlaybackState::Stopped {
+                return false;
+            }
+            match stream.fade.advance(delta) {
+                Some(gain) => {
+                    stream
+                        .sound
+                        .set_volume(linear_volume(music_volume * gain), immediate_tween());
+                    true
+                }
+                None => {
+                    stream.sound.stop(immediate_tween());
+                    false
+                }
+            }
+        });
+    }
+
     pub fn set_music_volume(&mut self, volume: f32) {
         self.music_volume = volume.clamp(0.0, 1.0);
         if let Some(music) = &mut self.music {
             music.set_volume(linear_volume(self.music_volume), Tween::default());
         }
+        self.update_streams(0.0);
     }
 
     pub fn set_sound_volume(&mut self, volume: f32) {

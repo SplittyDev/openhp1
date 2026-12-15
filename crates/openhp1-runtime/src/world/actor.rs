@@ -38,6 +38,7 @@ impl ScriptRuntime {
             resolved_references: HashMap::default(),
             zero_values: HashMap::default(),
             frame_arguments: HashMap::default(),
+            music_handle: 0,
             frame_zero_values: HashMap::default(),
             struct_members: HashMap::default(),
             actor_classes: HashMap::default(),

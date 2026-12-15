@@ -231,6 +231,8 @@ pub struct ScriptRuntime {
     resolved_references: HashMap<(Arc<str>, i32), Option<ObjectId>>,
     zero_values: HashMap<ObjectId, Option<Value>>,
     frame_arguments: HashMap<ObjectId, ArgumentBindings>,
+    /// Last handle returned by HP2's `PlayMusic` native.
+    music_handle: i32,
     frame_zero_values: HashMap<ObjectId, Arc<FrameZeroValues>>,
     struct_members: HashMap<ObjectId, Arc<Vec<(i32, StructMember)>>>,
     actor_classes: HashMap<usize, ObjectId>,

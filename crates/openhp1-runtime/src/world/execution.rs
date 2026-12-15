@@ -455,6 +455,11 @@ impl ScriptRuntime {
                             && self.packages.load(skin_package).is_ok(),
                     ));
                 }
+                if class.eq_ignore_ascii_case("Actor")
+                    && let Some(value) = self.music_native(actor, function_name, arguments, actions)
+                {
+                    return value;
+                }
                 if class.eq_ignore_ascii_case("Decal")
                     && function_name.eq_ignore_ascii_case("AttachDecal")
                 {
@@ -679,6 +684,61 @@ pub(super) fn named_native(
 }
 
 impl ScriptRuntime {
+    /// HP2's `Actor.PlayMusic`, `StopMusic`, and `StopAllMusic`. `Engine.dll`
+    /// forwards them to the audio subsystem; see `docs/audio.md`.
+    pub(super) fn music_native(
+        &mut self,
+        actor: usize,
+        function: &str,
+        arguments: &[Value],
+        actions: &mut Vec<ActorAction>,
+    ) -> Option<DispatchResult<Value>> {
+        let invalid = || {
+            Some(Err(DispatchError::UnimplementedNamedNative {
+                class: "Actor".to_owned(),
+                function: function.to_owned(),
+            }))
+        };
+        if function.eq_ignore_ascii_case("PlayMusic") {
+            let [Value::String(song), Value::Float(fade_in)] = arguments else {
+                return invalid();
+            };
+            let Some(path) = self.packages.music_path(song) else {
+                return Some(Ok(Value::Int(0)));
+            };
+            self.music_handle = self.music_handle.checked_add(1).unwrap_or(1);
+            actions.push(ActorAction::PlayMusic {
+                actor,
+                handle: self.music_handle,
+                path,
+                fade_in: *fade_in,
+            });
+            return Some(Ok(Value::Int(self.music_handle)));
+        }
+        if function.eq_ignore_ascii_case("StopMusic") {
+            let [Value::Int(handle), Value::Float(fade_out)] = arguments else {
+                return invalid();
+            };
+            actions.push(ActorAction::StopMusic {
+                actor,
+                handle: *handle,
+                fade_out: *fade_out,
+            });
+            return Some(Ok(Value::None));
+        }
+        if function.eq_ignore_ascii_case("StopAllMusic") {
+            let [Value::Float(fade_out)] = arguments else {
+                return invalid();
+            };
+            actions.push(ActorAction::StopAllMusic {
+                actor,
+                fade_out: *fade_out,
+            });
+            return Some(Ok(Value::None));
+        }
+        None
+    }
+
     fn attach_decal_native(
         &mut self,
         actor: usize,

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use glam::Vec3;
 use openhp1_audio::AudioClip;
@@ -539,6 +539,27 @@ pub enum ActorAction {
         clip: Option<AudioClip>,
         slot: Option<u8>,
     },
+    /// HP2 `Actor.PlayMusic`: stream a looping Ogg file under `handle`,
+    /// fading in over `fade_in` seconds when it is positive.
+    PlayMusic {
+        actor: usize,
+        handle: i32,
+        path: PathBuf,
+        fade_in: f32,
+    },
+    /// HP2 `Actor.StopMusic`: fade `handle` out over `fade_out` seconds when
+    /// it is positive, otherwise stop it at once.
+    StopMusic {
+        actor: usize,
+        handle: i32,
+        fade_out: f32,
+    },
+    /// HP2 `Actor.StopAllMusic`: stop every `PlayMusic` stream as `StopMusic`
+    /// would.
+    StopAllMusic {
+        actor: usize,
+        fade_out: f32,
+    },
     ClientTravel {
         actor: usize,
         url: String,
@@ -672,6 +693,9 @@ impl ActorAction {
             | Self::PlaySound { actor, .. }
             | Self::ModifySound { actor, .. }
             | Self::StopSound { actor, .. }
+            | Self::PlayMusic { actor, .. }
+            | Self::StopMusic { actor, .. }
+            | Self::StopAllMusic { actor, .. }
             | Self::ClientTravel { actor, .. }
             | Self::StoryBookInterlude { actor, .. }
             | Self::UnlockQuidditch { actor, .. }

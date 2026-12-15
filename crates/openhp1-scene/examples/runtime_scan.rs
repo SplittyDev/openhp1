@@ -389,6 +389,10 @@ fn apply_actions(
             }
             ActorAction::ModifySound { .. } => {}
             ActorAction::StopSound { .. } => {}
+            ActorAction::PlayMusic { .. } => {
+                stats.music_changes += 1;
+            }
+            ActorAction::StopMusic { .. } | ActorAction::StopAllMusic { .. } => {}
             ActorAction::ClientTravel { .. } => {}
             ActorAction::StoryBookInterlude { .. } => {}
             ActorAction::UnlockQuidditch { .. } => {}

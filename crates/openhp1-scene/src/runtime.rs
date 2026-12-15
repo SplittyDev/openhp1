@@ -276,6 +276,9 @@ pub fn apply_runtime_actions_with(
             action @ (ActorAction::PlaySound { .. }
             | ActorAction::ModifySound { .. }
             | ActorAction::StopSound { .. }
+            | ActorAction::PlayMusic { .. }
+            | ActorAction::StopMusic { .. }
+            | ActorAction::StopAllMusic { .. }
             | ActorAction::ClientTravel { .. }
             | ActorAction::StoryBookInterlude { .. }
             | ActorAction::UnlockQuidditch { .. }
