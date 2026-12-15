@@ -1,23 +1,42 @@
 use std::io;
 
+use openhp1_package::GameSettings;
 use openhp1_render::{
     AmbientOcclusion, DisplaySettings, RendererMode, RendererSettings, ToneMapper,
 };
 use openhp1_runtime::ConsoleCommands;
 use openhp1_scene::LoadedScene;
 
-const CONFIG: &str = "OpenHP1";
-const RENDERER_SECTION: &str = "OpenHP1.Renderer";
-const CLASSIC_SECTION: &str = "OpenHP1.Renderer.Classic";
-const MODERN_SECTION: &str = "OpenHP1.Renderer.Modern";
 const WINDOWS_CLIENT_SECTION: &str = "WinDrv.WindowsClient";
-const LEGACY_SECTION: &str = "OpenHP1.Graphics";
 const MAX_RENDER_PIXELS: u64 = 3840 * 2160;
 
-pub(super) const DEFAULT_RESOLUTION: [u32; 2] = [1024, 768];
-pub(super) const DEFAULT_WINDOW_SIZE: [u32; 2] = [1280, 800];
+/// INI and section names, which are prefixed with the game's product name, such
+/// as `[OpenHP1.Renderer]` in `OpenHP1.ini`.
+struct Names {
+    config: &'static str,
+    renderer: String,
+    classic: String,
+    modern: String,
+    legacy: String,
+}
 
-pub(super) const RESOLUTION_PRESETS: [([u32; 2], &str); 12] = [
+impl Names {
+    fn of(settings: &GameSettings) -> Self {
+        let config = settings.config_name();
+        Self {
+            config,
+            renderer: format!("{config}.Renderer"),
+            classic: format!("{config}.Renderer.Classic"),
+            modern: format!("{config}.Renderer.Modern"),
+            legacy: format!("{config}.Graphics"),
+        }
+    }
+}
+
+pub const DEFAULT_RESOLUTION: [u32; 2] = [1024, 768];
+pub const DEFAULT_WINDOW_SIZE: [u32; 2] = [1280, 800];
+
+pub const RESOLUTION_PRESETS: [([u32; 2], &str); 12] = [
     ([512, 384], "512x384 (Classic)"),
     ([640, 480], "640x480 (Classic)"),
     ([800, 600], "800x600 (Classic)"),
@@ -33,14 +52,14 @@ pub(super) const RESOLUTION_PRESETS: [([u32; 2], &str); 12] = [
 ];
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum ColorDepth {
+pub enum ColorDepth {
     #[default]
     TrueColor,
     Rgb565,
 }
 
 impl ColorDepth {
-    pub(super) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::TrueColor => "32 Bit",
             Self::Rgb565 => "16 Bit (Emulated)",
@@ -49,13 +68,13 @@ impl ColorDepth {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct GraphicsSettings {
-    pub(super) resolution: [u32; 2],
+pub struct GraphicsSettings {
+    pub resolution: [u32; 2],
     window_size: [u32; 2],
-    pub(super) renderer: RendererSettings,
-    pub(super) color_depth: ColorDepth,
-    pub(super) screen_flashes: bool,
-    pub(super) classic_display: DisplaySettings,
+    pub renderer: RendererSettings,
+    pub color_depth: ColorDepth,
+    pub screen_flashes: bool,
+    pub classic_display: DisplaySettings,
     modern_agx_display: DisplaySettings,
     modern_reinhard_display: DisplaySettings,
     modern_aces_display: DisplaySettings,
@@ -78,46 +97,40 @@ impl Default for GraphicsSettings {
 }
 
 impl GraphicsSettings {
-    pub(super) fn load(
-        console: &ConsoleCommands,
-        renderer_override: Option<RendererSettings>,
-    ) -> Self {
+    pub fn load(console: &ConsoleCommands, renderer_override: Option<RendererSettings>) -> Self {
+        let names = Names::of(&console.settings());
         let defaults = Self::default();
         let mut renderer = defaults.renderer;
-        renderer.mode = config(console, RENDERER_SECTION, "Renderer", "Renderer")
+        renderer.mode = config(console, &names.renderer, "Renderer", "Renderer")
             .and_then(|value| value.parse().ok())
             .unwrap_or(renderer.mode);
-        renderer.detail_textures = config(
-            console,
-            RENDERER_SECTION,
-            "DetailTextures",
-            "DetailTextures",
-        )
-        .and_then(|value| parse_bool(&value))
-        .unwrap_or(renderer.detail_textures);
-        renderer.crt_effect = config(console, CLASSIC_SECTION, "CRTEffect", "CRTEffect")
+        renderer.detail_textures =
+            config(console, &names.renderer, "DetailTextures", "DetailTextures")
+                .and_then(|value| parse_bool(&value))
+                .unwrap_or(renderer.detail_textures);
+        renderer.crt_effect = config(console, &names.classic, "CRTEffect", "CRTEffect")
             .and_then(|value| parse_bool(&value))
             .unwrap_or(renderer.crt_effect);
-        renderer.tone_mapper = config(console, MODERN_SECTION, "ToneMapper", "ToneMapper")
+        renderer.tone_mapper = config(console, &names.modern, "ToneMapper", "ToneMapper")
             .and_then(|value| value.parse().ok())
             .unwrap_or(renderer.tone_mapper);
         renderer.ambient_occlusion = config(
             console,
-            MODERN_SECTION,
+            &names.modern,
             "AmbientOcclusion",
             "AmbientOcclusion",
         )
         .and_then(|value| value.parse().ok())
         .unwrap_or(renderer.ambient_occlusion);
-        renderer.antialiasing = config(console, MODERN_SECTION, "AntiAliasing", "AntiAliasing")
+        renderer.antialiasing = config(console, &names.modern, "AntiAliasing", "AntiAliasing")
             .and_then(|value| value.parse().ok())
             .unwrap_or(renderer.antialiasing);
-        renderer.bloom = config(console, MODERN_SECTION, "Bloom", "Bloom")
+        renderer.bloom = config(console, &names.modern, "Bloom", "Bloom")
             .and_then(|value| parse_bool(&value))
             .unwrap_or(renderer.bloom);
         renderer.volumetric_lighting = config(
             console,
-            MODERN_SECTION,
+            &names.modern,
             "VolumetricLighting",
             "VolumetricLighting",
         )
@@ -127,31 +140,31 @@ impl GraphicsSettings {
             renderer = override_settings;
         }
 
-        let width = config(console, RENDERER_SECTION, "ResolutionX", "ResolutionX")
+        let width = config(console, &names.renderer, "ResolutionX", "ResolutionX")
             .and_then(|value| dimension(&value));
-        let height = config(console, RENDERER_SECTION, "ResolutionY", "ResolutionY")
+        let height = config(console, &names.renderer, "ResolutionY", "ResolutionY")
             .and_then(|value| dimension(&value));
-        let window_width = config(console, RENDERER_SECTION, "WindowSizeX", "WindowSizeX")
+        let window_width = config(console, &names.renderer, "WindowSizeX", "WindowSizeX")
             .and_then(|value| dimension(&value));
-        let window_height = config(console, RENDERER_SECTION, "WindowSizeY", "WindowSizeY")
+        let window_height = config(console, &names.renderer, "WindowSizeY", "WindowSizeY")
             .and_then(|value| dimension(&value));
         let classic = DisplaySettings::for_mode(RendererMode::Classic);
         Self {
             resolution: resolution(width, height).unwrap_or(defaults.resolution),
             window_size: resolution(window_width, window_height).unwrap_or(defaults.window_size),
             renderer,
-            color_depth: config(console, CLASSIC_SECTION, "ColorMode", "ColorDepth")
+            color_depth: config(console, &names.classic, "ColorMode", "ColorDepth")
                 .as_deref()
                 .and_then(color_depth)
                 .unwrap_or(defaults.color_depth),
             screen_flashes: console
-                .config_value(CONFIG, WINDOWS_CLIENT_SECTION, "ScreenFlashes")
+                .config_value(names.config, WINDOWS_CLIENT_SECTION, "ScreenFlashes")
                 .and_then(|value| parse_bool(&value))
                 .unwrap_or(defaults.screen_flashes),
             classic_display: DisplaySettings {
                 brightness: setting(
                     console,
-                    CLASSIC_SECTION,
+                    &names.classic,
                     "Brightness",
                     "ClassicBrightness",
                     classic.brightness,
@@ -170,7 +183,7 @@ impl GraphicsSettings {
         }
     }
 
-    pub(super) fn modern_display(&self) -> DisplaySettings {
+    pub fn modern_display(&self) -> DisplaySettings {
         match self.renderer.tone_mapper {
             ToneMapper::AgX => self.modern_agx_display,
             ToneMapper::Reinhard => self.modern_reinhard_display,
@@ -178,7 +191,7 @@ impl GraphicsSettings {
         }
     }
 
-    pub(super) fn modern_display_mut(&mut self) -> &mut DisplaySettings {
+    pub fn modern_display_mut(&mut self) -> &mut DisplaySettings {
         match self.renderer.tone_mapper {
             ToneMapper::AgX => &mut self.modern_agx_display,
             ToneMapper::Reinhard => &mut self.modern_reinhard_display,
@@ -186,14 +199,14 @@ impl GraphicsSettings {
         }
     }
 
-    pub(super) fn display(self) -> DisplaySettings {
+    pub fn display(self) -> DisplaySettings {
         match self.renderer.mode {
             RendererMode::Classic => self.classic_display,
             RendererMode::Modern => self.modern_display(),
         }
     }
 
-    pub(super) fn visible_flash(self, flash: [f32; 4]) -> [f32; 4] {
+    pub fn visible_flash(self, flash: [f32; 4]) -> [f32; 4] {
         if self.screen_flashes {
             flash
         } else {
@@ -201,10 +214,11 @@ impl GraphicsSettings {
         }
     }
 
-    pub(super) fn save(self, console: &ConsoleCommands) -> io::Result<()> {
+    pub fn save(self, console: &ConsoleCommands) -> io::Result<()> {
+        let names = Names::of(&console.settings());
         console.save_config_values(
-            CONFIG,
-            RENDERER_SECTION,
+            names.config,
+            &names.renderer,
             &[
                 ("ResolutionX", self.resolution[0].to_string()),
                 ("ResolutionY", self.resolution[1].to_string()),
@@ -215,8 +229,8 @@ impl GraphicsSettings {
             ],
         )?;
         console.save_config_values(
-            CONFIG,
-            CLASSIC_SECTION,
+            names.config,
+            &names.classic,
             &[
                 ("Brightness", self.classic_display.brightness.to_string()),
                 ("ColorMode", color_depth_name(self.color_depth).to_owned()),
@@ -224,14 +238,14 @@ impl GraphicsSettings {
             ],
         )?;
         console.save_config_value(
-            CONFIG,
+            names.config,
             WINDOWS_CLIENT_SECTION,
             "ScreenFlashes",
             self.screen_flashes.to_string(),
         )?;
         console.save_config_values(
-            CONFIG,
-            MODERN_SECTION,
+            names.config,
+            &names.modern,
             &[
                 (
                     "ToneMapper",
@@ -273,28 +287,29 @@ impl GraphicsSettings {
                 ),
             ],
         )?;
-        console.remove_config_section(CONFIG, LEGACY_SECTION)
+        console.remove_config_section(names.config, &names.legacy)
     }
 }
 
-pub(super) fn window_size(scene: &LoadedScene) -> [u32; 2] {
+pub fn window_size(scene: &LoadedScene) -> [u32; 2] {
+    let names = Names::of(scene.settings());
     let width = scene
-        .config_value_in(CONFIG, RENDERER_SECTION, "WindowSizeX")
+        .config_value_in(names.config, &names.renderer, "WindowSizeX")
         .and_then(|value| dimension(&value));
     let height = scene
-        .config_value_in(CONFIG, RENDERER_SECTION, "WindowSizeY")
+        .config_value_in(names.config, &names.renderer, "WindowSizeY")
         .and_then(|value| dimension(&value));
     resolution(width, height).unwrap_or(DEFAULT_WINDOW_SIZE)
 }
 
-pub(super) const fn renderer_name(mode: RendererMode) -> &'static str {
+pub const fn renderer_name(mode: RendererMode) -> &'static str {
     match mode {
         RendererMode::Classic => "Classic",
         RendererMode::Modern => "Modern",
     }
 }
 
-pub(super) const fn tone_mapper_name(tone_mapper: ToneMapper) -> &'static str {
+pub const fn tone_mapper_name(tone_mapper: ToneMapper) -> &'static str {
     match tone_mapper {
         ToneMapper::AgX => "AgX",
         ToneMapper::Reinhard => "Reinhard",
@@ -334,9 +349,10 @@ fn color_depth(value: &str) -> Option<ColorDepth> {
 }
 
 fn config(console: &ConsoleCommands, section: &str, key: &str, legacy_key: &str) -> Option<String> {
+    let names = Names::of(&console.settings());
     console
-        .config_value(CONFIG, section, key)
-        .or_else(|| console.config_value(CONFIG, LEGACY_SECTION, legacy_key))
+        .config_value(names.config, section, key)
+        .or_else(|| console.config_value(names.config, &names.legacy, legacy_key))
 }
 
 fn dimension(value: &str) -> Option<u32> {
@@ -370,17 +386,18 @@ fn modern_display(
     selected: ToneMapper,
     tone_mapper: ToneMapper,
 ) -> DisplaySettings {
+    let names = Names::of(&console.settings());
     let defaults = DisplaySettings::for_tone_mapper(tone_mapper);
     let value = |suffix, legacy_key| {
         console
             .config_value(
-                CONFIG,
-                MODERN_SECTION,
+                names.config,
+                &names.modern,
                 &format!("{}{suffix}", tone_mapper_name(tone_mapper)),
             )
             .or_else(|| {
                 (selected == tone_mapper)
-                    .then(|| config(console, MODERN_SECTION, suffix, legacy_key))
+                    .then(|| config(console, &names.modern, suffix, legacy_key))
                     .flatten()
             })
     };
@@ -407,7 +424,7 @@ fn setting_value(value: Option<String>, default: f32, min: f32, max: f32) -> f32
         .map_or(default, |value| value.clamp(min, max))
 }
 
-pub(super) fn parse_bool(value: &str) -> Option<bool> {
+pub fn parse_bool(value: &str) -> Option<bool> {
     match value.to_ascii_lowercase().as_str() {
         "true" | "1" | "on" => Some(true),
         "false" | "0" | "off" => Some(false),
@@ -420,6 +437,22 @@ mod tests {
     use openhp1_render::Antialiasing;
 
     use super::*;
+
+    #[test]
+    fn section_names_follow_the_game_profile() {
+        use openhp1_package::GameProfile;
+
+        let hp1 = Names::of(&GameSettings::new(GameProfile::HP1, "/settings"));
+        assert_eq!(hp1.config, "OpenHP1");
+        assert_eq!(hp1.renderer, "OpenHP1.Renderer");
+        assert_eq!(hp1.classic, "OpenHP1.Renderer.Classic");
+        assert_eq!(hp1.modern, "OpenHP1.Renderer.Modern");
+        assert_eq!(hp1.legacy, "OpenHP1.Graphics");
+
+        let hp2 = Names::of(&GameSettings::new(GameProfile::HP2, "/settings"));
+        assert_eq!(hp2.config, "OpenHP2");
+        assert_eq!(hp2.renderer, "OpenHP2.Renderer");
+    }
 
     #[test]
     fn defaults_match_the_classic_game_presentation() {

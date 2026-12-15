@@ -10,13 +10,14 @@ use egui::{Align2, Color32, FontId, Id, LayerId, Order, Pos2, Rect, Sense, Textu
 use openhp1_audio::AudioClip;
 use openhp1_package::{ConfigEntry, GameSettings, ObjectReference, PackageStore, ResolvedObject};
 use openhp1_render::{AmbientOcclusion, Antialiasing, DisplaySettings, RendererMode, ToneMapper};
-use openhp1_runtime::{BossHealthUiState, HudGameKind, PlayerUiState, ScriptRuntime};
-use openhp1_texture::{Palette, Texture};
-
-use super::{
-    gameplay_settings::GameplaySettings,
-    graphics_settings::{ColorDepth, GraphicsSettings, RESOLUTION_PRESETS},
+use openhp1_runtime::{
+    ActorAction, BossHealthUiState, HudGameKind, PlayerUiState, ScriptRuntime, Value,
 };
+use openhp1_shell::{
+    ActorActionOutcome, ColorDepth, Frontend, FrontendAction, FrontendLoad, GameplaySettings,
+    GraphicsSettings, OptionsState, RESOLUTION_PRESETS,
+};
+use openhp1_texture::{Palette, Texture};
 
 const REFERENCE_SIZE: Vec2 = Vec2::new(640.0, 480.0);
 const STORY_MIN_TIME_ON_PAGE: Duration = Duration::from_secs(2);
@@ -227,7 +228,7 @@ const WIZARD_CARDS: [(i32, &str, &str); 25] = [
     (11, "Herpo", "wizard_card_new_05"),
 ];
 
-pub(super) enum Action {
+pub(crate) enum Action {
     Exit,
     LoadSave(u32),
     LoadLevel(String),
@@ -246,11 +247,129 @@ pub(super) enum Action {
     SetInvertBroom(bool),
 }
 
-pub(super) struct OptionsState {
-    pub(super) graphics: GraphicsSettings,
-    pub(super) gameplay: GameplaySettings,
-    pub(super) music_volume: f32,
-    pub(super) sound_volume: f32,
+/// The map a new game starts on.
+const NEW_GAME_MAP: &str = "Lev_Tut1.unr";
+
+impl Action {
+    /// Translates an HP1 menu request into the shell's vocabulary, naming the
+    /// HP1 player-script functions that implement it.
+    fn into_frontend(self) -> FrontendAction {
+        let call = |name, arguments, capture_input| FrontendAction::CallPlayerFunction {
+            name,
+            arguments,
+            capture_input,
+        };
+        match self {
+            Self::Exit => FrontendAction::Exit,
+            Self::LoadSave(slot) => FrontendAction::LoadSave(slot),
+            Self::LoadLevel(level) => FrontendAction::LoadLevel(level),
+            Self::NewGame(slot) => FrontendAction::NewGame {
+                slot,
+                map: NEW_GAME_MAP.to_owned(),
+            },
+            Self::PlayUiSound(clip) => FrontendAction::PlayUiSound(clip),
+            Self::AddCard(id) => call("addcard", vec![Value::Int(id)], false),
+            Self::DispatchStoryEvent(event) => call(
+                "TriggerEvent",
+                vec![Value::NameText(event), Value::Object(0), Value::Object(0)],
+                true,
+            ),
+            Self::Resume => FrontendAction::Resume,
+            Self::ApplyGraphics(settings) => FrontendAction::ApplyGraphics(settings),
+            Self::SaveGraphics(settings) => FrontendAction::SaveGraphics(settings),
+            Self::SaveGameplay(settings) => FrontendAction::SaveGameplay(settings),
+            Self::SetMouseSensitivity(sensitivity) => {
+                call("SetSensitivity", vec![Value::Float(sensitivity)], false)
+            }
+            Self::SetMusicVolume(volume) => FrontendAction::SetMusicVolume(volume),
+            Self::SetSoundVolume(volume) => FrontendAction::SetSoundVolume(volume),
+            Self::SetAutoJump(enabled) => call("AutoJump", vec![Value::Bool(enabled)], false),
+            Self::SetInvertBroom(enabled) => {
+                call("InvertBroomPitch", vec![Value::Bool(enabled)], false)
+            }
+        }
+    }
+}
+
+impl Frontend for GameUi {
+    type Session = QuidditchLeague;
+
+    fn load(context: &egui::Context, load: FrontendLoad<'_>) -> Result<Self> {
+        GameUi::load(
+            context,
+            load.game_root,
+            load.map,
+            load.settings,
+            load.save_dir,
+            load.options,
+        )
+    }
+
+    fn is_open(&self) -> bool {
+        GameUi::is_open(self)
+    }
+
+    fn pauses_game(&self) -> bool {
+        GameUi::pauses_game(self)
+    }
+
+    fn escape(&mut self) -> bool {
+        GameUi::escape(self)
+    }
+
+    fn open_pause(&mut self) {
+        GameUi::open_pause(self);
+    }
+
+    fn ui(&mut self, context: &egui::Context) {
+        GameUi::ui(self, context);
+    }
+
+    fn take_action(&mut self) -> Option<FrontendAction> {
+        GameUi::take_action(self).map(Action::into_frontend)
+    }
+
+    fn set_player_state(&mut self, player: PlayerUiState) {
+        GameUi::set_player_state(self, player);
+    }
+
+    fn set_graphics_settings(&mut self, settings: GraphicsSettings) {
+        GameUi::set_graphics_settings(self, settings);
+    }
+
+    fn session(&self) -> QuidditchLeague {
+        GameUi::session(self)
+    }
+
+    fn restore_session(&mut self, session: QuidditchLeague) {
+        GameUi::restore_session(self, session);
+    }
+
+    fn handle_actor_action(&mut self, action: ActorAction) -> Result<ActorActionOutcome> {
+        match action {
+            ActorAction::StoryBookInterlude {
+                story,
+                event_when_done,
+                ..
+            } => {
+                self.start_storybook_interlude(story, event_when_done)?;
+                Ok(ActorActionOutcome::Handled { opened_ui: true })
+            }
+            ActorAction::UnlockQuidditch { level, .. } => {
+                self.unlock_quidditch(level)?;
+                Ok(ActorActionOutcome::Handled { opened_ui: false })
+            }
+            ActorAction::FinishQuidditchMatch {
+                team0_score,
+                opponent_score,
+                ..
+            } => {
+                self.finish_quidditch_match(team0_score, opponent_score);
+                Ok(ActorActionOutcome::Handled { opened_ui: true })
+            }
+            action => Ok(ActorActionOutcome::NotHandled(action)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -318,7 +437,7 @@ struct QuidditchTeam {
 }
 
 #[derive(Clone)]
-pub(super) struct QuidditchLeague {
+pub(crate) struct QuidditchLeague {
     screen: QuidditchScreen,
     current_game: usize,
     finals: bool,
@@ -566,7 +685,7 @@ struct OptionValues {
     invert_broom: bool,
 }
 
-pub(super) struct GameUi {
+pub(crate) struct GameUi {
     context: egui::Context,
     open: bool,
     startup: bool,
@@ -655,7 +774,7 @@ struct Labels {
 }
 
 impl GameUi {
-    pub(super) fn load(
+    pub(crate) fn load(
         context: &egui::Context,
         game_root: &Path,
         map: &Path,
@@ -1241,15 +1360,15 @@ impl GameUi {
         })
     }
 
-    pub(super) fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         self.open
     }
 
-    pub(super) fn take_action(&mut self) -> Option<Action> {
+    pub(crate) fn take_action(&mut self) -> Option<Action> {
         self.action.take()
     }
 
-    pub(super) fn open_pause(&mut self) {
+    pub(crate) fn open_pause(&mut self) {
         if !self.startup {
             self.open = true;
             self.page = Page::Report;
@@ -1257,7 +1376,7 @@ impl GameUi {
         }
     }
 
-    pub(super) fn escape(&mut self) -> bool {
+    pub(crate) fn escape(&mut self) -> bool {
         self.confirm_exit = false;
         self.confirm_quit_game = false;
         if matches!(self.page, Page::Graphics | Page::Gameplay) {
@@ -1287,11 +1406,11 @@ impl GameUi {
         false
     }
 
-    pub(super) fn pauses_game(&self) -> bool {
+    pub(crate) fn pauses_game(&self) -> bool {
         self.open && !self.startup
     }
 
-    pub(super) fn set_player_state(&mut self, player: PlayerUiState) {
+    pub(crate) fn set_player_state(&mut self, player: PlayerUiState) {
         if self.player_seen {
             for (index, changed) in changed_hud_counters(&self.player, &player)
                 .into_iter()
@@ -1306,11 +1425,11 @@ impl GameUi {
         self.player_seen = true;
     }
 
-    pub(super) fn set_graphics_settings(&mut self, settings: GraphicsSettings) {
+    pub(crate) fn set_graphics_settings(&mut self, settings: GraphicsSettings) {
         self.graphics = settings;
     }
 
-    pub(super) fn unlock_quidditch(&mut self, level: u8) -> Result<()> {
+    pub(crate) fn unlock_quidditch(&mut self, level: u8) -> Result<()> {
         let level = level.min(2);
         if level <= self.quidditch_unlocked {
             return Ok(());
@@ -1323,21 +1442,21 @@ impl GameUi {
         Ok(())
     }
 
-    pub(super) fn session(&self) -> QuidditchLeague {
+    pub(crate) fn session(&self) -> QuidditchLeague {
         self.quidditch.clone()
     }
 
-    pub(super) fn restore_session(&mut self, session: QuidditchLeague) {
+    pub(crate) fn restore_session(&mut self, session: QuidditchLeague) {
         self.quidditch = session;
     }
 
-    pub(super) fn finish_quidditch_match(&mut self, team0_score: i32, opponent_score: i32) {
+    pub(crate) fn finish_quidditch_match(&mut self, team0_score: i32, opponent_score: i32) {
         self.quidditch.finish(team0_score, opponent_score);
         self.open = true;
         self.page = Page::Quidditch;
     }
 
-    pub(super) fn ui(&mut self, context: &egui::Context) {
+    pub(crate) fn ui(&mut self, context: &egui::Context) {
         if !self.open {
             if !self.startup {
                 self.hud(context);
@@ -1640,7 +1759,7 @@ impl GameUi {
         (self.story_sound_at, self.story_deadline) = story_timing(Instant::now(), page.duration);
     }
 
-    pub(super) fn start_storybook_interlude(
+    pub(crate) fn start_storybook_interlude(
         &mut self,
         story: i32,
         event_when_done: String,

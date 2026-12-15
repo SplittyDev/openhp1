@@ -4,19 +4,16 @@ use openhp1_runtime::ConsoleCommands;
 
 use super::graphics_settings::parse_bool;
 
-const CONFIG: &str = "OpenHP1";
-const SECTION: &str = "OpenHP1.Gameplay";
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct GameplaySettings {
-    pub(super) skip_intro: bool,
-    pub(super) jump_skips_cutscenes: bool,
-    pub(super) auto_learn_spells: bool,
-    pub(super) instant_pickup_wizard_cards: bool,
+pub struct GameplaySettings {
+    pub skip_intro: bool,
+    pub jump_skips_cutscenes: bool,
+    pub auto_learn_spells: bool,
+    pub instant_pickup_wizard_cards: bool,
 }
 
 impl GameplaySettings {
-    pub(super) fn load(console: &ConsoleCommands) -> Self {
+    pub fn load(console: &ConsoleCommands) -> Self {
         let defaults = Self::default();
         Self {
             skip_intro: setting(console, "SkipIntro").unwrap_or(defaults.skip_intro),
@@ -29,10 +26,11 @@ impl GameplaySettings {
         }
     }
 
-    pub(super) fn save(self, console: &ConsoleCommands) -> io::Result<()> {
+    pub fn save(self, console: &ConsoleCommands) -> io::Result<()> {
+        let settings = console.settings();
         console.save_config_values(
-            CONFIG,
-            SECTION,
+            settings.config_name(),
+            &section(console),
             &[
                 ("SkipIntro", self.skip_intro.to_string()),
                 ("JumpSkipsCutscenes", self.jump_skips_cutscenes.to_string()),
@@ -46,9 +44,14 @@ impl GameplaySettings {
     }
 }
 
+/// `[<Game>.Gameplay]` in the game's own INI, such as `[OpenHP1.Gameplay]`.
+fn section(console: &ConsoleCommands) -> String {
+    format!("{}.Gameplay", console.settings().config_name())
+}
+
 fn setting(console: &ConsoleCommands, key: &str) -> Option<bool> {
     console
-        .config_value(CONFIG, SECTION, key)
+        .config_value(console.settings().config_name(), &section(console), key)
         .and_then(|value| parse_bool(&value))
 }
 

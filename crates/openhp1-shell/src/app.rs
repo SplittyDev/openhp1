@@ -32,19 +32,20 @@ use winit::{
     window::{CursorGrabMode, Window, WindowAttributes, WindowId},
 };
 
-use self::{
-    console::DeveloperConsole,
+use self::{console::DeveloperConsole, graphics_settings::window_size, presentation::Presentation};
+pub use self::{
     gameplay_settings::GameplaySettings,
-    graphics_settings::{ColorDepth, GraphicsSettings, RESOLUTION_PRESETS, window_size},
-    presentation::Presentation,
-    ui::GameUi,
+    graphics_settings::{ColorDepth, GraphicsSettings, RESOLUTION_PRESETS},
+};
+use crate::{
+    ActorActionOutcome, FrontendAction, FrontendLoad, OptionsState,
+    frontend::{DynFrontend, FrontendLoader},
 };
 
 mod console;
 mod gameplay_settings;
 mod graphics_settings;
 mod presentation;
-mod ui;
 
 const ROTATOR_RADIANS: f32 = TAU / 65_536.0;
 const DEBUG_FAST_FORWARD_TICKS: usize = 16;
@@ -53,15 +54,21 @@ const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 pub(crate) struct GameApp {
     scene: Option<LoadedScene>,
     graphics: Option<Graphics>,
+    load_frontend: FrontendLoader,
     renderer_override: Option<RendererSettings>,
     next_redraw: Option<Instant>,
 }
 
 impl GameApp {
-    pub(crate) fn new(scene: LoadedScene, renderer_override: Option<RendererSettings>) -> Self {
+    pub(crate) fn new(
+        scene: LoadedScene,
+        renderer_override: Option<RendererSettings>,
+        load_frontend: FrontendLoader,
+    ) -> Self {
         Self {
             scene: Some(scene),
             graphics: None,
+            load_frontend,
             renderer_override,
             next_redraw: None,
         }
@@ -93,8 +100,9 @@ impl ApplicationHandler for GameApp {
             return;
         };
         let window_size = window_size(&scene);
+        let title = scene.settings().config_name();
         let attributes = WindowAttributes::default()
-            .with_title("OpenHP1")
+            .with_title(title)
             .with_inner_size(Size::Logical(LogicalSize::new(
                 f64::from(window_size[0]),
                 f64::from(window_size[1]),
@@ -103,7 +111,12 @@ impl ApplicationHandler for GameApp {
             .create_window(attributes)
             .context("failed to create the game window")
             .and_then(|window| {
-                Graphics::new(Arc::new(window), scene, self.renderer_override.take())
+                Graphics::new(
+                    Arc::new(window),
+                    scene,
+                    self.renderer_override.take(),
+                    self.load_frontend,
+                )
             });
         match result {
             Ok(mut graphics) => {
@@ -112,7 +125,7 @@ impl ApplicationHandler for GameApp {
                 self.graphics = Some(graphics);
             }
             Err(error) => {
-                error!(%error, "could not start OpenHP1");
+                error!(%error, game = title, "could not start the game");
                 event_loop.exit();
             }
         }
@@ -164,7 +177,13 @@ impl ApplicationHandler for GameApp {
                     std::mem::swap(&mut debug_console, &mut graphics.debug_console);
                     // Some Windows configurations reject overlapping wgpu stacks for one window.
                     drop(graphics);
-                    match Graphics::new_with_save(window, scene, &saved.bytes, graphics_settings) {
+                    match Graphics::new_with_save(
+                        window,
+                        scene,
+                        &saved.bytes,
+                        graphics_settings,
+                        self.load_frontend,
+                    ) {
                         Ok(mut replacement) => {
                             replacement.last_save_slot = Some(slot);
                             replacement.debug_console = debug_console;
@@ -201,6 +220,7 @@ impl ApplicationHandler for GameApp {
                         scene,
                         graphics_settings,
                         save_slot.is_some(),
+                        self.load_frontend,
                     )
                     .and_then(|mut replacement| {
                         if let Some(travel) = &travel {
@@ -539,7 +559,7 @@ struct Graphics {
     vertices_dirty: bool,
     overlay_visible: bool,
     debug_console: DeveloperConsole,
-    game_ui: GameUi,
+    game_ui: Box<dyn DynFrontend>,
     pending_level_load: Option<PathBuf>,
     pending_level_travel: Option<String>,
     fly_camera_active: bool,
@@ -575,8 +595,17 @@ impl Graphics {
         window: Arc<Window>,
         scene: LoadedScene,
         renderer_override: Option<RendererSettings>,
+        load_frontend: FrontendLoader,
     ) -> Result<Self> {
-        Self::new_inner(window, scene, None, None, renderer_override, false)
+        Self::new_inner(
+            window,
+            scene,
+            None,
+            None,
+            renderer_override,
+            false,
+            load_frontend,
+        )
     }
 
     fn new_with_settings(
@@ -584,6 +613,7 @@ impl Graphics {
         scene: LoadedScene,
         graphics_settings: GraphicsSettings,
         in_hub_flow: bool,
+        load_frontend: FrontendLoader,
     ) -> Result<Self> {
         Self::new_inner(
             window,
@@ -592,6 +622,7 @@ impl Graphics {
             Some(graphics_settings),
             None,
             in_hub_flow,
+            load_frontend,
         )
     }
 
@@ -600,6 +631,7 @@ impl Graphics {
         scene: LoadedScene,
         bytes: &[u8],
         graphics_settings: GraphicsSettings,
+        load_frontend: FrontendLoader,
     ) -> Result<Self> {
         Self::new_inner(
             window,
@@ -608,6 +640,7 @@ impl Graphics {
             Some(graphics_settings),
             None,
             true,
+            load_frontend,
         )
     }
 
@@ -618,6 +651,7 @@ impl Graphics {
         graphics_settings: Option<GraphicsSettings>,
         renderer_override: Option<RendererSettings>,
         in_hub_flow: bool,
+        load_frontend: FrontendLoader,
     ) -> Result<Self> {
         let mut last_error = None;
         let game_root = scene
@@ -799,17 +833,19 @@ impl Graphics {
             Some(device.limits().max_texture_dimension_2d as usize),
         );
         let egui_renderer = egui_wgpu::Renderer::new(&device, config.format, Default::default());
-        let game_ui = GameUi::load(
+        let game_ui = load_frontend(
             &egui_context,
-            &game_root,
-            &scene.path,
-            &settings,
-            &save_dir,
-            ui::OptionsState {
-                graphics: graphics_settings,
-                gameplay: gameplay_settings,
-                music_volume,
-                sound_volume,
+            FrontendLoad {
+                game_root: &game_root,
+                map: &scene.path,
+                settings: &settings,
+                save_dir: &save_dir,
+                options: OptionsState {
+                    graphics: graphics_settings,
+                    gameplay: gameplay_settings,
+                    music_volume,
+                    sound_volume,
+                },
             },
         )?;
         Ok(Self {
@@ -1128,15 +1164,15 @@ impl Graphics {
             }
         }
         match self.game_ui.take_action() {
-            Some(ui::Action::Exit) => RenderOutcome::Exit,
-            Some(ui::Action::LoadSave(slot)) => match self.open_save(slot) {
+            Some(FrontendAction::Exit) => RenderOutcome::Exit,
+            Some(FrontendAction::LoadSave(slot)) => match self.open_save(slot) {
                 Ok(saved) => RenderOutcome::Load(saved),
                 Err(error) => {
                     self.last_error = Some(format!("could not open saved game: {error:#}"));
                     RenderOutcome::Continue
                 }
             },
-            Some(ui::Action::LoadLevel(level)) => RenderOutcome::LoadLevel(
+            Some(FrontendAction::LoadLevel(level)) => RenderOutcome::LoadLevel(
                 self.scene
                     .path
                     .parent()
@@ -1145,16 +1181,16 @@ impl Graphics {
                 None,
                 None,
             ),
-            Some(ui::Action::NewGame(slot)) => RenderOutcome::LoadLevel(
+            Some(FrontendAction::NewGame { slot, map }) => RenderOutcome::LoadLevel(
                 self.scene
                     .path
                     .parent()
                     .expect("loaded map has a parent directory")
-                    .join("Lev_Tut1.unr"),
+                    .join(map),
                 Some(slot),
                 None,
             ),
-            Some(ui::Action::PlayUiSound(clip)) => {
+            Some(FrontendAction::PlayUiSound(clip)) => {
                 if let Some(audio) = self.audio.as_mut()
                     && let Err(error) = audio.play_sound(
                         self.player,
@@ -1171,41 +1207,40 @@ impl Graphics {
                 }
                 RenderOutcome::Continue
             }
-            Some(ui::Action::AddCard(id)) => {
-                self.dispatch_player_function("addcard", &[Value::Int(id)]);
+            Some(FrontendAction::CallPlayerFunction {
+                name,
+                arguments,
+                capture_input,
+            }) => {
+                self.dispatch_player_function(name, &arguments);
+                if capture_input {
+                    self.capture_input();
+                }
                 RenderOutcome::Continue
             }
-            Some(ui::Action::DispatchStoryEvent(event)) => {
-                self.dispatch_player_function(
-                    "TriggerEvent",
-                    &[Value::NameText(event), Value::Object(0), Value::Object(0)],
-                );
+            Some(FrontendAction::Resume) => {
                 self.capture_input();
                 RenderOutcome::Continue
             }
-            Some(ui::Action::Resume) => {
-                self.capture_input();
-                RenderOutcome::Continue
-            }
-            Some(ui::Action::ApplyGraphics(settings)) => {
+            Some(FrontendAction::ApplyGraphics(settings)) => {
                 self.apply_graphics_settings(settings);
                 RenderOutcome::Continue
             }
-            Some(ui::Action::SaveGraphics(settings)) => {
+            Some(FrontendAction::SaveGraphics(settings)) => {
                 self.apply_graphics_settings(settings);
                 if let Err(error) = settings.save(&self.console) {
                     self.last_error = Some(format!("could not save graphics settings: {error}"));
                 }
                 RenderOutcome::Continue
             }
-            Some(ui::Action::SaveGameplay(settings)) => {
+            Some(FrontendAction::SaveGameplay(settings)) => {
                 self.gameplay_settings = settings;
                 if let Err(error) = settings.save(&self.console) {
                     self.last_error = Some(format!("could not save gameplay settings: {error}"));
                 }
                 RenderOutcome::Continue
             }
-            Some(ui::Action::SetMusicVolume(volume)) => {
+            Some(FrontendAction::SetMusicVolume(volume)) => {
                 self.console.console_command(
                     self.player,
                     "PlayerPawn",
@@ -1215,19 +1250,7 @@ impl Graphics {
                     .console_command(self.player, "PlayerPawn", "FLUSH");
                 RenderOutcome::Continue
             }
-            Some(ui::Action::SetMouseSensitivity(sensitivity)) => {
-                self.dispatch_player_function("SetSensitivity", &[Value::Float(sensitivity)]);
-                RenderOutcome::Continue
-            }
-            Some(ui::Action::SetAutoJump(enabled)) => {
-                self.dispatch_player_function("AutoJump", &[Value::Bool(enabled)]);
-                RenderOutcome::Continue
-            }
-            Some(ui::Action::SetInvertBroom(enabled)) => {
-                self.dispatch_player_function("InvertBroomPitch", &[Value::Bool(enabled)]);
-                RenderOutcome::Continue
-            }
-            Some(ui::Action::SetSoundVolume(volume)) => {
+            Some(FrontendAction::SetSoundVolume(volume)) => {
                 self.console.console_command(
                     self.player,
                     "PlayerPawn",
@@ -1395,66 +1418,69 @@ impl Graphics {
             .iter()
             .map(|actor| actor.diagnostics.len())
             .sum::<usize>();
-        egui::Window::new("OpenHP1 diagnostics")
-            .default_pos([12.0, 12.0])
-            .resizable(false)
-            .show(context, |ui| {
-                ui.monospace(format!(
-                    "{}  {:.1} ms ({:.0} fps)",
-                    self.scene
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy(),
-                    self.frame_time_ms,
-                    1_000.0 / self.frame_time_ms.max(0.001),
-                ));
-                ui.separator();
-                ui.monospace(format!("player: {player_name} #{}", self.player));
-                ui.monospace(format!(
-                    "location: {:.1}, {:.1}, {:.1}",
-                    location.x, location.y, location.z
-                ));
-                ui.monospace(format!(
-                    "rotation: {}, {}, {}",
-                    rotation[0], rotation[1], rotation[2]
-                ));
-                ui.monospace(format!("camera actor: #{}", self.view_actor));
-                ui.monospace(if self.fly_camera_active {
-                    "camera mode: fly"
-                } else {
-                    "camera mode: play"
-                });
-                ui.monospace(format!(
-                    "camera location: {:.1}, {:.1}, {:.1}",
-                    camera_location.x, camera_location.y, camera_location.z
-                ));
-                ui.separator();
-                ui.monospace(format!(
-                    "{} actors  {} triangles  {} draw calls",
-                    self.runtime.active_actor_count(),
-                    self.scene.render.mesh.indices.len() / 3,
-                    self.render_stats.draw_calls
-                ));
-                ui.monospace(format!("{} deferred runtime calls", self.deferred_calls));
-                ui.monospace(format!(
-                    "{capability_diagnostics} capability diagnostics (see log)"
-                ));
-                if self.input.keys.iter().copied().any(is_fast_forward_key) {
-                    ui.colored_label(
-                        egui::Color32::YELLOW,
-                        format!("{DEBUG_FAST_FORWARD_TICKS}x debug fast-forward"),
-                    );
-                }
-                if let Some(error) = &self.last_error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error);
-                }
-                ui.separator();
-                ui.label("W/S or ↑/↓ move · A/D or ←/→ turn");
-                ui.label("Right click/Ctrl/Space jump · Left click/Alt cast");
-                ui.label("Mouse aims · Esc releases mouse · F1 toggles diagnostics");
-                ui.label("Hold + or F to fast-forward normal game ticks at 16x");
+        egui::Window::new(format!(
+            "{} diagnostics",
+            self.scene.settings().config_name()
+        ))
+        .default_pos([12.0, 12.0])
+        .resizable(false)
+        .show(context, |ui| {
+            ui.monospace(format!(
+                "{}  {:.1} ms ({:.0} fps)",
+                self.scene
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy(),
+                self.frame_time_ms,
+                1_000.0 / self.frame_time_ms.max(0.001),
+            ));
+            ui.separator();
+            ui.monospace(format!("player: {player_name} #{}", self.player));
+            ui.monospace(format!(
+                "location: {:.1}, {:.1}, {:.1}",
+                location.x, location.y, location.z
+            ));
+            ui.monospace(format!(
+                "rotation: {}, {}, {}",
+                rotation[0], rotation[1], rotation[2]
+            ));
+            ui.monospace(format!("camera actor: #{}", self.view_actor));
+            ui.monospace(if self.fly_camera_active {
+                "camera mode: fly"
+            } else {
+                "camera mode: play"
             });
+            ui.monospace(format!(
+                "camera location: {:.1}, {:.1}, {:.1}",
+                camera_location.x, camera_location.y, camera_location.z
+            ));
+            ui.separator();
+            ui.monospace(format!(
+                "{} actors  {} triangles  {} draw calls",
+                self.runtime.active_actor_count(),
+                self.scene.render.mesh.indices.len() / 3,
+                self.render_stats.draw_calls
+            ));
+            ui.monospace(format!("{} deferred runtime calls", self.deferred_calls));
+            ui.monospace(format!(
+                "{capability_diagnostics} capability diagnostics (see log)"
+            ));
+            if self.input.keys.iter().copied().any(is_fast_forward_key) {
+                ui.colored_label(
+                    egui::Color32::YELLOW,
+                    format!("{DEBUG_FAST_FORWARD_TICKS}x debug fast-forward"),
+                );
+            }
+            if let Some(error) = &self.last_error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
+            ui.separator();
+            ui.label("W/S or ↑/↓ move · A/D or ←/→ turn");
+            ui.label("Right click/Ctrl/Space jump · Left click/Alt cast");
+            ui.label("Mouse aims · Esc releases mouse · F1 toggles diagnostics");
+            ui.label("Hold + or F to fast-forward normal game ticks at 16x");
+        });
     }
 
     fn update_animations(&mut self, delta_time: f32) {
@@ -1665,31 +1691,18 @@ impl Graphics {
         let audio = &mut self.audio;
         let game_ui = &mut self.game_ui;
         let pending_level_travel = &mut self.pending_level_travel;
-        let mut opened_quidditch = false;
-        let mut opened_storybook = false;
+        let mut opened_ui = false;
         match apply_runtime_actions_with(&mut self.scene, &mut self.runtime, actions, |action| {
+            let action = match game_ui.handle_actor_action(action)? {
+                ActorActionOutcome::Handled { opened_ui: opened } => {
+                    opened_ui |= opened;
+                    return Ok(());
+                }
+                ActorActionOutcome::NotHandled(action) => action,
+            };
             match action {
                 ActorAction::ClientTravel { url, .. } => {
                     *pending_level_travel = Some(url);
-                    Ok(())
-                }
-                ActorAction::StoryBookInterlude {
-                    story,
-                    event_when_done,
-                    ..
-                } => {
-                    game_ui.start_storybook_interlude(story, event_when_done)?;
-                    opened_storybook = true;
-                    Ok(())
-                }
-                ActorAction::UnlockQuidditch { level, .. } => game_ui.unlock_quidditch(level),
-                ActorAction::FinishQuidditchMatch {
-                    team0_score,
-                    opponent_score,
-                    ..
-                } => {
-                    game_ui.finish_quidditch_match(team0_score, opponent_score);
-                    opened_quidditch = true;
                     Ok(())
                 }
                 action => play_audio_action(audio.as_mut(), action),
@@ -1703,7 +1716,7 @@ impl Graphics {
             }
             Err(error) => self.last_error = Some(format!("runtime action failed: {error:#}")),
         }
-        if opened_quidditch || opened_storybook {
+        if opened_ui {
             self.release_input();
         }
     }

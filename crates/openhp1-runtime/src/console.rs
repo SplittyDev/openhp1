@@ -65,6 +65,11 @@ impl ConsoleCommands {
         self.state.borrow().packages.settings_dir().to_path_buf()
     }
 
+    /// The game identity and settings folder the console reads and writes.
+    pub fn settings(&self) -> GameSettings {
+        self.state.borrow().packages.settings().clone()
+    }
+
     pub fn take_actions(&self) -> Vec<ConsoleCommandAction> {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }

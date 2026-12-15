@@ -755,7 +755,7 @@ player's position in the actor tick order, so later actors observe the current
 frame's processed mouse values as they do in UE1.
 Captured mouse-button events always reach gameplay after egui observes them, so
 releasing cast cannot leave the held `bAltFire` input stuck.
-Holding + (main keyboard or numpad) or F in `openhp1-game` runs 16 ordinary
+Holding + (main keyboard or numpad) or F in the game shell runs 16 ordinary
 world, animation, player, trigger, camera, and audio-action ticks per rendered
 frame. This debug fast-forward preserves event ordering and latent callbacks
 rather than jumping runtime state; held movement/casting input repeats while
@@ -765,7 +765,7 @@ The `` ` `` key toggles a resizable developer console pinned to the bottom of
 the game window. While it is open, egui receives keyboard and mouse input and
 game input remains released. Its vertically scrollable, wrapping output and
 command history last for the current process. Command metadata and handlers
-live under `crates/openhp1-game/src/app/console/commands`; the same registry
+live under `crates/openhp1-shell/src/app/console/commands`; the same registry
 dispatches commands and generates `help`, so adding a command in one handler
 module also documents it in the console.
 

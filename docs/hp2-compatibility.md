@@ -124,8 +124,15 @@ bytecode decodes.
   than total surfaces, which may simply be untextured surfaces.
 - No HP2 `Sound` export or Ogg stream was decoded.
 - No HP2 gameplay was run. Map loading does not demonstrate script execution.
-- How much of `openhp1-game` is HP1-specific was not measured beyond the HUD
-  in `app/ui.rs`, which loads `HPBase.Icons.*` textures by name.
+- The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD
+  are a separate frontend. `openhp1-runtime` still contains HP1-specific code
+  that HP2 will need its own versions of: HUD state readers in
+  `world/actor/player.rs` (for example `Fluffy`, `Peeves`, and
+  `baseQHudGame`), the `FEBook`, `FEQuidMatchPage`, and `HPConsole` menu
+  bridges in `world/execution`, and the `baseHarry`/`KillHarry` handling when
+  an actor falls out of the world in `world/physics/events.rs`. The shell's
+  optional instant wizard-card pickup also checks HP1's `PickingUpWizardCard`
+  player state.
 
 ## Assessment
 
@@ -134,11 +141,13 @@ project. The shared package, mesh, map, scene, and most of the script layers
 accept HP2 content with only the version limit raised. Two prerequisites are
 done: the loader accepts package versions up to 79, and executables pass their
 game identity and settings folder explicitly (`GameProfile` and
-`GameSettings` in `openhp1-package`). The remaining gaps are:
+`GameSettings` in `openhp1-package`). The executable shell is also shared
+(`openhp1-shell`), with HP1's menus and HUD as a separate frontend. The
+remaining gaps are:
 
 1. Version-79 bytecode token changes, traced from HP2's `Core.dll`.
 2. HP2's added natives, Ogg music playback, and dialogue `.uax` decoding.
-3. Separating HP1-specific shell code in `openhp1-game`, such as the HUD and
-   menus, from shared code.
+3. An HP2 frontend, and HP2 counterparts for the HP1-specific runtime code
+   listed above.
 4. Per-game engine evidence, because HP1's native findings cannot be assumed
    to carry over to HP2's binaries.

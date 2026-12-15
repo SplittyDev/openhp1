@@ -37,7 +37,7 @@ on world BSP geometry.
    plane, then projects that target over the mirror polygons.
 11. `openhp1-viewer` presents an offscreen `Rgba8Unorm` target inside egui and
     exposes searchable actor state and diagnostics.
-12. `openhp1-game` renders the scene and its UI into the selected internal
+12. `openhp1-shell` renders the scene and its UI into the selected internal
     resolution, then presents that texture into the largest centered rectangle
     that fits the independently resizable window. Exact integer enlargement
     uses nearest sampling; other sizes use linear sampling and black

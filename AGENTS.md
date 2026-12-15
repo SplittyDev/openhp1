@@ -75,8 +75,14 @@ committed copies.
   animation path. Keep HDR post-processing, GI, and reflection resources
   internal to `openhp1-render` rather than duplicating the renderer or exposing
   package data.
-- `openhp1-game` owns its winit/wgpu event loop. Do not make eframe own the game
-  loop, raw input, cursor grabbing, fullscreen behavior, or frame scheduling.
+- `openhp1-shell` is the shared game executable shell: it owns the winit/wgpu
+  event loop, presentation, input, runtime and audio wiring, saves, settings,
+  and the developer console. Do not make eframe own the game loop, raw input,
+  cursor grabbing, fullscreen behavior, or frame scheduling.
+- Each game executable, such as `openhp1-game`, is a thin binary that supplies
+  its menus and HUD as an `openhp1_shell::Frontend` and calls
+  `openhp1_shell::run` with its `GameProfile`. Game-specific UI, script
+  function names, and map names belong in the frontend, not the shell.
 - Use `kira` for PCM playback, mixing, spatial sound, and streaming. Keep
   package decoding and platform playback in `openhp1-audio`, and keep the
   original game's playback policy in the runtime and game.

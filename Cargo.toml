@@ -11,6 +11,7 @@ members = [
     "crates/openhp1-runtime",
     "crates/openhp1-scene",
     "crates/openhp1-script",
+    "crates/openhp1-shell",
     "crates/openhp1-texture",
     "crates/openhp1-viewer",
     "crates/openhp1-window-editor",

@@ -25,10 +25,13 @@ The implementation order follows those dependencies:
    beans, stars, house points, seeds, messages, timers, enemy health, and the
    Quidditch/flying HUD variants.
 
-UI presentation stays in `openhp1-game`, the sole window/input owner. Runtime
-state and console actions stay in `openhp1-runtime`; original package texture
-decoding stays in `openhp1-texture`. A separate UI crate is not warranted
-unless a second executable needs the complete game UI.
+HP1's menus and HUD live in `openhp1-game` as an `openhp1_shell::Frontend`.
+`openhp1-shell` is the sole window/input owner and turns the frontend's
+`FrontendAction`s into runtime calls, level loads, saves, and settings writes.
+The frontend names HP1's own script functions and maps (for example `addcard`
+and `Lev_Tut1.unr`); the shell does not. Runtime state and console actions
+stay in `openhp1-runtime`; original package texture decoding stays in
+`openhp1-texture`.
 
 Every successful transition from the front end or a save into gameplay must
 recapture the reused winit window. `Graphics` rebuilds reset `InputState`, so
