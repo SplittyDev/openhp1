@@ -12801,3 +12801,27 @@ fn has_anim_answers_from_the_mesh_sequences() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn rotator_comparison_and_normalize_match_core() {
+    let a = Value::Rotator([1, 2, 3]);
+    let b = Value::Rotator([1, 2, 4]);
+    assert_eq!(
+        scalar_native(0x8e, &[a.clone(), a.clone()]),
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(scalar_native(0xcb, &[a.clone(), b]), Ok(Value::Bool(true)));
+    assert_eq!(scalar_native(0xcb, &[a.clone(), a]), Ok(Value::Bool(false)));
+    assert_eq!(
+        execution::named_native(
+            &mut HashMap::default(),
+            0,
+            "Object",
+            "Normalize",
+            &[Value::Rotator([0x8000, -0x8001, 0x1_0005])],
+            &mut Vec::new(),
+            None,
+        ),
+        Some(Value::Rotator([-0x8000, 0x7fff, 5]))
+    );
+}

@@ -170,8 +170,8 @@ bytecode decodes. This has not been tested.
   tested. The diagnostics that remain across all maps, most common first:
   - `MultiSkins`, `Fatness`, and `DrawType` 5 are not projected into the
     scene.
-  - A `Multiply_VectorFloat` reads an unset float, native 203 is not
-    implemented, and one `Physics` call re-enters an active actor.
+  - A `Multiply_VectorFloat` reads an unset float, and one `Physics` call
+    re-enters an active actor.
   - Brush notes ("no brush assigned", "no renderable polygons") also occur in
     HP1 maps.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD

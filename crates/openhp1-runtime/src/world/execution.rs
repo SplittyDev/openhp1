@@ -669,6 +669,17 @@ pub(super) fn named_native(
         // network host is introduced.
         return Some(Value::String(String::new()));
     }
+    // HP2 `Object.Normalize` (Core.dll 0x1013f790) wraps each axis into
+    // -32768..=32767.
+    if class.eq_ignore_ascii_case("Object")
+        && function.eq_ignore_ascii_case("Normalize")
+        && let [Value::Rotator(rotation)] = arguments
+    {
+        return Some(Value::Rotator(rotation.map(|axis| {
+            let axis = axis & 0xffff;
+            if axis > 0x7fff { axis - 0x10000 } else { axis }
+        })));
+    }
     if class.eq_ignore_ascii_case("Pawn")
         && function.eq_ignore_ascii_case("StopWaiting")
         && arguments.is_empty()

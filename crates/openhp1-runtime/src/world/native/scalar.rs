@@ -63,6 +63,8 @@ enum ScalarNative {
     GreaterGreater_VectorRotator,
     EqualEqual_VectorVector,
     NotEqual_VectorVector,
+    EqualEqual_RotatorRotator,
+    NotEqual_RotatorRotator,
     Dot_VectorVector,
     Cross_VectorVector,
     VSize,
@@ -148,6 +150,8 @@ impl TryFrom<u16> for ScalarNative {
             0x114 => Ok(Self::GreaterGreater_VectorRotator),
             0xd9 => Ok(Self::EqualEqual_VectorVector),
             0xda => Ok(Self::NotEqual_VectorVector),
+            0x8e => Ok(Self::EqualEqual_RotatorRotator),
+            0xcb => Ok(Self::NotEqual_RotatorRotator),
             0xdb => Ok(Self::Dot_VectorVector),
             0xdc => Ok(Self::Cross_VectorVector),
             0xe1 => Ok(Self::VSize),
@@ -447,6 +451,15 @@ pub(in crate::world) fn scalar_native(
             Value::Bool(left == right)
         }
         (ScalarNative::NotEqual_VectorVector, [Value::Vector(left), Value::Vector(right)]) => {
+            Value::Bool(left != right)
+        }
+        // Core.dll compares each integer component (HP2
+        // `execNotEqual_RotatorRotator` at 0x1013e280).
+        (
+            ScalarNative::EqualEqual_RotatorRotator,
+            [Value::Rotator(left), Value::Rotator(right)],
+        ) => Value::Bool(left == right),
+        (ScalarNative::NotEqual_RotatorRotator, [Value::Rotator(left), Value::Rotator(right)]) => {
             Value::Bool(left != right)
         }
         (ScalarNative::Dot_VectorVector, [Value::Vector(left), Value::Vector(right)]) => {
