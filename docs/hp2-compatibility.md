@@ -4,8 +4,8 @@ This note records a first survey of whether the PC release of Harry Potter and
 the Chamber of Secrets (HP2) can share OpenHP1's decoders and runtime. It
 covers what was measured, what differs from HP1, and what remains unverified.
 It is a feasibility assessment, not a claim of HP2 support. The package loader
-now accepts versions 61 through 79, but HP2's bytecode, natives, and audio are
-not yet supported.
+now accepts versions 61 through 79, and HP2's script bytecode decodes, but
+HP2's natives and audio are not yet supported.
 
 All measurements were taken by temporarily raising `MAX_SUPPORTED_VERSION` in
 `openhp1-package` to 79 and running the repository's own scan examples, plus
@@ -64,27 +64,37 @@ Notable differences in the file inventory:
 
 ## Script bytecode
 
-Running `ScriptExport::decode` over every `Struct`, `Function`, `State`, and
-`Class` export in the HP2 `System/*.u` packages:
+HP2's `Core.dll` numbers part of the script token table differently from
+HP1's. Each Core registers its `exec*` handlers by storing them into
+`GNatives` slots, and reading those stores from both DLLs gives:
 
-| Package       | Decoded | Failed |
-|---------------|--------:|-------:|
-| `Engine.u`    |    1708 |     17 |
-| `HGame.u`     |    4896 |     52 |
-| `UWindow.u`   |     812 |      2 |
-| Others        |     965 |      0 |
+| Token                               | HP1 (61–76) | HP2 (79)    |
+|-------------------------------------|------------:|------------:|
+| `DebugInfo`                         |           — |        0x38 |
+| `GlobalFunction`                    |        0x38 |        0x39 |
+| `RotatorToVector` … `FloatToBool`   | 0x39–0x45   | 0x3A–0x46   |
+| `ObjectToBool` … `StringToName`     | 0x47–0x5A   | 0x47–0x5A   |
 
-The same probe decodes all 6,770 HP1 script exports. The HP2 failures fall
-into two groups:
+HP1 leaves slot 0x46 empty, and HP2's inserted `DebugInfo` token moves the 14
+tokens in between up by one. Every other token slot and every native from
+0x60 up are the same in both DLLs. The registration pattern the scan matched
+does not cover every slot (for example 0x30 and 0x31 were not found in
+either DLL), so the exact-size decode of every shipped script is what shows
+that nothing else changed.
 
-- Unknown script token `0x03`.
-- Functions whose decoded length exceeds the serialized script size by 1 to
-  4 bytes, for example `Engine.Bump`.
+HP2's `execDebugInfo` reads a 32-bit format version and accepts only 100,
+then reads a line, a text position, and a NUL-terminated byte string. With no
+script debugger attached it has no other effect. No shipped HP2 script
+contains the token.
 
-This suggests one or a few version-79 token encoding changes. Determine them
-from HP2's `Core.dll` script loader and gate them on package version, as the
-existing version-61, version-63, and version-64 differences are gated. Do not
-infer them from the failing byte patterns alone.
+`openhp1_script::token_code` applies this mapping from package version 79 on,
+and both the decoder and the runtime VM use it. With it, `ScriptExport::decode`
+decodes every `Struct`, `Function`, `State`, and `Class` export in HP2's
+`System/*.u` packages (8,452, including 1,725 in `Engine.u` and 4,948 in
+`HGame.u`) and the script exports in its maps, each to exactly its serialized
+execution size. All 6,770 HP1 script exports still decode. Versions 77 and 78
+were not observed, so the mapping's lower bound is only known to lie between
+77 and 79.
 
 ## Native surface
 
@@ -96,7 +106,8 @@ declared native indices of `Function` exports in the shipped `.u` packages.
 - HP2 adds indexed natives 328 `BoneRot`, 329 `IsSoftwareRendering`, and
   330 `GetCurrentKeyState`.
 - `Engine.dll` also adds `PlayMusic`, `StopMusic`, and `StopAllMusic` on
-  `AActor`. `Core.dll` adds `DebugInfo` on `UObject`.
+  `AActor`. `Core.dll` adds `execDebugInfo` on `UObject`, the script token described under
+  [Script bytecode](#script-bytecode).
 - No HP1 native is missing from HP2.
 
 Matching names and indices do not prove matching behavior. HP2's DLLs differ
@@ -115,8 +126,8 @@ before they are relied on.
 
 The cutscene interpreter is UnrealScript in `HGame.u` (`CutScene`,
 `CutScript`, `CutSceneManager`, `CutScriptDisk`, and related classes). It does
-not appear to be native code, so it would run on the existing VM once its
-bytecode decodes.
+not appear to be native code, so it can run on the existing VM now that its
+bytecode decodes. This has not been tested.
 
 ## Not yet verified
 
@@ -149,16 +160,16 @@ bytecode decodes.
 
 HP2 fits OpenHP1's architecture as a second supported game, not a separate
 project. The shared package, mesh, map, scene, and most of the script layers
-accept HP2 content with only the version limit raised. Two prerequisites are
-done: the loader accepts package versions up to 79, and executables pass their
+accept HP2 content with only the version limit raised. Three prerequisites
+are done: the loader accepts package versions up to 79, version-79 script
+bytecode decodes, and executables pass their
 game identity and settings folder explicitly (`GameProfile` and
 `GameSettings` in `openhp1-package`). The executable shell is also shared
 (`openhp1-shell`), with HP1's menus and HUD as a separate frontend. The
 remaining gaps are:
 
-1. Version-79 bytecode token changes, traced from HP2's `Core.dll`.
-2. HP2's added natives, Ogg music playback, and dialogue `.uax` decoding.
-3. An HP2 frontend, and HP2 counterparts for the HP1-specific runtime code
+1. HP2's added natives, Ogg music playback, and dialogue `.uax` decoding.
+2. An HP2 frontend, and HP2 counterparts for the HP1-specific runtime code
    listed above.
-4. Per-game engine evidence, because HP1's native findings cannot be assumed
+3. Per-game engine evidence, because HP1's native findings cannot be assumed
    to carry over to HP2's binaries.

@@ -37,6 +37,16 @@ pub enum Error {
     },
 
     #[error(
+        "`{package}` has unsupported DebugInfo format {format} at raw byte {raw_offset:#x} (decoded offset {decoded_offset:#x})"
+    )]
+    UnsupportedDebugInfo {
+        package: Arc<str>,
+        raw_offset: usize,
+        decoded_offset: usize,
+        format: u32,
+    },
+
+    #[error(
         "`{package}` script nesting exceeds 64 expressions at raw byte {raw_offset:#x} (decoded offset {decoded_offset:#x})"
     )]
     RecursionLimit {

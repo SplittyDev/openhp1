@@ -4,6 +4,39 @@ use crate::{Error, Result};
 
 const MAX_DEPTH: u8 = 64;
 
+/// First package version whose Core registers `EX_DebugInfo` at token 0x38.
+///
+/// HP2's `Core.dll` (package version 79) stores `execDebugInfo` in `GNatives`
+/// slot 0x38 and moves `GlobalFunction` and the conversions `RotatorToVector`
+/// through `FloatToBool` up one slot each, into 0x39 through 0x46. HP1's
+/// `Core.dll` (package versions 61 through 76) leaves slot 0x46 empty. Every
+/// other token and native keeps its slot. Versions 77 and 78 are unobserved.
+const DEBUG_INFO_VERSION: u16 = 79;
+
+/// The only `EX_DebugInfo` format version `execDebugInfo` accepts.
+const DEBUG_INFO_FORMAT: u32 = 100;
+
+/// A script token, independent of the engine build that numbered it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TokenCode {
+    /// A token as numbered by package versions 61 through 76.
+    Base(u8),
+    /// `EX_DebugInfo`, which package versions before 79 do not have.
+    DebugInfo,
+}
+
+/// Maps an opcode byte from a package of the given version to its token.
+pub fn token_code(opcode: u8, version: u16) -> TokenCode {
+    if version < DEBUG_INFO_VERSION {
+        return TokenCode::Base(opcode);
+    }
+    match opcode {
+        0x38 => TokenCode::DebugInfo,
+        0x39..=0x46 => TokenCode::Base(opcode - 1),
+        _ => TokenCode::Base(opcode),
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CallTarget {
     Native(u16),
@@ -101,6 +134,13 @@ impl Parser<'_, '_> {
             call: None,
         });
         let child_depth = depth + 1;
+        let opcode = match token_code(opcode, self.version) {
+            TokenCode::Base(code) => code,
+            TokenCode::DebugInfo => {
+                self.read_debug_info(raw_offset, offset)?;
+                return Ok(opcode);
+            }
+        };
 
         if (0x39..0x60).contains(&opcode) {
             self.read_token(child_depth)?;
@@ -263,6 +303,24 @@ impl Parser<'_, '_> {
         Ok(opcode)
     }
 
+    /// Reads `EX_DebugInfo`'s operands as HP2's `execDebugInfo` does: a
+    /// format version that must be 100, a line, a text position, and a
+    /// NUL-terminated byte string.
+    fn read_debug_info(&mut self, raw_offset: usize, decoded_offset: usize) -> Result<()> {
+        let format = self.read_u32()?;
+        if format != DEBUG_INFO_FORMAT {
+            return Err(Error::UnsupportedDebugInfo {
+                package: self.reader.summary().source.clone(),
+                raw_offset,
+                decoded_offset,
+                format,
+            });
+        }
+        self.read_u32()?;
+        self.read_u32()?;
+        self.read_ascii_z()
+    }
+
     fn read_parameters(&mut self, depth: u8) -> Result<()> {
         while self.read_token(depth)? != 0x16 {}
         Ok(())
@@ -357,7 +415,12 @@ impl Parser<'_, '_> {
     }
 }
 
-pub fn token_name(opcode: u8) -> &'static str {
+/// Names an opcode byte from a package of the given version.
+pub fn token_name(opcode: u8, version: u16) -> &'static str {
+    let opcode = match token_code(opcode, version) {
+        TokenCode::Base(code) => code,
+        TokenCode::DebugInfo => return "DebugInfo",
+    };
     match opcode {
         0x00 => "LocalVariable",
         0x01 => "InstanceVariable",

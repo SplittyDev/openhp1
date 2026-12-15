@@ -128,7 +128,7 @@ impl<'a> Frame<'a> {
                 });
             }
             self.steps += 1;
-            match Opcode::from(self.peek()?) {
+            match Opcode::decode(self.peek()?, self.bytecode.version) {
                 Opcode::Return => {
                     self.opcode()?;
                     let value = if self.bytecode.version > 61 {
@@ -147,7 +147,7 @@ impl<'a> Frame<'a> {
                     loop {
                         let offset = self.instruction_pointer;
                         let opcode = self.opcode()?;
-                        if Opcode::from(opcode) != Opcode::Case {
+                        if Opcode::decode(opcode, self.bytecode.version) != Opcode::Case {
                             return Err(Error::ExpectedCase { offset, opcode });
                         }
                         let next = self.read_u16()?;
@@ -258,7 +258,7 @@ impl<'a> Frame<'a> {
     ) -> Result<Expression> {
         let offset = self.instruction_pointer;
         let raw_opcode = self.opcode()?;
-        let opcode = Opcode::from(raw_opcode);
+        let opcode = Opcode::decode(raw_opcode, self.bytecode.version);
         Ok(match opcode {
             Opcode::LocalVariable => Expression::Slot(Slot::Local(self.read_i32()?)),
             Opcode::InstanceVariable => Expression::Slot(Slot::Instance {
@@ -496,6 +496,21 @@ impl<'a> Frame<'a> {
                     (conversion, value) => Expression::Value(convert(conversion, value)?),
                 }
             }
+            Opcode::DebugInfo => {
+                // HP2's execDebugInfo accepts only format 100, then skips a
+                // line, a text position, and a NUL-terminated string. With no
+                // script debugger attached it has no other effect.
+                if self.read_i32()? != 100 {
+                    return Err(Error::UnsupportedOpcode {
+                        offset,
+                        opcode: raw_opcode,
+                    });
+                }
+                self.read_i32()?;
+                self.read_i32()?;
+                while self.read_u8()? != 0 {}
+                Expression::Value(Value::None)
+            }
             Opcode::ExtendedNative(high) => {
                 let low = self.read_u8()?;
                 Expression::Value(self.call(FunctionCall::Native(high | u16::from(low)), host)?)
@@ -535,7 +550,7 @@ impl<'a> Frame<'a> {
             let left = self.expression(host)?;
             let left = self.value(left, host)?.truthy()?;
             let opcode = self.opcode()?;
-            if Opcode::from(opcode) != Opcode::Skip {
+            if Opcode::decode(opcode, self.bytecode.version) != Opcode::Skip {
                 return Err(Error::Call {
                     call: function,
                     message: format!("logical native expects Skip, found opcode {opcode:#04x}"),
@@ -551,7 +566,7 @@ impl<'a> Frame<'a> {
             let right = self.expression(host)?;
             let value = self.value(right, host)?.truthy()?;
             let opcode = self.opcode()?;
-            if Opcode::from(opcode) != Opcode::EndFunctionParms {
+            if Opcode::decode(opcode, self.bytecode.version) != Opcode::EndFunctionParms {
                 return Err(Error::Call {
                     call: function,
                     message: format!(
@@ -563,7 +578,7 @@ impl<'a> Frame<'a> {
             return Ok(Value::Bool(value));
         }
         let mut arguments = Vec::new();
-        while Opcode::from(self.peek()?) != Opcode::EndFunctionParms {
+        while Opcode::decode(self.peek()?, self.bytecode.version) != Opcode::EndFunctionParms {
             arguments.push(self.expression(host)?);
         }
         self.opcode()?;

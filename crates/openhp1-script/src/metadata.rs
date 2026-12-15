@@ -379,7 +379,7 @@ mod tests {
     use openhp1_package::{PACKAGE_MAGIC, Package};
 
     use super::*;
-    use crate::CallTarget;
+    use crate::{CallTarget, TokenCode, token_code, token_name};
 
     #[test]
     fn decodes_legacy_function_and_expands_compact_bytecode_indices() {
@@ -504,6 +504,86 @@ mod tests {
         assert_eq!(defaults.remaining(), 0);
     }
 
+    /// A `Struct` export whose script is `bytecode`, in a package of `version`.
+    fn struct_script(version: u16, bytecode: &[u8], decoded_size: u32) -> Result<ScriptExport> {
+        let mut payload = vec![0, 0, 0, 0, 0, 5];
+        payload.extend(0_u32.to_le_bytes());
+        payload.extend(0_u32.to_le_bytes());
+        payload.extend(decoded_size.to_le_bytes());
+        payload.extend(bytecode);
+        ScriptExport::decode(&versioned_package(version, "Struct", "Script", payload), 0)
+    }
+
+    #[test]
+    fn version_79_moves_global_function_and_early_conversions_up_one_token() {
+        // CalledFunction(ByteToInt(ByteConst 7)), then Return.
+        let bytecode = [0x39, 6, 0x3b, 0x24, 7, 0x16, 0x04, 0x0b];
+        let decoded = struct_script(79, &bytecode, 11).unwrap().bytecode;
+        assert_eq!(decoded.tokens[0].call, Some(CallTarget::Global(6)));
+        assert_eq!(decoded.bytes[..5], [0x39, 6, 0, 0, 0]);
+        let names = decoded
+            .tokens
+            .iter()
+            .map(|token| token_name(token.opcode, decoded.version))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "GlobalFunction",
+                "Conversion",
+                "ByteConst",
+                "EndFunctionParms",
+                "Return",
+                "Nothing"
+            ]
+        );
+    }
+
+    #[test]
+    fn earlier_versions_keep_global_function_at_0x38_and_conversions_from_0x39() {
+        let bytecode = [0x38, 6, 0x39, 0x24, 7, 0x16, 0x04, 0x0b];
+        let decoded = struct_script(61, &bytecode, 11).unwrap().bytecode;
+        assert_eq!(decoded.tokens[0].call, Some(CallTarget::Global(6)));
+        assert_eq!(token_name(0x39, decoded.version), "Conversion");
+        assert_eq!(token_name(0x38, decoded.version), "GlobalFunction");
+    }
+
+    #[test]
+    fn maps_tokens_around_the_version_79_shift() {
+        for opcode in (0..0x38).chain(0x47..=0xff) {
+            assert_eq!(token_code(opcode, 79), TokenCode::Base(opcode));
+        }
+        assert_eq!(token_code(0x38, 79), TokenCode::DebugInfo);
+        assert_eq!(token_code(0x39, 79), TokenCode::Base(0x38));
+        assert_eq!(token_code(0x3a, 79), TokenCode::Base(0x39));
+        assert_eq!(token_code(0x46, 79), TokenCode::Base(0x45));
+        for opcode in 0..=0xff {
+            assert_eq!(token_code(opcode, 76), TokenCode::Base(opcode));
+        }
+    }
+
+    #[test]
+    fn decodes_version_79_debug_info_operands() {
+        let mut bytecode = vec![0x38];
+        bytecode.extend(100_u32.to_le_bytes());
+        bytecode.extend(12_u32.to_le_bytes());
+        bytecode.extend(345_u32.to_le_bytes());
+        bytecode.extend(b"Let\0");
+        bytecode.push(0x04);
+        bytecode.push(0x0b);
+        let size = bytecode.len() as u32;
+        let decoded = struct_script(79, &bytecode, size).unwrap().bytecode;
+        assert_eq!(decoded.bytes, bytecode);
+        assert_eq!(token_name(decoded.tokens[0].opcode, 79), "DebugInfo");
+        assert_eq!(decoded.tokens[1].offset, 17);
+
+        bytecode[1] = 99;
+        assert!(matches!(
+            struct_script(79, &bytecode, size),
+            Err(Error::UnsupportedDebugInfo { format: 99, .. })
+        ));
+    }
+
     #[test]
     fn rejects_unknown_bytecode_token_with_offsets() {
         let mut payload = vec![0, 0, 0, 0, 0, 5];
@@ -600,6 +680,17 @@ mod tests {
     }
 
     fn synthetic_package(class_name: &str, object_name: &str, payload: Vec<u8>) -> Package {
+        versioned_package(61, class_name, object_name, payload)
+    }
+
+    /// Package versions 64 and later prefix names with their length, and 68
+    /// and later replace the heritage table with a GUID and generations.
+    fn versioned_package(
+        version: u16,
+        class_name: &str,
+        object_name: &str,
+        payload: Vec<u8>,
+    ) -> Package {
         let names = [
             "None",
             "Core",
@@ -611,6 +702,9 @@ mod tests {
         ];
         let mut name_table = Vec::new();
         for name in names {
+            if version >= 64 {
+                name_table.extend(compact_index(name.len() as i32 + 1));
+            }
             name_table.extend(name.as_bytes());
             name_table.push(0);
             push_u32(&mut name_table, 0);
@@ -620,8 +714,8 @@ mod tests {
         push_i32(&mut import_table, 0);
         import_table.push(3);
 
-        const HEADER_SIZE: usize = 44;
-        let name_offset = HEADER_SIZE;
+        let header_size = if version >= 68 { 64 } else { 44 };
+        let name_offset = header_size;
         let import_offset = name_offset + name_table.len();
         let export_offset = import_offset + import_table.len();
         let mut export = vec![
@@ -649,21 +743,22 @@ mod tests {
 
         let mut bytes = Vec::new();
         push_u32(&mut bytes, PACKAGE_MAGIC);
-        bytes.extend(61_u16.to_le_bytes());
+        bytes.extend(version.to_le_bytes());
         bytes.extend(0_u16.to_le_bytes());
         push_u32(&mut bytes, 0);
-        for value in [
-            names.len(),
-            name_offset,
-            1,
-            export_offset,
-            1,
-            import_offset,
-            0,
-            0,
-        ] {
+        for value in [names.len(), name_offset, 1, export_offset, 1, import_offset] {
             push_i32(&mut bytes, value as i32);
         }
+        if version >= 68 {
+            bytes.extend([0; 16]);
+            for value in [1, 1, names.len()] {
+                push_i32(&mut bytes, value as i32);
+            }
+        } else {
+            push_i32(&mut bytes, 0);
+            push_i32(&mut bytes, 0);
+        }
+        assert_eq!(bytes.len(), header_size);
         bytes.extend(name_table);
         bytes.extend(import_table);
         bytes.extend(export);

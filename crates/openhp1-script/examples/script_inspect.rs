@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "  {:#06x} {:indent$}{}{call}",
             token.offset,
             "",
-            token_name(token.opcode),
+            token_name(token.opcode, script.bytecode.version),
             indent = usize::from(token.depth) * 2,
             call = token
                 .call

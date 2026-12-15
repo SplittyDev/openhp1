@@ -1,3 +1,5 @@
+use openhp1_script::{TokenCode, token_code};
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Opcode {
     LocalVariable,
@@ -49,14 +51,20 @@ pub(crate) enum Opcode {
     IteratorNext,
     StructMember,
     GlobalFunction,
+    DebugInfo,
     Conversion(ConversionOpcode),
     ExtendedNative(u16),
     Native(u16),
     Unsupported,
 }
 
-impl From<u8> for Opcode {
-    fn from(opcode: u8) -> Self {
+impl Opcode {
+    /// Decodes an opcode byte from bytecode of the given package version.
+    pub(crate) fn decode(opcode: u8, version: u16) -> Self {
+        let opcode = match token_code(opcode, version) {
+            TokenCode::Base(code) => code,
+            TokenCode::DebugInfo => return Self::DebugInfo,
+        };
         match opcode {
             0x00 => Self::LocalVariable,
             0x01 => Self::InstanceVariable,

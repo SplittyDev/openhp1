@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut raw_bytes = 0;
     let mut decoded_bytes = 0;
     let mut tokens = 0;
-    let mut opcodes = BTreeMap::<u8, usize>::new();
+    let mut opcodes = BTreeMap::<(u8, &str), usize>::new();
     let mut native_calls = BTreeMap::<u16, usize>::new();
     let mut named_calls = BTreeMap::<String, usize>::new();
     let mut native_names = BTreeMap::<u16, BTreeSet<String>>::new();
@@ -65,7 +65,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             for token in &script.bytecode.tokens {
-                *opcodes.entry(token.opcode).or_default() += 1;
+                *opcodes
+                    .entry((
+                        token.opcode,
+                        token_name(token.opcode, script.bytecode.version),
+                    ))
+                    .or_default() += 1;
                 match token.call {
                     Some(CallTarget::Native(index)) => {
                         *native_calls.entry(index).or_default() += 1;
@@ -98,7 +103,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "opcodes",
         opcodes
             .into_iter()
-            .map(|(opcode, count)| (format!("{opcode:#04x} {}", token_name(opcode)), count)),
+            .map(|((opcode, name), count)| (format!("{opcode:#04x} {name}"), count)),
     );
     print_top(
         "native calls",

@@ -28,8 +28,10 @@ as `Detail.utx` (61) and `Entry.unr` (72).
 The loader accepts versions 61 through 79. HP2 ships version 79, whose
 summary and tables use the same version-68+ generation layout (see
 [`hp2-compatibility.md`](hp2-compatibility.md)). Versions 77 and 78 were not
-observed in either game. Version-79 script bytecode is not fully supported
-yet.
+observed in either game. Version-79 script bytecode inserts a `DebugInfo`
+token at 0x38 and moves `GlobalFunction` and the conversions `RotatorToVector`
+through `FloatToBool` up one token each; `openhp1_script::token_code` maps
+them (see [`hp2-compatibility.md`](hp2-compatibility.md#script-bytecode)).
 
 A magic-based scan of the local installation found 248 packages containing
 139,773 name entries, 11,520 imports, and 125,110 exports. Their version

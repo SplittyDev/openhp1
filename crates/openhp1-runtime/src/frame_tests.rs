@@ -50,6 +50,58 @@ fn byte_to_int_converts_a_boolean_instance_value() {
     );
 }
 
+fn run_with_instance(version: u16, bytes: Vec<u8>, instance: &mut HashMap<i32, Value>) -> Value {
+    let bytecode = Bytecode {
+        version,
+        raw_len: bytes.len(),
+        bytes,
+        tokens: Vec::new(),
+    };
+    Frame::new(&bytecode)
+        .execute_with_instance(instance, |_, _| unreachable!())
+        .unwrap()
+}
+
+#[test]
+fn version_79_numbers_conversions_through_float_to_bool_one_higher() {
+    // HP2's Core.dll: 0x3b is ByteToInt, 0x46 is FloatToBool, and 0x47
+    // (ObjectToBool) keeps its slot.
+    let mut instance = HashMap::from([(7, Value::Byte(200)), (8, Value::Float(0.5))]);
+    let mut byte_to_int = vec![0x04, 0x3b, 0x01];
+    byte_to_int.extend(7_i32.to_le_bytes());
+    assert_eq!(
+        run_with_instance(79, byte_to_int.clone(), &mut instance),
+        Value::Int(200)
+    );
+    // In earlier versions, 0x3b is ByteToBool.
+    assert_eq!(
+        run_with_instance(76, byte_to_int, &mut instance),
+        Value::Bool(true)
+    );
+
+    let mut float_to_bool = vec![0x04, 0x46, 0x01];
+    float_to_bool.extend(8_i32.to_le_bytes());
+    assert_eq!(
+        run_with_instance(79, float_to_bool, &mut instance),
+        Value::Bool(true)
+    );
+}
+
+#[test]
+fn version_79_debug_info_is_skipped_without_a_debugger() {
+    let mut bytes = vec![0x38];
+    bytes.extend(100_i32.to_le_bytes());
+    bytes.extend(12_i32.to_le_bytes());
+    bytes.extend(345_i32.to_le_bytes());
+    bytes.extend(b"Let\0");
+    bytes.extend([0x04, 0x1d]);
+    bytes.extend(42_i32.to_le_bytes());
+    assert_eq!(
+        run_with_instance(79, bytes, &mut HashMap::new()),
+        Value::Int(42)
+    );
+}
+
 #[test]
 fn eat_string_evaluates_its_child_and_discards_its_value() {
     let mut bytes = vec![0x0f, 0x00];
