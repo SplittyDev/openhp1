@@ -1,0 +1,141 @@
+# Harry Potter and the Chamber of Secrets compatibility survey
+
+This note records a first survey of whether the PC release of Harry Potter and
+the Chamber of Secrets (HP2) can share OpenHP1's decoders and runtime. It
+covers what was measured, what differs from HP1, and what remains unverified.
+It is a feasibility assessment, not a claim of HP2 support. OpenHP1 currently
+accepts package versions 61 through 76 only.
+
+All measurements were taken by temporarily raising `MAX_SUPPORTED_VERSION` in
+`openhp1-package` to 79 and running the repository's own scan examples, plus
+throwaway probes, against an installation that had been unpacked locally. No
+HP2 files, extracted data, or script source belong in the repository. Any
+future HP2 engine work must be based on a legally obtained HP2 installation
+and its own shipped binaries, under the same evidence rules as HP1 in
+[`AGENTS.md`](../AGENTS.md).
+
+## Distribution layout
+
+The retail disc stores the game in an InstallShield 6 cabinet
+(`setup/data1.hdr`, `data1.cab`, `data2.cab`, with the `ISc(` magic). The only
+game package outside the cabinet is `setup/hgame.u`. Once unpacked, for example
+with `unshield`, the installed game uses a conventional UE1 layout with
+`System/`, `Maps/`, `Textures/`, `Sounds/`, and `Music/` directories. Its
+`Default.ini` lists the standard `[Core.System] Paths` entries
+(`../System/*.u`, `../Maps/*.unr`, `../Textures/*.utx`, `../Sounds/*.uax`,
+`../Music/*.umx`, `../save/*.usa`). Game-root discovery should therefore work
+on an installed copy. OpenHP1 does not need to read the cabinet format.
+
+Notable differences in the file inventory:
+
+- Localized texture overlays use the same suffix convention as HP1, for example
+  `.ger_utx` and `.fre_utx`.
+- Dialogue lives in per-language sound packages (`AllDialog.USA_uax`,
+  `.FRE_uax`, `.SPA_uax`). Other sounds are in `HPSounds.u` and map packages.
+- Music is shipped as loose Ogg Vorbis files, not `.umx` packages. The audio
+  device is `ALAudio.ALAudioSubsystem`, backed by OpenAL and the Vorbis DLLs.
+- Cutscenes are scripted in about 200 per-cutscene `.int` text files under
+  `System/CUTSCENES`. Each file is a `[Thread_N]` section of numbered
+  `line_N` commands, such as camera moves, spline following, triggers, and
+  sleeps.
+
+## Package container
+
+- 108 of the 128 packages are version 79 with licensee 0. The rest are older
+  textures and one map (`Entry.unr`, version 76) that look carried over from
+  HP1-era content.
+- The summary, name, import, and export tables parse with the existing
+  version-≥68 layout. With the limit raised to 79, `package_scan` reads every
+  package without error.
+- The script package `HGame.u` keeps its embedded `TextBuffer` script text,
+  as HP1's packages do.
+
+## Meshes and maps
+
+- `mesh_scan` decodes and samples all 391 meshes and 368 skeletal animations
+  without error.
+- `LoadedScene::load` succeeds for 40 of 41 maps. This covers the world model,
+  BSP, surfaces, actors with class metadata and defaults, and actor meshes.
+- `Adv12Chamber.unr` fails while decoding its world model (export `Model1`)
+  with an invalid compact index partway through the export. The other
+  version-79 world models decode, so the cause is data-specific rather than a
+  format-wide change. The cause has not been investigated.
+
+## Script bytecode
+
+Running `ScriptExport::decode` over every `Struct`, `Function`, `State`, and
+`Class` export in the HP2 `System/*.u` packages:
+
+| Package       | Decoded | Failed |
+|---------------|--------:|-------:|
+| `Engine.u`    |    1708 |     17 |
+| `HGame.u`     |    4896 |     52 |
+| `UWindow.u`   |     812 |      2 |
+| Others        |     965 |      0 |
+
+The same probe decodes all 6,770 HP1 script exports. The HP2 failures fall
+into two groups:
+
+- Unknown script token `0x03`.
+- Functions whose decoded length exceeds the serialized script size by 1 to
+  4 bytes, for example `Engine.Bump`.
+
+This suggests one or a few version-79 token encoding changes. Determine them
+from HP2's `Core.dll` script loader and gate them on package version, as the
+existing version-61, version-63, and version-64 differences are gated. Do not
+infer them from the failing byte patterns alone.
+
+## Native surface
+
+Natives were compared in two ways. The first compared the mangled `exec*`
+exports of `Core.dll` and `Engine.dll` by symbol name. The second compared the
+declared native indices of `Function` exports in the shipped `.u` packages.
+
+- All 259 HP1 native indices exist in HP2 with the same index and name.
+- HP2 adds indexed natives 328 `BoneRot`, 329 `IsSoftwareRendering`, and
+  330 `GetCurrentKeyState`.
+- `Engine.dll` also adds `PlayMusic`, `StopMusic`, and `StopAllMusic` on
+  `AActor`. `Core.dll` adds `DebugInfo` on `UObject`.
+- No HP1 native is missing from HP2.
+
+Matching names and indices do not prove matching behavior. HP2's DLLs differ
+in size from HP1's (for example, `Engine.dll` is 2,142,208 bytes against
+2,121,728), so HP1 native findings must be checked against HP2's binaries
+before they are relied on.
+
+## Script classes
+
+`Core.u` declares the same classes in both games. HP2's `Engine.u` adds
+18 classes and removes none: `Ambient_light`, `BlockAllButProjectile`,
+`Darklight`, `ElevatorTrigger`, `FogLight`, `I3DL2Listener`, `MessageTrigger`,
+`MusicTrigger`, `Sound_FX`, `SpecialLit`, `SplineManager`, `TimedCue`,
+`Torch_light`, `TurnToController`, `cEyeBlinkAnimChannel`,
+`cFacialAnimChannel`, `cHeadLookAnimChannel`, and `candleflame`.
+
+The cutscene interpreter is UnrealScript in `HGame.u` (`CutScene`,
+`CutScript`, `CutSceneManager`, `CutScriptDisk`, and related classes). It does
+not appear to be native code, so it would run on the existing VM once its
+bytecode decodes.
+
+## Not yet verified
+
+- Texture decoding was not scanned directly. Several maps have fewer textured
+  than total surfaces, which may simply be untextured surfaces.
+- No HP2 `Sound` export or Ogg stream was decoded.
+- No HP2 gameplay was run. Map loading does not demonstrate script execution.
+- How much of `openhp1-game` is HP1-specific was not measured beyond the HUD
+  in `app/ui.rs`, which loads `HPBase.Icons.*` textures by name.
+
+## Assessment
+
+HP2 fits OpenHP1's architecture as a second supported game, not a separate
+project. The shared package, mesh, map, scene, and most of the script layers
+accept HP2 content with only the version limit raised. The concrete gaps are:
+
+1. Accept package versions up to 79, with synthetic tests.
+2. Version-79 bytecode token changes, traced from HP2's `Core.dll`.
+3. HP2's added natives, Ogg music playback, and dialogue `.uax` decoding.
+4. Separating HP1-specific shell code in `openhp1-game`, such as the HUD and
+   menus, from shared code.
+5. Per-game engine evidence, because HP1's native findings cannot be assumed
+   to carry over to HP2's binaries.
