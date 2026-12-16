@@ -422,8 +422,22 @@ retain `AActor::processHitWall`'s pawn suppression.
 `Actor.SetLocation` validates its finite target before changing persistent or
 scene state. When `bCollideWorld` or `bCollideWhenPlacing` is set, the target
 cylinder or box is checked at the target and its nearby UE1 placement grid;
-failure to find a clear point returns false without a location action. Actor
-occupancy does not reject this placement, but a successful placement updates
+failure to find a clear point returns false without a location action.
+`ULevel::FarMoveActor` then calls `CheckEncroachment(Actor, Dest, Rotation, 1)`
+(HP1 `0x103a9fa4`, HP2 `0x103b3a04`). For an actor that is not a moving brush
+and has `bCollideActors`, `bBlockActors`, or `bBlockPlayers`, it walks the
+collidable actors overlapping the destination (HP1 `0x103ab5f0`, HP2
+`0x103b55c0`). A moving brush counts when the actor has `bCollideWorld` and the
+brush blocks it. Any other actor counts when each blocks the other: a
+PlayerPawn or projectile tests the other's `bBlockPlayers`, anything else
+`bBlockActors`. For each, it calls the placed actor's `EncroachingOn(Other)` and
+refuses the placement at the first true result. `Pawn.EncroachingOn` is true
+for brushes and, unless the pawn is a non-warping player, for other pawns. HP2
+props such as `harrybed` descend from `HPawn`, so a cutscene `Teleport`'s
+`SetLocation2` loop keeps raising Dobby until he clears the bed instead of
+dropping him into it. Retail also sends `EncroachedBy` to blocking overlaps
+after a successful check; OpenHP1 does not model that yet, nor the
+moving-brush branch of this check. A successful placement updates
 the cached collision location, emits its scene action, sends `Touch` only for
 overlapping collidable non-based actors, and sends `UnTouch` for ended
 contacts. Unlike swept `Move`, `SetLocation` does not carry based actors.

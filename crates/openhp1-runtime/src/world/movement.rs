@@ -1309,7 +1309,7 @@ impl ScriptRuntime {
         }
 
         for &other in &blocking_overlaps {
-            if self.mover_encroaching_on(actor, actor_class, instance, other, actions)? {
+            if self.actor_encroaching_on(actor, actor_class, instance, other, actions)? {
                 return Ok(true);
             }
         }
@@ -1342,7 +1342,80 @@ impl ScriptRuntime {
         Ok(false)
     }
 
-    fn mover_encroaching_on(
+    /// `ULevel::FarMoveActor` follows `FindSpot` with
+    /// `CheckEncroachment(Actor, Dest, Rotation, 1)` (HP1 `0x103a9fa4`, HP2
+    /// `0x103b3a04`) and refuses the move when it reports one. For an actor
+    /// that is not a moving brush, `CheckEncroachment` (HP1 `0x103ab5f0`, HP2
+    /// `0x103b55c0`) walks the actors overlapping the destination. For each one
+    /// that blocks the mover and is blocked by it, it calls the mover's
+    /// `EncroachingOn(Other)` event and stops at the first true result.
+    fn placement_encroaches(
+        &mut self,
+        actor: usize,
+        actor_class: &ResolvedObject,
+        instance: &mut InstanceState,
+        candidate: &CollisionActor,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<bool, String> {
+        if candidate.brush.is_some()
+            || !candidate.collide_actors && !candidate.block_actors && !candidate.block_players
+        {
+            return Ok(false);
+        }
+        let collide_world = self.actor_bool(actor_class, instance, "bCollideWorld")?;
+        self.ensure_collision_actors(actor, instance)?;
+        let extents = collision_actor_world_extents(candidate);
+        let center = collision_actor_center(candidate);
+        let minimum = center - extents;
+        let maximum = center + extents;
+        let candidate_count = self.collision_actors_by_min_x.partition_point(|&other| {
+            collision_actor_min_x(&self.collision_actors, other) <= maximum.x
+        });
+        let mut blocking = Vec::new();
+        for other in self.collision_actors_by_min_x[..candidate_count].to_vec() {
+            if other == actor || self.destroyed.contains(&other) {
+                continue;
+            }
+            let other_collision = &self.collision_actors[other]
+                .as_ref()
+                .expect("indexed collision actor is missing")
+                .actor;
+            let Some((other_center, other_extents)) = collision_actor_world_bounds(other_collision)
+            else {
+                continue;
+            };
+            if !other_collision.collide_actors
+                || other_center.x + other_extents.x < minimum.x
+                || other_center.y + other_extents.y < minimum.y
+                || other_center.y - other_extents.y > maximum.y
+                || other_center.z + other_extents.z < minimum.z
+                || other_center.z - other_extents.z > maximum.z
+                || !collision_actors_overlap(candidate, other_collision)
+            {
+                continue;
+            }
+            // A moving brush blocks only an actor that collides with the
+            // world; between other actors each must block the other, by
+            // bBlockPlayers for PlayerPawns and projectiles and bBlockActors
+            // otherwise.
+            let blocks = if other_collision.brush.is_some() {
+                collide_world && blocked_by(candidate, other_collision)
+            } else {
+                blocked_by(candidate, other_collision) && blocked_by(other_collision, candidate)
+            };
+            if blocks {
+                blocking.push(other);
+            }
+        }
+        for other in blocking {
+            if self.actor_encroaching_on(actor, actor_class, instance, other, actions)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn actor_encroaching_on(
         &mut self,
         actor: usize,
         actor_class: &ResolvedObject,
@@ -1399,7 +1472,7 @@ impl ScriptRuntime {
             .map_err(|error| error.to_string())?;
         match result {
             Value::Bool(stop) => Ok(stop),
-            value => Err(format!("Mover.EncroachingOn returned {}", value.kind())),
+            value => Err(format!("EncroachingOn returned {}", value.kind())),
         }
     }
 
@@ -1738,6 +1811,9 @@ impl ScriptRuntime {
             location
         };
         candidate.location = location;
+        if self.placement_encroaches(actor, actor_class, instance, &candidate, actions)? {
+            return Ok(false);
+        }
 
         self.set_actor_location(actor, actor_class, instance, location, actions)?;
         self.queue_location_touches(actor, &candidate, instance, actions)?;

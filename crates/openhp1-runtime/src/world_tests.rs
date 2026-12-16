@@ -5464,6 +5464,11 @@ fn set_location_places_through_bytecode_and_finds_or_rejects_world_bsp() {
         runtime.actor_objects.insert(index, object);
     }
     runtime.next_actor = 2;
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "EncroachingOn", 0),
+        None,
+    );
+    runtime.actor_states.insert(0, None);
     let instance_at = |location, collide_when_placing| {
         [
             (
@@ -5660,6 +5665,70 @@ fn set_location_places_through_bytecode_and_finds_or_rejects_world_bsp() {
         Some(StoredValue::Value(Value::Vector(location))) if *location == placed_location
     ));
     assert!(actions.is_empty());
+
+    // FarMoveActor refuses a spot where CheckEncroachment finds a mutually
+    // blocking actor whose overlap the mover's EncroachingOn accepts.
+    runtime.collision = Some(placement_test_collision(10.0));
+    runtime.actor_bases.insert(0, None);
+    instance.insert(
+        fields["bCollideWhenPlacing"].clone(),
+        StoredValue::Value(Value::Bool(false)),
+    );
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .class_defaults
+        .insert(class_id.clone(), InstanceState::default());
+    let encroaching_on = object_id(&package, 7);
+    runtime.scripts.insert(
+        encroaching_on.clone(),
+        Arc::new(ScriptExport {
+            export_index: encroaching_on.export_index,
+            class_name: "Function".to_owned(),
+            base_field: ObjectReference::None,
+            next_field: ObjectReference::None,
+            script_text: ObjectReference::None,
+            children: ObjectReference::None,
+            friendly_name: encroaching_on.export_index,
+            line: 0,
+            text_position: 0,
+            bytecode: Bytecode {
+                version: 76,
+                raw_len: 2,
+                bytes: vec![0x04, 0x27],
+                tokens: Vec::new(),
+            },
+            metadata: ScriptMetadata::Function(FunctionMetadata {
+                parameter_size: None,
+                native_index: 0,
+                parameter_count: None,
+                operator_precedence: 0,
+                return_value_offset: None,
+                flags: 0,
+                replication_offset: None,
+            }),
+        }),
+    );
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "EncroachingOn", 0),
+        Some(encroaching_on),
+    );
+    actions.clear();
+    assert_eq!(
+        execute(&mut runtime, &mut instance, [25.0, 0.0, 0.0], &mut actions),
+        Value::Bool(false)
+    );
+    assert!(matches!(
+        instance.get(&fields["Location"]),
+        Some(StoredValue::Value(Value::Vector(location))) if *location == placed_location
+    ));
+    assert!(actions.is_empty());
+    actions.clear();
+    assert_eq!(
+        execute(&mut runtime, &mut instance, [100.0, 0.0, 0.0], &mut actions),
+        Value::Bool(true)
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

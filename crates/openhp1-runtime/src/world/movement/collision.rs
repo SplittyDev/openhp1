@@ -337,6 +337,17 @@ pub(super) fn collision_actor_min_x(actors: &[Option<CachedCollisionActor>], act
     location.x - extents.x
 }
 
+/// Whether `mover` is blocked by `other` by their block flags alone: a
+/// PlayerPawn or projectile checks `other.bBlockPlayers`, anything else
+/// `other.bBlockActors`.
+pub(super) fn blocked_by(mover: &CollisionActor, other: &CollisionActor) -> bool {
+    if mover.player_collision {
+        other.block_players
+    } else {
+        other.block_actors
+    }
+}
+
 pub(super) fn actors_block(first: &CollisionActor, second: &CollisionActor) -> bool {
     if first.player_collision || second.player_collision {
         first.block_players && second.block_players
