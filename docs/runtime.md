@@ -126,6 +126,11 @@ mode is `PHYS_Interpolating`) take the same path rather than generic
 manager's `Tick`, eases the owner's `IPSpeed` toward `SplineSpeed`. It moves its owner over each `Prev`-to-`Dest` cubic path segment,
 using `IPSpeed` or the points' desired speed and path distance, then lets the
 destination `InterpolationPoint.InterpolateEnd` choose the next point or pause.
+The native moves an owner whose `bInterpolating_IgnoreRot` is set (bit `0x10`
+beside `bInterpolating`'s `0x8`) with its current `Rotation` instead of the
+path rotation (HP2 `Engine.dll` `0x10405148`). `Pawn.FollowSplinePath` sets it
+for cut-script `FollowSpline` without `align`, so `BaseCam` keeps aiming at
+its `CamTarget` while it flies a spline.
 `Pawn.StopWaiting` zeros only a receiving pawn's pending `Sleep` delay, so the
 normal state tick resumes it without discarding its retained frame or locals.
 

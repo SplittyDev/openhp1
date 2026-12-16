@@ -229,7 +229,13 @@ impl ScriptRuntime {
                 &mut owner_instance,
                 actions,
             )?;
-            if hit.fraction == 1.0 {
+            // HP2's native moves an owner flagged `bInterpolating_IgnoreRot`
+            // with its current rotation (`Engine.dll` `0x10405148`), so a
+            // cutscene camera can aim at its own target while following a path.
+            let ignore_rotation = self
+                .optional_actor_bool(owner_class, &owner_instance, "bInterpolating_IgnoreRot")?
+                .unwrap_or(false);
+            if hit.fraction == 1.0 && !ignore_rotation {
                 self.try_move_actor_rotated(
                     owner,
                     owner_class,

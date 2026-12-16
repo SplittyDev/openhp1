@@ -265,17 +265,25 @@ fn pawn_region_change_and_pain_countdown_match_engine_ordering() {
 
 #[test]
 fn interpolation_manager_moves_its_owner_while_physics_is_none() {
-    interpolation_manager_moves_its_owner(false);
+    interpolation_manager_moves_its_owner(false, false);
 }
 
 /// `AInterpolationManager::performPhysics` is a native virtual override, so
 /// HP2's script subclass `SplineManager` moves its owner the same way.
 #[test]
 fn interpolation_manager_subclass_inherits_native_physics() {
-    interpolation_manager_moves_its_owner(true);
+    interpolation_manager_moves_its_owner(true, false);
 }
 
-fn interpolation_manager_moves_its_owner(subclass: bool) {
+/// HP2's native keeps an owner's rotation while `bInterpolating_IgnoreRot` is
+/// set (`Engine.dll` `0x10405148`), as cut-script `FollowSpline` without
+/// `align` requests.
+#[test]
+fn interpolation_manager_keeps_rotation_when_ignoring_rotation() {
+    interpolation_manager_moves_its_owner(true, true);
+}
+
+fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) {
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-interpolation-manager-{}-{}",
         std::process::id(),
@@ -336,6 +344,7 @@ fn interpolation_manager_moves_its_owner(subclass: bool) {
         "bFaceMoveDirection",
         "DesiredSpeed",
         "PathDist",
+        "bInterpolating_IgnoreRot",
         "bStatic",
         "bMovable",
         "bCollideWorld",
@@ -454,6 +463,14 @@ fn interpolation_manager_moves_its_owner(subclass: bool) {
         fields["IPSpeed"].clone(),
         StoredValue::Value(Value::Float(100.0)),
     );
+    owner_instance.insert(
+        fields["Rotation"].clone(),
+        StoredValue::Value(Value::Rotator([0, 16_384, 0])),
+    );
+    owner_instance.insert(
+        fields["bInterpolating_IgnoreRot"].clone(),
+        StoredValue::Value(Value::Bool(ignore_rotation)),
+    );
     runtime.instances.insert(owner, owner_instance);
 
     let mut previous_instance = base.clone();
@@ -515,6 +532,15 @@ fn interpolation_manager_moves_its_owner(subclass: bool) {
     };
     assert!((location[0] - 50.0).abs() < 0.0001);
     assert_eq!(location[1..], [0.0, 0.0]);
+    // The path faces +X, yaw zero; an ignoring owner keeps its own yaw.
+    assert_eq!(
+        runtime.instances[&owner].get(&fields["Rotation"]),
+        Some(&StoredValue::Value(Value::Rotator(if ignore_rotation {
+            [0, 16_384, 0]
+        } else {
+            [0, 0, 0]
+        })))
+    );
     assert!(
         actions
             .iter()
