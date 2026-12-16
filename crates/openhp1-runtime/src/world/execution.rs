@@ -1434,6 +1434,16 @@ mod tests {
             ),
         );
         assert_eq!(
+            object::effective_assignment(7, "Texture", None, None, Some(&object_default), &skin),
+            (
+                true,
+                Some(ActorAction::SetTexture {
+                    actor: 7,
+                    texture: Some(runtime_object.clone()),
+                }),
+            ),
+        );
+        assert_eq!(
             object::effective_assignment(7, "SkelAnim", Some(&object_default), None, None, &skin,),
             (
                 true,

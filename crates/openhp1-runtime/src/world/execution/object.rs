@@ -866,6 +866,12 @@ fn scene_property_action(
                 skin: runtime_object_value(skin),
             }
         }
+        (name, StoredValue::Object(texture)) if name.eq_ignore_ascii_case("Texture") => {
+            ActorAction::SetTexture {
+                actor,
+                texture: runtime_object_value(texture),
+            }
+        }
         (name, StoredValue::Object(skel_anim)) if name.eq_ignore_ascii_case("SkelAnim") => {
             ActorAction::SetSkelAnim {
                 actor,

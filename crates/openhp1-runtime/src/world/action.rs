@@ -644,6 +644,11 @@ pub enum ActorAction {
         actor: usize,
         skin: Option<RuntimeObject>,
     },
+    /// `Actor.Texture` changed; sprites draw the actor's current texture.
+    SetTexture {
+        actor: usize,
+        texture: Option<RuntimeObject>,
+    },
     SetSkelAnim {
         actor: usize,
         skel_anim: Option<RuntimeObject>,
@@ -731,6 +736,7 @@ impl ActorAction {
             | Self::SetStyle { actor, .. }
             | Self::SetScaleGlow { actor, .. }
             | Self::SetSkin { actor, .. }
+            | Self::SetTexture { actor, .. }
             | Self::SetSkelAnim { actor, .. }
             | Self::SetAnimationChannels { actor, .. }
             | Self::SetAmbientGlow { actor, .. }

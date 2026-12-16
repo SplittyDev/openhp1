@@ -497,6 +497,10 @@ fn apply_actions(
                 stats.visibility += 1;
                 stats.visibility_changed += usize::from(scene.set_actor_skin(actor, skin)?);
             }
+            ActorAction::SetTexture { actor, texture } => {
+                stats.visibility += 1;
+                stats.visibility_changed += usize::from(scene.set_actor_texture(actor, texture)?);
+            }
             ActorAction::SetSkelAnim { actor, skel_anim } => {
                 stats.visibility += 1;
                 stats.visibility_changed +=

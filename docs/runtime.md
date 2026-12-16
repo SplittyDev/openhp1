@@ -294,8 +294,11 @@ the caller's identity.
 Runtime assignments to `bHidden` and `DrawType` both update scene visibility.
 Runtime assignments are compared with the previous effective value before
 scene work or capability reporting, including inherited and typed zero
-defaults. Effective `DrawType`, `Mesh`, `Style`, `Skin`, and `SkelAnim`
-changes reuse the ordinary actor assembly path. Replacement geometry is
+defaults. Effective `DrawType`, `Mesh`, `Style`, `Skin`, `Texture`, and
+`SkelAnim` changes reuse the ordinary actor assembly path. `Texture` is what a
+sprite draws, so HP2's `SpellCursor` can show its `GestureSprite`: the sprite
+spawns hidden without a texture, and `TurnOnSpellGestureFX` assigns the
+spell's gesture texture when the cursor locks on. Replacement geometry is
 appended while the previous bounded range is collapsed; the current animation
 sequence and phase survive display-only rebuilding. Hot scalar state stays
 in-place: `DrawScale` resizes mesh or sprite vertices and bounds,

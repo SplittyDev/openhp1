@@ -319,6 +319,34 @@ impl LoadedScene {
         Ok(self.rebuild_current_actor_render(actor_index)? || corona_changed)
     }
 
+    /// Applies a runtime `Actor.Texture` change. Sprites draw the actor's
+    /// current `Texture`, which is also a mesh's environment map.
+    pub fn set_actor_texture(
+        &mut self,
+        actor_index: usize,
+        texture: Option<RuntimeObject>,
+    ) -> Result<bool> {
+        self.actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?;
+        let texture = texture
+            .as_ref()
+            .map(|texture| self.resolve_runtime_object(texture))
+            .transpose()?;
+        let previous = self.actor_states[actor_index]
+            .actor
+            .texture
+            .as_ref()
+            .map(SceneObject::id);
+        let current = texture.as_ref().map(SceneObject::id);
+        if previous == current {
+            return Ok(false);
+        }
+        self.actor_states[actor_index].actor.texture = texture;
+        let corona_changed = self.refresh_actor_corona(actor_index);
+        Ok(self.rebuild_current_actor_render(actor_index)? || corona_changed)
+    }
+
     fn refresh_actor_corona(&mut self, actor_index: usize) -> bool {
         let previous = self
             .render
