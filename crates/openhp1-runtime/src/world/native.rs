@@ -614,6 +614,7 @@ impl ScriptRuntime {
                         root_bone,
                         actor: channel_actor,
                     });
+                actions.push(self.animation_channel_action(actor));
                 if let Some(sequences) = self.animation_sequences.get(&actor).cloned() {
                     self.animation_sequences.insert(channel_actor, sequences);
                     if self.animation_commands.contains_key(&channel_actor) {

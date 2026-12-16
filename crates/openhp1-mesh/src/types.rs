@@ -195,6 +195,30 @@ impl Mesh {
         animation.local_pose(skeletal, sequence, phase, extract_root_motion)
     }
 
+    /// Applies an animation channel's sequence over `pose`, the owner's
+    /// composed pose, for the bones rooted at `root_bone`.
+    pub fn apply_skeletal_channel(
+        &self,
+        animation: &SkeletalAnimation,
+        sequence: usize,
+        phase: f32,
+        root_bone: usize,
+        pose: &mut SkeletalPose,
+    ) -> Result<()> {
+        if !phase.is_finite() {
+            return Err(Error::InvalidAnimationPhase(phase));
+        }
+        let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
+        if pose.bones.len() != skeletal.bones.len() {
+            return Err(Error::InvalidIndex {
+                field: "skeletal pose bone",
+                index: pose.bones.len(),
+                length: skeletal.bones.len(),
+            });
+        }
+        animation.apply_sequence(skeletal, sequence, phase, false, Some(root_bone), pose)
+    }
+
     pub fn skeletal_pose_vertices(&self, pose: &SkeletalPose) -> Result<MeshSample> {
         let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
         if pose.bones.len() != skeletal.bones.len() {
@@ -377,6 +401,9 @@ pub(crate) struct SkeletalBone {
     pub orientation: Quat,
     pub position: Vec3,
     pub parent: usize,
+    /// Bones below this one in depth-first order, which an animation channel
+    /// rooted here drives.
+    pub descendants: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -415,6 +442,32 @@ impl SkeletalAnimation {
         phase: f32,
         extract_root_motion: bool,
     ) -> Result<SkeletalPose> {
+        let mut pose = SkeletalPose {
+            bones: mesh
+                .bones
+                .iter()
+                .map(|bone| (bone.orientation, bone.position))
+                .collect(),
+            root_motion: Vec3::ZERO,
+        };
+        self.apply_sequence(mesh, sequence, phase, extract_root_motion, None, &mut pose)?;
+        Ok(pose)
+    }
+
+    /// Samples `sequence` into `pose` for each mesh bone linked to a track.
+    /// With `channel_root`, only bones from that root through its
+    /// descendants link, as `USkeletalMesh::ApplyAnim` does for an
+    /// animation channel (HP2 `Engine.dll` `0x1042a815`); every other bone
+    /// keeps the pose already composed.
+    fn apply_sequence(
+        &self,
+        mesh: &SkeletalMesh,
+        sequence: usize,
+        phase: f32,
+        extract_root_motion: bool,
+        channel_root: Option<usize>,
+        pose: &mut SkeletalPose,
+    ) -> Result<()> {
         let sequence_index = sequence;
         let sequence = self
             .sequences
@@ -437,18 +490,31 @@ impl SkeletalAnimation {
                     move_count: self.moves.len(),
                 })?;
         let time = phase.rem_euclid(1.0) * movement.track_time;
-        let mut local = mesh
-            .bones
-            .iter()
-            .map(|bone| (bone.orientation, bone.position))
-            .collect::<Vec<_>>();
-        let mut root_motion = Vec3::ZERO;
+        let channel_bones = channel_root
+            .map(|root| {
+                mesh.bones
+                    .get(root)
+                    .map(|bone| root..=root.saturating_add(bone.descendants))
+                    .ok_or(Error::InvalidIndex {
+                        field: "animation channel root bone",
+                        index: root,
+                        length: mesh.bones.len(),
+                    })
+            })
+            .transpose()?;
+        let local = &mut pose.bones;
         // USkeletalMesh::ApplyAnim links each mesh bone to the first
         // animation reference bone below AnimTracks.Num with the same name
         // and samples AnimTracks at that index. Meshes that repeat a bone
         // name, such as a Biped end bone named after its parent, therefore
         // drive every copy from the first matching track.
         for (mesh_bone, bone) in mesh.bones.iter().enumerate() {
+            if channel_bones
+                .as_ref()
+                .is_some_and(|bones| !bones.contains(&mesh_bone))
+            {
+                continue;
+            }
             let mut link = None;
             for (track_index, track) in movement.tracks.iter().enumerate() {
                 let Some(animation_bone) = self.bones.get(track_index) else {
@@ -469,14 +535,11 @@ impl SkeletalAnimation {
             let fallback = local[mesh_bone];
             local[mesh_bone] = track.sample(time, movement.track_time, fallback);
             if extract_root_motion && mesh_bone == 0 {
-                root_motion = local[mesh_bone].1 - fallback.1;
+                pose.root_motion = local[mesh_bone].1 - fallback.1;
                 local[mesh_bone].1 = fallback.1;
             }
         }
-        Ok(SkeletalPose {
-            bones: local,
-            root_motion,
-        })
+        Ok(())
     }
 }
 
@@ -621,6 +684,7 @@ mod tests {
                 orientation: Quat::IDENTITY,
                 position: Vec3::ZERO,
                 parent: 0,
+                descendants: 0,
             }],
             influences: vec![vec![SkeletalInfluence {
                 bone: 0,
@@ -737,12 +801,14 @@ mod tests {
                     orientation: Quat::IDENTITY,
                     position: Vec3::ZERO,
                     parent: 0,
+                    descendants: 0,
                 },
                 SkeletalBone {
                     name: "MeshOnly".to_owned(),
                     orientation: Quat::IDENTITY,
                     position: Vec3::new(1.0, 2.0, 3.0),
                     parent: 0,
+                    descendants: 0,
                 },
             ],
             influences: vec![vec![SkeletalInfluence {
@@ -799,6 +865,7 @@ mod tests {
             orientation: Quat::IDENTITY,
             position,
             parent,
+            descendants: 0,
         };
         let point_on = |bone: usize| SkeletalInfluence {
             bone,
@@ -853,6 +920,71 @@ mod tests {
         assert_eq!(
             positions,
             vec![Vec3::new(0.0, 0.0, 20.0), Vec3::new(0.0, 0.0, 40.0)]
+        );
+    }
+
+    #[test]
+    fn animation_channel_drives_only_its_root_subtree() {
+        let bone = |name: &str, parent: usize, descendants: usize| SkeletalBone {
+            name: name.to_owned(),
+            orientation: Quat::IDENTITY,
+            position: Vec3::ZERO,
+            parent,
+            descendants,
+        };
+        // Root holds a two-bone branch and a sibling after it.
+        let mesh = SkeletalMesh {
+            points: Vec::new(),
+            bones: vec![
+                bone("Root", 0, 3),
+                bone("Branch", 0, 1),
+                bone("Tip", 1, 0),
+                bone("Sibling", 0, 0),
+            ],
+            influences: Vec::new(),
+            weapon_bone: None,
+            weapon_adjust: Mat4::IDENTITY,
+        };
+        let track = |position: Vec3| AnimationTrack {
+            rotations: Vec::new(),
+            positions: vec![position],
+            times: vec![0.0],
+        };
+        let animation = SkeletalAnimation {
+            sequences: vec![MeshAnimationSequence {
+                name: "Lift".to_owned(),
+                group: "None".to_owned(),
+                start_frame: 0,
+                frame_count: 1,
+                notifications: Vec::new(),
+                rate: 1.0,
+            }],
+            bones: ["Root", "Branch", "Tip", "Sibling"]
+                .map(|name| AnimationBone {
+                    name: name.to_owned(),
+                })
+                .into(),
+            moves: vec![AnimationMove {
+                track_time: 1.0,
+                tracks: (1..=4)
+                    .map(|index| track(Vec3::splat(index as f32)))
+                    .collect(),
+            }],
+        };
+        let owner = Vec3::splat(-1.0);
+        let mut pose = SkeletalPose {
+            bones: vec![(Quat::IDENTITY, owner); 4],
+            root_motion: Vec3::ZERO,
+        };
+
+        animation
+            .apply_sequence(&mesh, 0, 0.0, false, Some(1), &mut pose)
+            .unwrap();
+
+        let positions = pose.bones.iter().map(|bone| bone.1).collect::<Vec<_>>();
+        assert_eq!(
+            positions,
+            [owner, Vec3::splat(2.0), Vec3::splat(3.0), owner]
         );
     }
 }

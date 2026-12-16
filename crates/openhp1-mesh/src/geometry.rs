@@ -245,7 +245,13 @@ fn decode_skeletal_mesh(reader: &mut ObjectReader<'_>) -> Result<DecodedSkeletal
         let position = read_vec3(reader)?;
         reader.read_f32()?; // length
         read_vec3(reader)?; // size
-        reader.read_u32()?; // children
+        // The serialized child count is the bone's total descendant count:
+        // the bones below it in depth-first order.
+        let descendants = usize::try_from(reader.read_u32()?).map_err(|_| Error::InvalidIndex {
+            field: "reference skeleton descendants",
+            index: usize::MAX,
+            length: 0,
+        })?;
         let parent = usize::try_from(reader.read_u32()?).map_err(|_| Error::InvalidIndex {
             field: "reference skeleton parent",
             index: usize::MAX,
@@ -268,6 +274,7 @@ fn decode_skeletal_mesh(reader: &mut ObjectReader<'_>) -> Result<DecodedSkeletal
             orientation: orientation.normalize(),
             position,
             parent,
+            descendants,
         })
     })?;
     for (index, bone) in bones.iter().enumerate() {

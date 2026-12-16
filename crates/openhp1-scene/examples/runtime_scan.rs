@@ -505,6 +505,9 @@ fn apply_actions(
                     .set_actor_animation_sequences(actor, scene.actor_animation_sequences(actor))?;
                 runtime.set_actor_bone_names(actor, scene.actor_bone_names(actor));
             }
+            ActorAction::SetAnimationChannels { actor, channels } => {
+                scene.set_actor_animation_channels(actor, &channels)?;
+            }
             ActorAction::SetAmbientGlow {
                 actor,
                 ambient_glow,

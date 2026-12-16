@@ -648,6 +648,12 @@ pub enum ActorAction {
         actor: usize,
         skel_anim: Option<RuntimeObject>,
     },
+    /// The owner's animation channels in the order `USkeletalMesh::ApplyAnim`
+    /// layers them over the owner's pose.
+    SetAnimationChannels {
+        actor: usize,
+        channels: Vec<AnimationChannelBinding>,
+    },
     SetAmbientGlow {
         actor: usize,
         ambient_glow: u8,
@@ -687,6 +693,13 @@ pub enum ActorAction {
     },
 }
 
+/// An animation channel actor and the owner mesh bone its subtree starts at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimationChannelBinding {
+    pub actor: usize,
+    pub root_bone: usize,
+}
+
 impl ActorAction {
     pub fn actor(&self) -> usize {
         match self {
@@ -719,6 +732,7 @@ impl ActorAction {
             | Self::SetScaleGlow { actor, .. }
             | Self::SetSkin { actor, .. }
             | Self::SetSkelAnim { actor, .. }
+            | Self::SetAnimationChannels { actor, .. }
             | Self::SetAmbientGlow { actor, .. }
             | Self::SetLightBrightness { actor, .. }
             | Self::SetOpacity { actor, .. }

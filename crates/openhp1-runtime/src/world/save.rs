@@ -541,6 +541,11 @@ impl ScriptRuntime {
                 actions.push(ActorAction::DestroyActor { actor });
             }
         }
+        let mut owners = self.animation_channels.keys().copied().collect::<Vec<_>>();
+        owners.sort_unstable();
+        for owner in owners {
+            actions.push(self.animation_channel_action(owner));
+        }
         for command in &snapshot.animation_commands {
             let actor = saved_actor_target(&targets, command.actor)?;
             let class = self

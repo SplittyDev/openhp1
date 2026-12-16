@@ -86,3 +86,17 @@ OpenHP1 captures the displayed local pose when a tweened animation starts and
 blends it the same way; vertex meshes keep their vertex-space tween. Lerping
 skinned vertices instead collapses a bone that turns during the tween, such as
 HP2 Harry's head between idle and run, so it reads as flat.
+
+Animation channels layer over the owner's pose in the same `ApplyAnim`. After
+posing the owner, it applies each actor in the owner's channel array, in array
+order, to the same skeleton (HP2 `0x1042bffb..0x1042c00a`). A channel links
+only the bones from its root bone through `root + descendants`; the others
+keep their link of -1 and so the pose already composed (HP2
+`0x1042a815..0x1042a83b`). The reference skeleton's serialized child count is
+that descendant count: the number of bones below it in depth-first order, read
+at bone offset `0x38`. A channel with no sequence contributes nothing. OpenHP1
+does not yet tween a channel's subtree into a new sequence, and HP1's
+replacement of channels rooted inside a new channel's subtree is not modeled;
+channels are appended in creation order. HP2's Whomping Willow lifts its three
+roots this way through `WhompWRController` channels, as do eye blinks on HP2
+characters.

@@ -655,6 +655,12 @@ impl LoadedScene {
         if !played {
             return Ok(false);
         }
+        if let Some((_, channel)) = self.animation_channel_mut(actor_index) {
+            channel.phase = phase;
+            channel.playing = !tween_only || tween_time > 0.0;
+            channel.looping = looping;
+            return Ok(true);
+        }
         let animation = self
             .animations
             .iter_mut()
@@ -685,6 +691,10 @@ impl LoadedScene {
             frame.is_finite() && frame >= 0.0,
             "animation frame is invalid"
         );
+        if let Some((_, channel)) = self.animation_channel_mut(actor_index) {
+            channel.phase = frame;
+            return Ok(true);
+        }
         let Some(animation) = self
             .animations
             .iter_mut()
@@ -1442,6 +1452,7 @@ impl LoadedScene {
     }
 
     pub fn destroy_actor(&mut self, actor_index: usize) -> Result<bool> {
+        self.remove_animation_channel(actor_index);
         let mut changed = if let Some(particles) = self.particles.remove(&actor_index) {
             ensure!(
                 particles.vertices.start <= particles.vertices.end
@@ -1638,16 +1649,49 @@ impl LoadedScene {
         let mut changed = false;
         let mut completed = Vec::new();
         for animation in &mut self.animations {
-            if !animation.playing || animation.rate == 0.0 && animation.tween_from.is_none() {
+            let mut channels_moved = false;
+            for index in 0..animation.channels.len() {
+                let channel = &animation.channels[index];
+                let Some(sequence) = channel.sequence.filter(|_| channel.playing) else {
+                    continue;
+                };
+                if channel.rate == 0.0 {
+                    continue;
+                }
+                let frame_count = animation.sequences()[sequence].frame_count;
+                let channel = &mut animation.channels[index];
+                let (phase, finished, playing) = advance_animation(
+                    channel.phase,
+                    channel.rate,
+                    delta_time,
+                    channel.looping,
+                    frame_count,
+                );
+                channel.phase = phase;
+                channel.playing = playing;
+                channels_moved = true;
+                if finished {
+                    completed.push(channel.actor_index);
+                }
+            }
+            let owner_moves =
+                animation.playing && (animation.rate != 0.0 || animation.tween_from.is_some());
+            if !owner_moves && !channels_moved {
                 continue;
             }
             changed = true;
-            let tween = animation.tween_from.as_ref().map(|_| {
-                animation.tween_elapsed =
-                    (animation.tween_elapsed + delta_time).min(animation.tween_duration);
-                animation.tween_elapsed / animation.tween_duration
-            });
-            let finished = if tween.is_none() {
+            let tween = animation
+                .tween_from
+                .as_ref()
+                .filter(|_| owner_moves)
+                .map(|_| {
+                    animation.tween_elapsed =
+                        (animation.tween_elapsed + delta_time).min(animation.tween_duration);
+                    animation.tween_elapsed / animation.tween_duration
+                });
+            let finished = if !owner_moves {
+                false
+            } else if tween.is_none() {
                 let frame_count = animation.sequences()[animation.sequence].frame_count;
                 let (phase, finished, playing) = advance_animation(
                     animation.phase,
@@ -1673,11 +1717,13 @@ impl LoadedScene {
                     .actors
                     .get_mut(animation.actor_index)
                     .context("animation refers to a missing scene actor")?;
-                let actor_animation = actor
-                    .animation
-                    .as_mut()
-                    .context("animated scene actor has no animation state")?;
-                actor_animation.phase = animation.phase;
+                // An owner whose own sequence is idle may still be posed by
+                // its animation channels.
+                if let Some(actor_animation) = actor.animation.as_mut() {
+                    actor_animation.phase = animation.phase;
+                } else {
+                    ensure!(!owner_moves, "animated scene actor has no animation state");
+                }
                 self.hidden_actor_positions
                     .contains_key(&animation.actor_index)
             };
@@ -1901,6 +1947,70 @@ impl LoadedScene {
         )
     }
 
+    /// Replaces `owner`'s animation channels, keeping the clock of each
+    /// channel actor that stays.
+    pub fn set_actor_animation_channels(
+        &mut self,
+        owner: usize,
+        channels: &[openhp1_runtime::AnimationChannelBinding],
+    ) -> Result<bool> {
+        let Some(animation) = self
+            .animations
+            .iter_mut()
+            .find(|animation| animation.actor_index == owner)
+        else {
+            return Ok(false);
+        };
+        let mut previous = std::mem::take(&mut animation.channels);
+        for binding in channels {
+            let state = previous
+                .iter()
+                .position(|channel| channel.actor_index == binding.actor)
+                .map(|index| previous.swap_remove(index));
+            animation.channels.push(AnimationChannelState {
+                actor_index: binding.actor,
+                root_bone: binding.root_bone,
+                ..state.unwrap_or(AnimationChannelState {
+                    actor_index: binding.actor,
+                    root_bone: binding.root_bone,
+                    sequence: None,
+                    phase: 0.0,
+                    rate: 0.0,
+                    playing: false,
+                    looping: false,
+                })
+            });
+        }
+        Ok(true)
+    }
+
+    fn animation_channel_mut(
+        &mut self,
+        actor_index: usize,
+    ) -> Option<(&[MeshAnimationSequence], &mut AnimationChannelState)> {
+        self.animations.iter_mut().find_map(|animation| {
+            let sequences = animation
+                .skeletal_animation
+                .as_ref()
+                .map_or(animation.mesh.animation_sequences.as_slice(), |animation| {
+                    animation.sequences.as_slice()
+                });
+            animation
+                .channels
+                .iter_mut()
+                .find(|channel| channel.actor_index == actor_index)
+                .map(|channel| (sequences, channel))
+        })
+    }
+
+    fn remove_animation_channel(&mut self, actor_index: usize) {
+        for animation in &mut self.animations {
+            animation
+                .channels
+                .retain(|channel| channel.actor_index != actor_index);
+        }
+    }
+
     pub fn play_actor_animation(
         &mut self,
         actor_index: usize,
@@ -1950,6 +2060,14 @@ impl LoadedScene {
     }
 
     pub fn actor_animation_playing(&self, actor_index: usize) -> bool {
+        if let Some(channel) = self
+            .animations
+            .iter()
+            .flat_map(|animation| &animation.channels)
+            .find(|channel| channel.actor_index == actor_index)
+        {
+            return channel.playing && channel.rate != 0.0;
+        }
         self.animations
             .iter()
             .find(|animation| animation.actor_index == actor_index)
@@ -1959,6 +2077,10 @@ impl LoadedScene {
     }
 
     pub fn finish_actor_animation(&mut self, actor_index: usize) {
+        if let Some((_, channel)) = self.animation_channel_mut(actor_index) {
+            channel.looping = false;
+            return;
+        }
         if let Some(animation) = self
             .animations
             .iter_mut()
@@ -1979,6 +2101,29 @@ impl LoadedScene {
     ) -> Result<bool> {
         ensure!(relative_rate.is_finite(), "animation rate is not finite");
         ensure!(tween_time.is_finite(), "animation tween time is not finite");
+        if let Some((sequences, channel)) = self.animation_channel_mut(actor_index) {
+            let Some(sequence) = sequences
+                .iter()
+                .position(|sequence| sequence.name.eq_ignore_ascii_case(sequence_name))
+            else {
+                return Ok(false);
+            };
+            let source = &sequences[sequence];
+            let rate = relative_rate * source.rate / source.frame_count.max(1) as f32;
+            if !(looping
+                && channel.sequence == Some(sequence)
+                && channel.looping
+                && channel.playing
+                && channel.rate != 0.0)
+            {
+                channel.phase = 0.0;
+            }
+            channel.sequence = Some(sequence);
+            channel.rate = rate;
+            channel.playing = true;
+            channel.looping = looping;
+            return Ok(true);
+        }
         let Some(animation) = self
             .animations
             .iter_mut()
@@ -2228,6 +2373,19 @@ struct AnimatedActorMesh {
     normal_transform: Mat3,
     lighting: ActorVertexLighting,
     unlit: bool,
+    channels: Vec<AnimationChannelState>,
+}
+
+/// An animation channel layered over its owner's skeletal pose: its own
+/// sequence and clock, applied to the bones under `root_bone`.
+struct AnimationChannelState {
+    actor_index: usize,
+    root_bone: usize,
+    sequence: Option<usize>,
+    phase: f32,
+    rate: f32,
+    playing: bool,
+    looping: bool,
 }
 
 struct AnimatedWaterTexture {
@@ -2777,12 +2935,26 @@ impl AnimatedActorMesh {
             self.phase,
             self.root_motion,
         )?;
-        Ok(Some(match &self.tween_pose_from {
+        let mut pose = match &self.tween_pose_from {
             Some(from) if self.tween_duration > 0.0 => {
                 from.tween(&target, self.tween_elapsed / self.tween_duration)
             }
             _ => target,
-        }))
+        };
+        // USkeletalMesh::ApplyAnim then applies each channel in the owner's
+        // channel array to the same skeleton (HP2 `Engine.dll` `0x1042bffb`).
+        for channel in &self.channels {
+            if let Some(sequence) = channel.sequence {
+                self.mesh.apply_skeletal_channel(
+                    animation,
+                    sequence,
+                    channel.phase,
+                    channel.root_bone,
+                    &mut pose,
+                )?;
+            }
+        }
+        Ok(Some(pose))
     }
 
     fn attachment(&self) -> openhp1_mesh::Result<Option<Mat4>> {
@@ -4214,6 +4386,7 @@ fn append_actor_mesh(
             normal_transform,
             lighting: actor_lighting,
             unlit,
+            channels: Vec::new(),
         });
     }
     Ok(

@@ -416,6 +416,10 @@ pub fn apply_runtime_actions_with(
                 runtime.set_actor_bone_names(actor, scene.actor_bone_names(actor));
                 bone_positions_changed = true;
             }
+            ActorAction::SetAnimationChannels { actor, channels } => {
+                scene.set_actor_animation_channels(actor, &channels)?;
+                bone_positions_changed = true;
+            }
             ActorAction::SetAmbientGlow {
                 actor,
                 ambient_glow,

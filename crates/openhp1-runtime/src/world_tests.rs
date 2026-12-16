@@ -3803,6 +3803,14 @@ fn spawn_bytecode_uses_bsp_find_spot_before_allocating_a_handle() {
         Some(StoredValue::Object(Some(owner))) if owner == &source_object
     ));
     assert_eq!(runtime.animation_channels[&99][0].actor, channel_actor);
+    assert!(matches!(
+        actions.last(),
+        Some(ActorAction::SetAnimationChannels { actor: 99, channels })
+            if channels == &[crate::world::AnimationChannelBinding {
+                actor: channel_actor,
+                root_bone: 0,
+            }]
+    ));
     assert_eq!(
         runtime.animation_sequences[&channel_actor]["attack"].notifications,
         vec![(0.5, "AttackDamage".to_owned())]

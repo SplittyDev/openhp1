@@ -217,6 +217,23 @@ impl ScriptRuntime {
         Ok(names)
     }
 
+    /// The scene action that mirrors `owner`'s animation channel array.
+    pub(super) fn animation_channel_action(&self, owner: usize) -> ActorAction {
+        ActorAction::SetAnimationChannels {
+            actor: owner,
+            channels: self
+                .animation_channels
+                .get(&owner)
+                .into_iter()
+                .flatten()
+                .map(|channel| AnimationChannelBinding {
+                    actor: channel.actor,
+                    root_bone: channel.root_bone,
+                })
+                .collect(),
+        }
+    }
+
     pub fn set_actor_bone_names(&mut self, actor: usize, bones: impl IntoIterator<Item = String>) {
         self.actor_bone_names
             .insert(actor, bones.into_iter().collect());

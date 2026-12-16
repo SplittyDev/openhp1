@@ -367,6 +367,7 @@ mod tests {
                 orientation: Quat::IDENTITY,
                 position: Vec3::ZERO,
                 parent: 0,
+                descendants: 0,
             }],
             influences: vec![vec![SkeletalInfluence {
                 bone: 0,

@@ -30,8 +30,8 @@ mod save;
 mod state;
 
 pub use action::{
-    ActorAction, ParticleColor, ParticleEmitter, ParticleFloat, ParticleTexture, ParticleWind,
-    PlayerMusic, RuntimeObject, WeaponAttachment,
+    ActorAction, AnimationChannelBinding, ParticleColor, ParticleEmitter, ParticleFloat,
+    ParticleTexture, ParticleWind, PlayerMusic, RuntimeObject, WeaponAttachment,
 };
 pub use actor::{
     BossHealthUiState, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,

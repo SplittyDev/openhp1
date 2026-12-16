@@ -901,6 +901,10 @@ spawn lifecycle with the source actor as `Owner`, matching
 as `Hub5.fluffyHead` dereference that owner for the parent mesh and gameplay
 state. The channel retains the parent's animation sequences and notifications,
 matching the skeletal-mesh pointer copied by the native function.
+Each registered channel is mirrored to the scene as `SetAnimationChannels`
+with its actor and root bone index, after creation and after a restored save;
+animation requests addressed to a channel actor drive that channel's clock on
+the owner's mesh, and destroying the channel actor removes it.
 `PickTarget` selects visible living pawns within 2500 units using the authored
 fire direction and updates its `bestAim` and `bestDist` output parameters.
 `Object.Localize` reads case-insensitive section/key values from the package's
