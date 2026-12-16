@@ -557,6 +557,25 @@ impl LoadedScene {
         self.rebuild_actor_render(actor_index, mesh_override)
     }
 
+    /// Decodes a texture a Canvas native drew, as RGBA at its authored size.
+    /// `masked` makes palette index zero transparent.
+    pub fn canvas_texture_image(
+        &mut self,
+        texture: &RuntimeObject,
+        masked: bool,
+    ) -> Result<TextureImage> {
+        let object = self.resolve_runtime_object(texture)?;
+        let resolved = ResolvedObject {
+            package: object.package,
+            export_index: object.export_index,
+        };
+        let decoded = decode_texture(&mut self.actor_render.packages, &resolved, false)?;
+        if let Some(image) = decoded.override_image {
+            return Ok(image);
+        }
+        authored_texture_image(&decoded.texture, &decoded.palette, masked)
+    }
+
     fn resolve_runtime_object(&mut self, object: &RuntimeObject) -> Result<SceneObject> {
         let package = self
             .actor_render

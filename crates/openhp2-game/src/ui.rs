@@ -2,8 +2,9 @@ use anyhow::Result;
 use openhp1_runtime::PlayerUiState;
 use openhp1_shell::{Frontend, FrontendAction, FrontendLoad, GraphicsSettings};
 
-/// HP2's menus and HUD. None are implemented yet, so the game starts directly
-/// in its configured startup map and draws no UI of its own.
+/// HP2's menus and HUD. The HUD is HP2's own UnrealScript drawing on the
+/// viewport Canvas. No menus are implemented yet, so the game starts directly
+/// in its configured startup map.
 pub(crate) struct GameUi;
 
 impl Frontend for GameUi {
@@ -28,6 +29,16 @@ impl Frontend for GameUi {
     fn open_pause(&mut self) {}
 
     fn ui(&mut self, _context: &egui::Context) {}
+
+    fn draws_script_canvas(&self) -> bool {
+        true
+    }
+
+    /// `HPConsole.RenderUWindow` calls `SetupLanguage` once, when it first
+    /// creates its root window; it picks the HUD's `Local*Font`s.
+    fn console_root_setup(&self) -> Option<&'static str> {
+        Some("SetupLanguage")
+    }
 
     fn take_action(&mut self) -> Option<FrontendAction> {
         None

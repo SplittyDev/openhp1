@@ -49,6 +49,7 @@ use crate::{
 };
 
 mod audio_device;
+mod canvas;
 mod console;
 mod gameplay_settings;
 mod graphics_settings;
@@ -590,6 +591,7 @@ struct Graphics {
     last_save_slot: Option<u32>,
     pending_screenshots: Vec<Option<u32>>,
     cutscene_skip: CutsceneSkipState,
+    canvas: canvas::CanvasPainter,
     gameplay_settings: GameplaySettings,
     graphics_settings: GraphicsSettings,
     display_settings: DisplaySettings,
@@ -922,6 +924,7 @@ impl Graphics {
             last_save_slot: None,
             pending_screenshots: Vec::new(),
             cutscene_skip: CutsceneSkipState::Inactive,
+            canvas: canvas::CanvasPainter::default(),
             gameplay_settings,
             graphics_settings,
             display_settings,
@@ -1111,7 +1114,28 @@ impl Graphics {
             [self.config.width, self.config.height],
             self.window.scale_factor() as f32,
         );
+        let canvas_tiles = if self.game_ui.draws_script_canvas() {
+            let [width, height] = self.presentation.size();
+            self.runtime
+                .set_console_root_setup(self.game_ui.console_root_setup().map(str::to_owned));
+            match self.runtime.render_canvas(width, height) {
+                Ok((tiles, actions)) => {
+                    self.apply_actions(actions);
+                    tiles
+                }
+                Err(error) => {
+                    self.last_error = Some(format!("Canvas overlay failed: {error}"));
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
         let egui_output = egui_context.run_ui(egui_input, |ui| {
+            self.canvas.paint(ui.ctx(), &mut self.scene, &canvas_tiles);
+            if let Some(error) = self.canvas.errors.pop() {
+                self.last_error = Some(error);
+            }
             self.game_ui.ui(ui.ctx());
             self.debug_overlay(ui.ctx());
             self.debug_console.ui(ui);

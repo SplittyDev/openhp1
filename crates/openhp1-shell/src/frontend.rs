@@ -29,6 +29,20 @@ pub trait Frontend: Sized + 'static {
 
     fn ui(&mut self, context: &egui::Context);
 
+    /// Whether the game's HUD is its own UnrealScript drawing on the viewport
+    /// `Canvas`. The shell then runs the overlay pass each frame and paints
+    /// what script drew beneath [`Self::ui`].
+    fn draws_script_canvas(&self) -> bool {
+        false
+    }
+
+    /// The configured console class's function that runs when the console
+    /// first creates its UWindow root; see
+    /// `ScriptRuntime::set_console_root_setup`.
+    fn console_root_setup(&self) -> Option<&'static str> {
+        None
+    }
+
     fn take_action(&mut self) -> Option<FrontendAction>;
 
     fn set_player_state(&mut self, player: PlayerUiState);
@@ -111,6 +125,8 @@ pub(crate) trait DynFrontend {
     fn escape(&mut self) -> bool;
     fn open_pause(&mut self);
     fn ui(&mut self, context: &egui::Context);
+    fn draws_script_canvas(&self) -> bool;
+    fn console_root_setup(&self) -> Option<&'static str>;
     fn take_action(&mut self) -> Option<FrontendAction>;
     fn set_player_state(&mut self, player: PlayerUiState);
     fn set_graphics_settings(&mut self, settings: GraphicsSettings);
@@ -138,6 +154,14 @@ impl<F: Frontend> DynFrontend for F {
 
     fn ui(&mut self, context: &egui::Context) {
         Frontend::ui(self, context);
+    }
+
+    fn draws_script_canvas(&self) -> bool {
+        Frontend::draws_script_canvas(self)
+    }
+
+    fn console_root_setup(&self) -> Option<&'static str> {
+        Frontend::console_root_setup(self)
     }
 
     fn take_action(&mut self) -> Option<FrontendAction> {

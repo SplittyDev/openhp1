@@ -222,8 +222,9 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     scene.
   - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
     `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
-    `RenderHudItemManager(Canvas)` sets. The shell does not draw HP2's HUD
-    yet, so the sizes stay zero and the flight target is not finite.
+    `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay
+    pass, so there the sizes stay zero and the flight target is not finite;
+    the game shell now runs the pass each frame.
   - Brush notes ("no brush assigned", "no renderable polygons") also occur in
     HP1 maps.
 - Harry's wand and `WeaponRot` follow the native weapon frame.
@@ -248,6 +249,25 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     `X' × Z`, so the drawn frame is the native one with Y negated, and
     `WeaponRot` is measured from (X, -Y, Z). With that, the tip lands within
     a unit of the rendered wand's far end at idle and while casting.
+- HP2's HUD is its own UnrealScript. The HP2 frontend opts into the shell's
+  Canvas overlay pass (see the Canvas section of `docs/runtime.md`), which
+  calls `PlayerPawn.PostRender(Canvas)` each frame; that spawns `myHUD` and
+  runs `HPHud.PostRender`, which draws the cutscene borders and subtitles,
+  `StatusManager`'s counters, the spell selector, and the other item
+  managers. Known gaps:
+  - The console's own pass (`HPConsole.PostRender`, which runs the UWindow
+    root, menus, and level info) is not run. Its one effect the HUD depends
+    on, `SetupLanguage` filling the console's `Local*Font`s, runs once
+    against the configured console class on the first pass; the HP2 frontend
+    names that function.
+  - In the `CreateNativeFont` languages (Chinese, Japanese, Korean, Thai,
+    Greek, Russian, Czech, Polish), those fonts name Windows TrueType fonts
+    and have no glyph pages, so HUD text cannot draw there yet.
+  - `STY_Modulated` tiles are not drawn (egui cannot multiply into the
+    framebuffer), and `DrawActor`, `DrawClippedActor`, and `DrawPortal`
+    report an error.
+  - Not yet checked in a game build. Jellybean pickups were not confirmed
+    headless: the probe could not walk Harry onto a Willow bean.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD
   are a separate frontend. `openhp1-runtime` still contains HP1-specific code
   that HP2 will need its own versions of: HUD state readers in
