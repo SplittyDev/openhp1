@@ -279,6 +279,7 @@ impl<'a> Frame<'a> {
         self.instance.insert(field, value);
     }
 
+    #[cfg(test)]
     pub(crate) fn set_default(&mut self, field: i32, value: Value) {
         self.defaults.insert(field, value);
     }

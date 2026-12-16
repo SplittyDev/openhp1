@@ -1404,38 +1404,6 @@ impl ScriptRuntime {
         Ok(())
     }
 
-    pub(super) fn bind_frame_defaults(
-        &mut self,
-        class: &ResolvedObject,
-        source: &Arc<Package>,
-        bytecode: &Bytecode,
-        frame: &mut Frame<'_>,
-    ) -> DispatchResult<()> {
-        let class_id = object_id(&class.package, class.export_index);
-        if !self.class_defaults.contains_key(&class_id) {
-            self.load_class_defaults(class, 0)?;
-        }
-        for field in fields(bytecode, 0x02) {
-            let Some(id) = self.resolve_reference(source, field)? else {
-                continue;
-            };
-            let value = match self
-                .class_defaults
-                .get(&class_id)
-                .and_then(|defaults| defaults.get(&id))
-                .cloned()
-            {
-                Some(value) => self.frame_value(&value)?,
-                None => {
-                    let resolved = self.resolved_object(&id)?;
-                    self.zero_field_value(&resolved)?.unwrap_or(Value::None)
-                }
-            };
-            frame.set_default(field, value);
-        }
-        Ok(())
-    }
-
     fn function_parameters(
         &mut self,
         source: &Arc<Package>,

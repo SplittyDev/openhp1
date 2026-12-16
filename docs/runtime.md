@@ -54,7 +54,10 @@ use the same object handles as class constants.
 Signed `ObjectConst` package references are resolved relative to the function
 or state package before context operations use their runtime handles.
 `ClassContext` reads instance-variable expressions from the referenced class's
-inherited default object. Function calls through a class object execute against
+inherited default object. `default.X` on the executing object reads and writes
+the runtime class-default table through the host, so a change outlives the
+frame and is shared by every instance; HP2's `CutScript.GenerateUniqueCue`
+numbers its wait cues with `default.lastCueNum++`. Function calls through a class object execute against
 that same default object, including inherited static functions.
 `FinalFunction` bytecode executes its serialized function export directly,
 bypassing virtual and state lookup; native exports use the normal native

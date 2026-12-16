@@ -844,10 +844,13 @@ impl<'a> Frame<'a> {
                 .and_then(FrameResponse::into_value)
                 .map_err(|message| Error::Context { message })?;
             }
+            // A hosted frame writes its own class defaults through the host
+            // so `default.X` changes outlive the frame, as `GenerateUniqueCue`
+            // in HP2's `CutScript` relies on.
             Slot::Default {
                 receiver: -1,
                 field,
-            } => {
+            } if !self.hosted_instance => {
                 self.defaults.insert(field, value);
             }
             Slot::Default { receiver, field } => {
@@ -948,7 +951,7 @@ impl<'a> Frame<'a> {
             Slot::Default {
                 receiver: -1,
                 field,
-            } => self.defaults.get(field).cloned(),
+            } if !self.hosted_instance => self.defaults.get(field).cloned(),
             Slot::Default { receiver, field } => Some(
                 host(
                     FrameRequest::GetDefault {

@@ -58,6 +58,12 @@ Notable differences in the file inventory:
   sleeps. The cabinet installs them, with `System/Thumbnails`, from
   `Component_5`; an installation copied without those subdirectories still
   loads every map, but no cutscene can run.
+- A cut-script line without `*` waits: `CutScript.ParseCommand` gives it a
+  `GenerateUniqueCue` cue and `AddPendingCue`s it, and `Running.Tick` stops
+  advancing while any cue is pending. A trailing `*` (or `*Name`, which names
+  the cue for other threads' `WaitFor`) issues the command and continues.
+  `AddPendingCue` ignores a cue that already arrived, so every unique cue
+  number must differ.
 
 ## Package container
 

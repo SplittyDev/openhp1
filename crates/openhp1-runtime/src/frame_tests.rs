@@ -1493,3 +1493,41 @@ fn rotator_compound_assignment_wraps_each_component_without_normalizing() {
         Value::Rotator([-1, -2, -3])
     );
 }
+
+#[test]
+fn hosted_self_defaults_are_read_and_written_through_the_host() {
+    let mut bytes = vec![0x0f, 0x02];
+    bytes.extend(7_i32.to_le_bytes());
+    bytes.push(0x1d);
+    bytes.extend(42_i32.to_le_bytes());
+    bytes.extend([0x04, 0x02]);
+    bytes.extend(7_i32.to_le_bytes());
+    let bytecode = Bytecode {
+        version: 76,
+        raw_len: bytes.len(),
+        bytes,
+        tokens: Vec::new(),
+    };
+    let mut defaults = HashMap::new();
+    let result = Frame::new(&bytecode)
+        .execute_hosted(|request| match request {
+            FrameRequest::GetDefault {
+                receiver: -1,
+                field,
+            } => Ok(FrameResponse::Value(
+                defaults.get(&field).cloned().unwrap_or(Value::None),
+            )),
+            FrameRequest::SetDefault {
+                receiver: -1,
+                field,
+                value,
+            } => {
+                defaults.insert(field, value);
+                Ok(FrameResponse::Value(Value::None))
+            }
+            _ => unreachable!(),
+        })
+        .unwrap();
+    assert_eq!(result, Value::Int(42));
+    assert_eq!(defaults.get(&7), Some(&Value::Int(42)));
+}
