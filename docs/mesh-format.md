@@ -41,10 +41,12 @@ UE1 pawn weapons use the pawn LOD mesh's first serialized special face when
 present. Its three sampled vertices define the weapon coordinate axes and
 midpoint for the current pose. Skeletal meshes without that face use their
 serialized weapon bone and adjustment; the classic weapon mesh's local `-Z`
-length axis maps to the skeletal weapon bone's local `+X` axis. Weapon-bone
-sampling must use the same root-motion extraction mode as the rendered pawn.
-Animation transitions interpolate the previous and next local attachment
-transforms for the same duration as the visible mesh tween.
+length axis maps to the skeletal weapon bone's local `+X` axis. Native `USkeletalMesh::GetFrame` takes the weapon bone from the same bones
+`ApplyAnim` produced for skinning (HP1 `Engine.dll` `0x1041e610`, HP2
+`0x1042d040`), so the attachment is read from the displayed pose: the
+bone-by-bone tween, the root-motion extraction mode, and every layered
+animation channel. HP2's upper-body cast channel therefore raises the wand
+and `WeaponLoc` with Harry's arm.
 The weapon's `ThirdPersonScale` and mesh-to-object transform are then applied.
 The weapon actor's world location alone is not its render placement.
 

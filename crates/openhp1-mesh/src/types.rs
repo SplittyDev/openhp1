@@ -260,24 +260,23 @@ impl Mesh {
         })
     }
 
-    pub fn sample_skeletal_attachment(
-        &self,
-        animation: &SkeletalAnimation,
-        sequence: usize,
-        phase: f32,
-    ) -> Result<Option<[Vec3; 3]>> {
-        if !phase.is_finite() {
-            return Err(Error::InvalidAnimationPhase(phase));
+    /// The special-face attachment triangle of a displayed skeletal pose.
+    pub fn skeletal_pose_attachment(&self, pose: &SkeletalPose) -> Result<Option<[Vec3; 3]>> {
+        if self.attachment_vertices.is_none() {
+            return Ok(None);
         }
-        let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
-        let vertices = animation.sample(skeletal, sequence, phase)?;
+        let sample = self.skeletal_pose_vertices(pose)?;
+        self.attachment_points(&sample.positions)
+    }
+
+    fn attachment_points(&self, vertices: &[Vec3]) -> Result<Option<[Vec3; 3]>> {
         let Some(indices) = self.attachment_vertices else {
             return Ok(None);
         };
         Ok(Some([
-            checked(&vertices, indices[0], "mesh attachment vertex")?,
-            checked(&vertices, indices[1], "mesh attachment vertex")?,
-            checked(&vertices, indices[2], "mesh attachment vertex")?,
+            checked(vertices, indices[0], "mesh attachment vertex")?,
+            checked(vertices, indices[1], "mesh attachment vertex")?,
+            checked(vertices, indices[2], "mesh attachment vertex")?,
         ]))
     }
 
@@ -292,11 +291,26 @@ impl Mesh {
             return Err(Error::InvalidAnimationPhase(phase));
         }
         let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
-        let (_, _, bones) =
-            animation.sample_pose(skeletal, sequence, phase, extract_root_motion)?;
+        let pose = animation.local_pose(skeletal, sequence, phase, extract_root_motion)?;
+        self.skeletal_pose_weapon_transform(&pose)
+    }
+
+    /// The weapon-bone frame of a displayed skeletal pose. `USkeletalMesh::GetFrame`
+    /// takes it from the bones `ApplyAnim` produced, tween and channels included
+    /// (HP1 `Engine.dll` `0x1041e610`, HP2 `0x1042d040`).
+    pub fn skeletal_pose_weapon_transform(&self, pose: &SkeletalPose) -> Result<Option<Mat4>> {
+        let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
         let Some(weapon_bone) = skeletal.weapon_bone else {
             return Ok(None);
         };
+        if pose.bones.len() != skeletal.bones.len() {
+            return Err(Error::InvalidIndex {
+                field: "skeletal pose bone",
+                index: pose.bones.len(),
+                length: skeletal.bones.len(),
+            });
+        }
+        let bones = compose_bones(skeletal, pose);
         let bone = checked(&bones, weapon_bone, "weapon bone")?;
         let mirror = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
         let weapon_basis = Mat4::from_rotation_y(-std::f32::consts::FRAC_PI_2);
@@ -414,6 +428,7 @@ pub(crate) struct SkeletalInfluence {
 }
 
 impl SkeletalAnimation {
+    #[cfg(test)]
     pub(crate) fn sample(
         &self,
         mesh: &SkeletalMesh,
@@ -544,12 +559,10 @@ impl SkeletalAnimation {
 }
 
 /// Composes a local bone pose through the hierarchy and skins the mesh points.
-fn skin_pose(mesh: &SkeletalMesh, pose: &SkeletalPose) -> (Vec<Vec3>, Vec3, Vec<Mat4>) {
-    let local = &pose.bones;
-    let root_motion = pose.root_motion;
+fn compose_bones(mesh: &SkeletalMesh, pose: &SkeletalPose) -> Vec<Mat4> {
     let mut global = Vec::with_capacity(mesh.bones.len());
     for (index, bone) in mesh.bones.iter().enumerate() {
-        let (orientation, position) = local[index];
+        let (orientation, position) = pose.bones[index];
         let orientation = orientation.conjugate();
         let transform = Mat4::from_rotation_translation(orientation, position);
         global.push(if bone.parent == index {
@@ -558,6 +571,12 @@ fn skin_pose(mesh: &SkeletalMesh, pose: &SkeletalPose) -> (Vec<Vec3>, Vec3, Vec<
             global[bone.parent] * transform
         });
     }
+    global
+}
+
+fn skin_pose(mesh: &SkeletalMesh, pose: &SkeletalPose) -> (Vec<Vec3>, Vec3, Vec<Mat4>) {
+    let root_motion = pose.root_motion;
+    let global = compose_bones(mesh, pose);
 
     let mut points = mesh.points.clone();
     for (point, influences) in points.iter_mut().zip(&mesh.influences) {
@@ -985,6 +1004,59 @@ mod tests {
         assert_eq!(
             positions,
             [owner, Vec3::splat(2.0), Vec3::splat(3.0), owner]
+        );
+    }
+
+    #[test]
+    fn weapon_frame_follows_the_channel_layered_pose() {
+        let bone = |name: &str, parent: usize, descendants: usize| SkeletalBone {
+            name: name.to_owned(),
+            orientation: Quat::IDENTITY,
+            position: Vec3::ZERO,
+            parent,
+            descendants,
+        };
+        let skeletal = SkeletalMesh {
+            points: Vec::new(),
+            bones: vec![bone("Root", 0, 2), bone("Arm", 0, 1), bone("Hand", 1, 0)],
+            influences: Vec::new(),
+            weapon_bone: Some(2),
+            weapon_adjust: Mat4::IDENTITY,
+        };
+        let mesh = Mesh {
+            triangles: Vec::new(),
+            textures: Vec::new(),
+            animation_sequences: Vec::new(),
+            bounds: None,
+            frame_vertices: 0,
+            animation_frames: 0,
+            scale: Vec3::ONE,
+            origin: Vec3::ZERO,
+            rotation_origin: IVec3::ZERO,
+            default_animation: ObjectReference::None,
+            vertices: Vec::new(),
+            normals: Vec::new(),
+            face_vertices: Vec::new(),
+            attachment_vertices: None,
+            skeletal: Some(skeletal),
+        };
+        let rest = SkeletalPose {
+            bones: vec![(Quat::IDENTITY, Vec3::ZERO); 3],
+            root_motion: Vec3::ZERO,
+        };
+        let mut raised = rest.clone();
+        // An upper-body channel moves the arm; the hand inherits it.
+        raised.bones[1].1 = Vec3::new(0.0, 0.0, 10.0);
+
+        let at_rest = mesh.skeletal_pose_weapon_transform(&rest).unwrap().unwrap();
+        let lifted = mesh
+            .skeletal_pose_weapon_transform(&raised)
+            .unwrap()
+            .unwrap();
+
+        assert!(
+            (lifted.transform_point3(Vec3::ZERO) - at_rest.transform_point3(Vec3::ZERO))
+                .abs_diff_eq(Vec3::new(0.0, 0.0, 10.0), 0.0001)
         );
     }
 }

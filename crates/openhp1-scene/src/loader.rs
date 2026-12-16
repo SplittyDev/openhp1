@@ -705,7 +705,6 @@ impl LoadedScene {
         animation.phase = frame;
         animation.tween_from = None;
         animation.tween_pose_from = None;
-        animation.tween_attachment_from = None;
         animation.tween_bone_positions_from = None;
         let sample = animation.sample()?;
         animation.bone_positions = animation.bone_positions_from(&sample);
@@ -1811,7 +1810,6 @@ impl LoadedScene {
             if tween == Some(1.0) {
                 animation.tween_from = None;
                 animation.tween_pose_from = None;
-                animation.tween_attachment_from = None;
                 animation.tween_bone_positions_from = None;
             }
         }
@@ -2159,10 +2157,6 @@ impl LoadedScene {
         let source_name = source.name.clone();
         let source_rate = source.rate;
         let source_frames = source.frame_count;
-        let tween_attachment_from = (tween_time > 0.0)
-            .then(|| animation.local_attachment())
-            .transpose()?
-            .flatten();
         let tween_pose_from = (tween_time > 0.0)
             .then(|| animation.skeletal_pose())
             .transpose()?
@@ -2170,7 +2164,6 @@ impl LoadedScene {
         let tween_bone_positions_from = (tween_time > 0.0 && tween_pose_from.is_none())
             .then(|| animation.bone_positions.clone());
         animation.tween_pose_from = tween_pose_from;
-        animation.tween_attachment_from = tween_attachment_from;
         animation.tween_bone_positions_from = tween_bone_positions_from;
         // ponytail: keep the displayed render-space pose until moving actors need
         // concurrent root-motion tweening.
@@ -2325,16 +2318,6 @@ fn ortho_rotation(transform: Mat4) -> Option<[i32; 3]> {
     ])
 }
 
-fn interpolate_transform(from: Mat4, to: Mat4, amount: f32) -> Mat4 {
-    let (from_scale, from_rotation, from_translation) = from.to_scale_rotation_translation();
-    let (to_scale, to_rotation, to_translation) = to.to_scale_rotation_translation();
-    Mat4::from_scale_rotation_translation(
-        from_scale.lerp(to_scale, amount),
-        from_rotation.slerp(to_rotation, amount),
-        from_translation.lerp(to_translation, amount),
-    )
-}
-
 fn rotation_delta(origin: Vec3, old: Rotator, new: Rotator) -> Mat4 {
     Mat4::from_translation(origin)
         * rotation_matrix(new)
@@ -2363,7 +2346,6 @@ struct AnimatedActorMesh {
     root_motion_position: Vec3,
     tween_from: Option<Vec<Vec3>>,
     tween_pose_from: Option<openhp1_mesh::SkeletalPose>,
-    tween_attachment_from: Option<Mat4>,
     tween_bone_positions_from: Option<Vec<Vec3>>,
     bone_positions: Vec<Vec3>,
     tween_elapsed: f32,
@@ -2958,14 +2940,8 @@ impl AnimatedActorMesh {
     }
 
     fn attachment(&self) -> openhp1_mesh::Result<Option<Mat4>> {
-        self.local_attachment().map(|attachment| {
-            attachment.map(|target| {
-                let local = self.tween_attachment_from.map_or(target, |from| {
-                    interpolate_transform(from, target, self.tween_elapsed / self.tween_duration)
-                });
-                self.transform * local
-            })
-        })
+        self.local_attachment()
+            .map(|attachment| attachment.map(|local| self.transform * local))
     }
 
     fn bone_positions_from(&self, sample: &openhp1_mesh::MeshSample) -> Vec<Vec3> {
@@ -2983,25 +2959,19 @@ impl AnimatedActorMesh {
         }
     }
 
+    /// The weapon frame of the displayed pose: the tweened sequence sample with
+    /// its layered channels, the same bones the pawn is skinned with.
     fn local_attachment(&self) -> openhp1_mesh::Result<Option<Mat4>> {
-        let Some(animation) = &self.skeletal_animation else {
-            return Ok(None);
-        };
         if !self.mesh.has_attachment_pose() {
             return Ok(None);
         }
-        if let Some(points) =
-            self.mesh
-                .sample_skeletal_attachment(animation, self.sequence, self.phase)?
-        {
+        let Some(pose) = self.skeletal_pose()? else {
+            return Ok(None);
+        };
+        if let Some(points) = self.mesh.skeletal_pose_attachment(&pose)? {
             return Ok(triangle_attachment_transform(points));
         }
-        self.mesh.sample_skeletal_weapon_transform(
-            animation,
-            self.sequence,
-            self.phase,
-            self.root_motion,
-        )
+        self.mesh.skeletal_pose_weapon_transform(&pose)
     }
 }
 
@@ -4376,7 +4346,6 @@ fn append_actor_mesh(
             root_motion_position: Vec3::ZERO,
             tween_from: None,
             tween_pose_from: None,
-            tween_attachment_from: None,
             tween_bone_positions_from: None,
             bone_positions,
             tween_elapsed: 0.0,
@@ -8077,26 +8046,6 @@ mod tests {
         {
             assert!((actual - expected).abs() <= 1, "{actual} != {expected}");
         }
-    }
-
-    #[test]
-    fn weapon_attachment_follows_animation_tween() {
-        let from = glam::Mat4::IDENTITY;
-        let to = glam::Mat4::from_translation(glam::Vec3::X * 2.0)
-            * glam::Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let transform = super::interpolate_transform(from, to, 0.5);
-        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
-
-        assert!(
-            transform
-                .transform_point3(glam::Vec3::ZERO)
-                .abs_diff_eq(glam::Vec3::X, 0.0001)
-        );
-        assert!(
-            transform
-                .transform_vector3(glam::Vec3::X)
-                .abs_diff_eq(glam::Vec3::new(diagonal, diagonal, 0.0), 0.0001)
-        );
     }
 
     #[test]

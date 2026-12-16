@@ -262,9 +262,6 @@ impl LoadedScene {
                 animation.tween_bone_positions_from.as_deref_mut(),
                 transform,
             );
-            if let Some(attachment) = &mut animation.tween_attachment_from {
-                *attachment = transform * *attachment;
-            }
         }
         self.relight_actor_vertices_at(actor_index)?;
         Ok(true)
@@ -750,7 +747,6 @@ impl AnimationPlayback {
         // in-flight tween; retain transformed tween vertices if a shipped trace
         // ever changes display properties during a tween.
         animation.tween_from = None;
-        animation.tween_attachment_from = None;
         animation.tween_bone_positions_from = None;
         if let Some(actor) = actor {
             actor.sequence = self.sequence;
