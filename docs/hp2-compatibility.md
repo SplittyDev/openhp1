@@ -33,6 +33,23 @@ Notable differences in the file inventory:
   `.ger_utx` and `.fre_utx`.
 - Dialogue lives in per-language sound packages (`AllDialog.USA_uax`,
   `.FRE_uax`, `.SPA_uax`). Other sounds are in `HPSounds.u` and map packages.
+  `appFindPackageFile` (`Core.dll` `0x10155630`) tries `Name.<lang>_<ext>`
+  before `Name.<ext>` in each `Paths` directory, but only when the language
+  is not `int`; files suffixed for other languages are never found. Each
+  dialogue package keeps its sounds in a group named after the language
+  (`AllDialog.usa.PC_Hry_DiagonAlley_82`), while scripts request
+  `AllDialog.<id>`: `StaticLoadObject` (`0x10162040`) asks the outermost
+  package's linker for the export by name and class only
+  (`ULinkerLoad::FindExportIndex`, `0x1014b9b0`), so groups never matter.
+- The base `Component_5` `Default.ini` says `Language=int`, which has no
+  dialogue package. Each language component (`Component_7` for `usa`,
+  `Component_9` for `spa`, `Component_11` for `fre`) ships its own
+  `default.ini` with that language plus the `HpDialog`, `HpMenu`,
+  `BumpDialog`, `HPCredits`, and (for `spa`/`fre`) `Startup` text files. An
+  installation without one of them shows subtitles but plays no dialogue.
+  `Localize` (`0x10154b20`) falls back to `Package.int` for any key the
+  selected language's file lacks, which is how the language-neutral
+  `CUTSCENES/*.int` files load under `usa`.
 - Music is shipped as loose Ogg Vorbis files, not `.umx` packages. The audio
   device is `ALAudio.ALAudioSubsystem`, backed by OpenAL and the Vorbis DLLs.
 - Cutscenes are scripted in 214 per-cutscene `.int` text files under

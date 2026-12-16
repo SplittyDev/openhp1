@@ -364,6 +364,7 @@ impl PackageStore {
             scan_pattern(
                 &system_dir,
                 &pattern,
+                &language,
                 language_directory,
                 &mut paths,
                 &mut localized_paths,
@@ -486,18 +487,31 @@ impl PackageStore {
         find_music_file(self.game_root(), song)
     }
 
+    /// Reads `Package.<language>` like Core's `Localize` (HP2 `Core.dll`
+    /// `0x10154b20`): when the key is missing for a language other than
+    /// `int`, it retries the lookup in `Package.int`.
     pub fn localize(&self, package: &str, section: &str, key: &str) -> String {
-        let language_file = format!("{package}.{}", self.language);
         let selected_directory = self
             .default_ini
             .parent()
             .filter(|directory| *directory != self.system_dir);
-        selected_directory
-            .into_iter()
-            .chain(std::iter::once(self.system_dir.as_path()))
-            .find_map(|directory| find_relative_file(directory, &language_file))
-            .and_then(|path| fs::read(path).ok())
-            .and_then(|bytes| localization_value(&String::from_utf8_lossy(&bytes), section, key))
+        let lookup = |language: &str| {
+            let language_file = format!("{package}.{language}");
+            selected_directory
+                .into_iter()
+                .chain(std::iter::once(self.system_dir.as_path()))
+                .find_map(|directory| find_relative_file(directory, &language_file))
+                .and_then(|path| fs::read(path).ok())
+                .and_then(|bytes| {
+                    localization_value(&String::from_utf8_lossy(&bytes), section, key)
+                })
+        };
+        lookup(&self.language)
+            .or_else(|| {
+                (!self.language.eq_ignore_ascii_case("int"))
+                    .then(|| lookup("int"))
+                    .flatten()
+            })
             .unwrap_or_default()
     }
 
@@ -520,6 +534,45 @@ impl PackageStore {
             return Ok(Some(object));
         }
         self.find_object_matching(qualified_name, Some(class))
+    }
+
+    /// Resolves `Package[.Group...].Object` the way `UObject::StaticLoadObject`
+    /// loads it from a package file (HP2 `Core.dll` `0x10162040`): it climbs to
+    /// the outermost package and asks that package's linker for the export by
+    /// object name and class alone (`ULinkerLoad::FindExportIndex`,
+    /// `0x1014b9b0`), so any groups in the path, and the export's own groups,
+    /// are ignored. The linker's export hash chains run from the highest
+    /// export index down, so the last matching export wins. The
+    /// selected-language overlay is tried before the base package.
+    pub fn load_object(
+        &mut self,
+        qualified_name: &str,
+        class: &str,
+    ) -> ResolveResult<Option<ResolvedObject>> {
+        let mut parts = qualified_name.split('.');
+        let Some(package_name) = parts.next().filter(|part| !part.is_empty()) else {
+            return Ok(None);
+        };
+        let Some(object) = parts.next_back().filter(|part| !part.is_empty()) else {
+            return Ok(None);
+        };
+        let mut packages = Vec::with_capacity(2);
+        if let Some(package) = self.load_localized(package_name)? {
+            packages.push(package);
+        }
+        if self.paths.contains_key(&package_name.to_ascii_lowercase()) {
+            packages.push(self.load(package_name)?);
+        }
+        Ok(packages.into_iter().find_map(|package| {
+            let summary = package.summary();
+            let export_index = summary.exports.iter().rposition(|export| {
+                export_matches_ignoring_groups(summary, export, class, object)
+            })?;
+            Some(ResolvedObject {
+                package,
+                export_index,
+            })
+        }))
     }
 
     /// Resolves a package object by its case-insensitive qualified path.
@@ -856,6 +909,16 @@ fn export_matches(
     object: &str,
     groups: &[String],
 ) -> bool {
+    export_matches_ignoring_groups(summary, export, class, object)
+        && export_groups(summary, export).is_some_and(|actual| equal_names(&actual, groups))
+}
+
+fn export_matches_ignoring_groups(
+    summary: &PackageSummary,
+    export: &Export,
+    class: &str,
+    object: &str,
+) -> bool {
     summary
         .name(export.object_name)
         .eq_ignore_ascii_case(object)
@@ -863,7 +926,6 @@ fn export_matches(
             .class_name(export)
             .is_some_and(|actual| actual.eq_ignore_ascii_case(class))
             || (class.eq_ignore_ascii_case("Class") && export.class == ObjectReference::None))
-        && export_groups(summary, export).is_some_and(|actual| equal_names(&actual, groups))
 }
 
 fn export_groups(summary: &PackageSummary, export: &Export) -> Option<Vec<String>> {
@@ -1320,6 +1382,7 @@ fn rename_atomically(temporary: &Path, path: &Path) -> std::io::Result<()> {
 fn scan_pattern(
     system_dir: &Path,
     pattern: &str,
+    language: &str,
     language_directory: Option<&std::ffi::OsStr>,
     paths: &mut HashMap<String, PathBuf>,
     localized_paths: &mut HashMap<String, PathBuf>,
@@ -1328,15 +1391,22 @@ fn scan_pattern(
     let directory = pattern_path
         .parent()
         .map_or_else(|| system_dir.to_path_buf(), |path| system_dir.join(path));
-    scan_package_directory(&directory, paths)?;
+    scan_package_directory(&directory, Some(language), paths)?;
     if let Some(language_directory) = language_directory {
-        scan_package_directory(&directory.join(language_directory), localized_paths)?;
+        scan_package_directory(&directory.join(language_directory), None, localized_paths)?;
     }
     Ok(())
 }
 
+/// Registers the packages of one `Paths` directory the way `appFindPackageFile`
+/// (HP2 `Core.dll` `0x10155630`) searches it: for a language other than
+/// `int`, `Name.<language>_<ext>` is tried before `Name.<ext>`, and the first
+/// directory that has either wins. Files suffixed for other languages are
+/// never candidates. HP1's per-language overlay directories (`language` is
+/// `None`) register every package by file stem.
 fn scan_package_directory(
     directory: &Path,
+    language: Option<&str>,
     paths: &mut HashMap<String, PathBuf>,
 ) -> ResolveResult<()> {
     let entries = match fs::read_dir(directory) {
@@ -1356,10 +1426,38 @@ fn scan_package_directory(
         .map(|entry| entry.path())
         .collect();
     files.sort();
+    let mut plain = HashMap::new();
+    let mut localized = HashMap::new();
     for path in files {
-        if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
-            paths.entry(name.to_ascii_lowercase()).or_insert(path);
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let key = name.to_ascii_lowercase();
+        let suffix_language = language.and_then(|_| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .and_then(|extension| extension.split_once('_'))
+                .map(|(suffix_language, _)| suffix_language)
+        });
+        let selected = language.unwrap_or("int");
+        match suffix_language {
+            None => {
+                plain.entry(key).or_insert(path);
+            }
+            Some(suffix_language)
+                if !selected.eq_ignore_ascii_case("int")
+                    && suffix_language.eq_ignore_ascii_case(selected) =>
+            {
+                localized.entry(key).or_insert(path);
+            }
+            Some(_) => {}
         }
+    }
+    for (key, path) in plain {
+        localized.entry(key).or_insert(path);
+    }
+    for (key, path) in localized {
+        paths.entry(key).or_insert(path);
     }
     Ok(())
 }
@@ -1930,6 +2028,190 @@ mod tests {
         assert_eq!(super::find_music_file(&root, ""), None);
         assert_eq!(super::find_music_file(&root, "None"), None);
         assert_eq!(super::find_music_file(&root, "../MUSIC/Hub_Theme"), None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A version-69 package whose exports name `(object, group)`; a `None`
+    /// group is a top-level `Package` export, otherwise a `Sound` in that
+    /// group (an earlier export index).
+    fn grouped_package(exports: &[(&str, Option<usize>)]) -> Vec<u8> {
+        fn compact(value: i32) -> Vec<u8> {
+            let negative = value < 0;
+            let mut value = value.unsigned_abs();
+            let mut bytes = vec![(value as u8 & 0x3f) | if negative { 0x80 } else { 0 }];
+            value >>= 6;
+            if value != 0 {
+                bytes[0] |= 0x40;
+            }
+            while value != 0 {
+                let mut byte = value as u8 & 0x7f;
+                value >>= 7;
+                if value != 0 {
+                    byte |= 0x80;
+                }
+                bytes.push(byte);
+            }
+            bytes
+        }
+        let mut names = vec!["Core", "Engine", "Class", "Package", "Sound"];
+        names.extend(exports.iter().map(|(name, _)| *name));
+        let mut name_table = Vec::new();
+        for name in &names {
+            name_table.extend(compact(name.len() as i32 + 1));
+            name_table.extend(name.as_bytes());
+            name_table.push(0);
+            name_table.extend(0_u32.to_le_bytes());
+        }
+        let mut import_table = Vec::new();
+        for (class_package, class, object) in [(0, 2, 3), (0, 2, 4)] {
+            import_table.extend(compact(class_package));
+            import_table.extend(compact(class));
+            import_table.extend(0_i32.to_le_bytes());
+            import_table.extend(compact(object));
+        }
+        let mut export_table = Vec::new();
+        for (index, (_, group)) in exports.iter().enumerate() {
+            let (class, outer) = match group {
+                None => (-1, 0),
+                Some(group) => (-2, *group as i32 + 1),
+            };
+            export_table.extend(compact(class));
+            export_table.extend(compact(0));
+            export_table.extend(outer.to_le_bytes());
+            export_table.extend(compact(5 + index as i32));
+            export_table.extend(0_u32.to_le_bytes());
+            export_table.extend(compact(0));
+        }
+        let name_offset = 56;
+        let import_offset = name_offset + name_table.len();
+        let export_offset = import_offset + import_table.len();
+        let mut bytes = Vec::new();
+        bytes.extend(crate::PACKAGE_MAGIC.to_le_bytes());
+        bytes.extend(69_u16.to_le_bytes());
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        for value in [
+            names.len(),
+            name_offset,
+            exports.len(),
+            export_offset,
+            2,
+            import_offset,
+        ] {
+            bytes.extend((value as i32).to_le_bytes());
+        }
+        bytes.extend([0; 16]);
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(name_table);
+        bytes.extend(import_table);
+        bytes.extend(export_table);
+        bytes
+    }
+
+    #[test]
+    fn load_object_ignores_groups_and_prefers_the_last_export() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("openhp1-resolver-load-{unique}"));
+        let system = root.join("System");
+        let sounds = root.join("Sounds");
+        fs::create_dir_all(&system).unwrap();
+        fs::create_dir_all(&sounds).unwrap();
+        fs::write(
+            system.join("Default.ini"),
+            "[Engine.Engine]\nLanguage=int\n[Core.System]\nPaths=../Sounds/*.uax\n",
+        )
+        .unwrap();
+        fs::write(
+            sounds.join("Dialog.uax"),
+            grouped_package(&[
+                ("usa", None),
+                ("Line", Some(0)),
+                ("other", None),
+                ("Line", Some(2)),
+                ("Only", Some(0)),
+            ]),
+        )
+        .unwrap();
+        let mut store = super::PackageStore::scan_game_root_with_language(
+            &root,
+            &crate::GameProfile::HP2.settings(),
+            Some("int"),
+        )
+        .unwrap();
+
+        let index = |store: &mut super::PackageStore, name: &str, class: &str| {
+            store
+                .load_object(name, class)
+                .unwrap()
+                .map(|object| object.export_index)
+        };
+        assert_eq!(index(&mut store, "Dialog.Only", "Sound"), Some(4));
+        assert_eq!(index(&mut store, "Dialog.Line", "Sound"), Some(3));
+        assert_eq!(index(&mut store, "Dialog.usa.Line", "Sound"), Some(3));
+        assert_eq!(index(&mut store, "Dialog.Only", "Texture"), None);
+        assert_eq!(index(&mut store, "Missing.Only", "Sound"), None);
+        assert!(store.find_object("Dialog.Only", "Sound").unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prefers_suffixed_packages_for_the_selected_language_only() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("openhp1-resolver-suffix-{unique}"));
+        let system = root.join("System");
+        let sounds = root.join("Sounds");
+        fs::create_dir_all(&system).unwrap();
+        fs::create_dir_all(&sounds).unwrap();
+        fs::create_dir_all(system.join("usa")).unwrap();
+        let ini = |language: &str| {
+            format!("[Engine.Engine]\nLanguage={language}\n[Core.System]\nPaths=../Sounds/*.uax\n")
+        };
+        fs::write(system.join("Default.ini"), ini("int")).unwrap();
+        fs::write(system.join("usa/Default.ini"), ini("usa")).unwrap();
+        for name in [
+            "Dialog.FRE_uax",
+            "Dialog.USA_uax",
+            "Effects.uax",
+            "Effects.fre_uax",
+            "Menu.uax",
+            "Menu.USA_uax",
+        ] {
+            fs::write(sounds.join(name), crate::PACKAGE_MAGIC.to_le_bytes()).unwrap();
+        }
+        let file = |store: &super::PackageStore, name: &str| {
+            store
+                .package_path(name)
+                .and_then(std::path::Path::file_name)
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+        };
+
+        let settings = crate::GameProfile::HP2.settings();
+        let store =
+            super::PackageStore::scan_game_root_with_language(&root, &settings, Some("int"))
+                .unwrap();
+        assert_eq!(file(&store, "dialog"), None);
+        assert_eq!(file(&store, "effects").as_deref(), Some("Effects.uax"));
+        assert_eq!(file(&store, "menu").as_deref(), Some("Menu.uax"));
+
+        let store =
+            super::PackageStore::scan_game_root_with_language(&root, &settings, Some("usa"))
+                .unwrap();
+        assert_eq!(file(&store, "dialog").as_deref(), Some("Dialog.USA_uax"));
+        assert_eq!(file(&store, "effects").as_deref(), Some("Effects.uax"));
+        assert_eq!(file(&store, "menu").as_deref(), Some("Menu.USA_uax"));
+
+        fs::write(system.join("Menu.int"), "[all]\nTitle=Base\nOnly=Shared\n").unwrap();
+        fs::write(system.join("usa/Menu.usa"), "[all]\nTitle=English\n").unwrap();
+        assert_eq!(store.localize("Menu", "all", "Title"), "English");
+        assert_eq!(store.localize("Menu", "all", "Only"), "Shared");
+        assert_eq!(store.localize("Menu", "all", "Missing"), "");
         fs::remove_dir_all(root).unwrap();
     }
 

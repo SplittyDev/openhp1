@@ -890,12 +890,17 @@ matching the skeletal-mesh pointer copied by the native function.
 `PickTarget` selects visible living pawns within 2500 units using the authored
 fire direction and updates its `bestAim` and `bestDist` output parameters.
 `Object.Localize` reads case-insensitive section/key values from the package's
-English `.int` file and returns an empty string when no entry is available.
+file for the selected language, retries `Package.int` for a missing key when
+that language is not `int` (as Core's `Localize` does), and returns an empty
+string when no entry is available.
 A package name containing `\` or `/` is a path relative to the `System`
 directory, as in HP2's `Cutscenes\00001PrivetIntro`; each directory matches
 case-insensitively.
 Native class imports without serialized class exports remain opaque class
 handles so `DynamicLoadObject` can resolve qualified resources such as sounds.
+`DynamicLoadObject` follows `StaticLoadObject`: only the outermost package and
+the object name and class select the export, ignoring groups, and the
+highest matching export index wins (the linker's export hash chain order).
 `GetSoundDuration` reads embedded WAV metadata or sums MPEG Layer I and Layer
 II frames for dialogue timing without requiring audio playback. Layer I frames
 hold 384 samples and span `(12 * bitrate / rate + padding) * 4` bytes; Layer II
