@@ -606,6 +606,7 @@ impl ScriptRuntime {
             )),
             "<host-player>" => Some(host_player_id()),
             "<host-console>" => Some(host_console_id()),
+            "<host-canvas>" => Some(host_canvas_id()),
             "<host-menu-book>" => Some(host_menu_book_id()),
             "<host-quidditch-page>" => Some(host_quidditch_page_id()),
             _ => None,

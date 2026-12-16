@@ -1034,6 +1034,63 @@ The release `runtime_scan` advances both world and player scripts every frame
 after `Possess`, matching the game loop closely enough to expose player-tick
 deferrals during local corpus scans.
 
+## Canvas overlay pass
+
+A frontend whose HUD is UnrealScript (HP2) opts in with
+`Frontend::draws_script_canvas`. Each rendered frame the shell then calls
+`ScriptRuntime::render_canvas(width, height)` at the presentation size and
+paints the returned tiles with egui beneath the frontend's own UI. HP1 keeps
+its egui HUD and never runs the pass.
+
+The pass follows HP2 `Engine.dll`:
+
+- `UCanvas::Update` (`0x10391170`) runs the script `Reset` event, then sets
+  `ClipX`/`ClipY` to the frame size and `SizeX`/`SizeY` to their truncation.
+  `UCanvas::Init` only stores the viewport.
+- The viewport actor's `PostRender(Canvas)` follows. `PlayerPawn.PostRender`
+  spawns `myHUD` from `HUDType` if needed and calls `myHUD.PostRender`.
+- The Canvas is a host object (`<host-canvas>`) with a real `Engine.Canvas`
+  instance, so its script functions (`SetPos`, `Reset`, `DrawShadowText`,
+  `GetHudScaleFactor`) run normally. It is kept out of saves.
+- The HP2 menu book is owned by the frontend and is not modeled, so reads of
+  its properties return zero values: `bIsOpen` is false.
+
+Natives (`world/canvas.rs`, addresses in HP2 `Engine.dll`):
+
+- `DrawTile` (466, `0x103918b0`) draws at `Org + Cur` unless `Style` is
+  `STY_None`, then always advances `CurX += XL + SpaceX` and sets
+  `CurYL = max(CurYL, YL)` (no `SpaceY`). A missing texture returns first.
+- `UCanvas::DrawTile` (`0x1038f810`) rejects tiles with `XL` or `YL` ≤ 0 or
+  outside the frame, and crops the rest to the frame (not to `ClipX`),
+  scaling the UVs.
+- `DrawTileClipped` (468, `0x103921d0`) crops to `[0, Clip]` in cursor space,
+  scaling UVs, and moves a negative cursor to zero.
+- Flags: `STY_Translucent` → `PF_Translucent`, `STY_Modulated` →
+  `PF_Modulated`; tiles add `PF_TwoSided`, `PF_NoSmooth` for `bNoSmooth`,
+  and the texture's own `PF_Masked` (`STY_Masked` adds nothing). Glyphs use
+  `PF_Masked | PF_NoSmooth | 0x01000000`, and `STY_None` text is
+  `PF_Invisible`. Only `DrawColor`'s RGB is used; text passes alpha 0.
+- `DrawText` (465, `0x10391590`; HP2 adds `numChars` and an unread
+  `bCursor`) calls `WrappedPrint`, then `CurX += XL`, raises `CurYL`, and
+  with `CR` (default true) `CurY += CurYL; CurX = 0; CurYL = 0`.
+  `WrappedPrint` has already moved `CurY` down by every line it printed, so
+  a `CR` draw moves down twice.
+- `WrappedPrint` (`0x1038fe30`): glyph `c` is page `c / CharactersPerPage`,
+  index `c % CharactersPerPage`; a zero-width lowercase letter retries as
+  uppercase. Each glyph advances `trunc(USize + SpaceX)`; the line height is
+  the largest `trunc(SpaceY) + VSize`. Lines break before the glyph that
+  passes `ClipX`, at the last word boundary, or mid-word when the first word
+  does not fit. Uncentred lines start at `trunc(CurX)` and their width
+  includes it; `bCenter` centres on `CurX`. Text after the first `'\n'` is
+  neither drawn nor measured. Glyphs sample from `max(StartV - 1, 0)`.
+  Outside `INT`, `BigFont` and `LargeFont` text uses `MedFont`.
+- `DrawTextClipped` (469, `0x10392630`) prints one line at the truncated
+  cursor, cropping each glyph texel for texel to `[0, Clip]`, handles `&`
+  hot keys, and does not move the cursor.
+- `StrLen` (464) and `TextSize` (470) measure with `WrappedPrint` without
+  drawing. `StrLen` wraps at `ClipX`; `TextSize` sets `ClipX` to 32767. Both
+  leave `CurX`/`CurY` (and `TextSize` `ClipX`) truncated.
+
 ## Console commands and saved games
 
 The shipped Engine metadata declares `Actor.ConsoleCommand(string)` and

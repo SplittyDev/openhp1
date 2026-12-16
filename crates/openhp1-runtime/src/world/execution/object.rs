@@ -387,6 +387,19 @@ impl ScriptRuntime {
         {
             return self.object_handle(host_menu_book_id()).map(Value::Object);
         }
+        if context_object.as_ref() == Some(&host_canvas_id()) {
+            let value = self
+                .host_canvas
+                .as_ref()
+                .and_then(|(_, instance)| instance.get(&field).cloned());
+            return match value {
+                Some(value) => self.frame_value(&value),
+                None => {
+                    let field = self.resolved_object(&field)?;
+                    Ok(self.zero_field_value(&field)?.unwrap_or(Value::None))
+                }
+            };
+        }
         if context_object.as_ref() == Some(&host_console_id()) {
             return match self
                 .host_console_instance
@@ -406,6 +419,12 @@ impl ScriptRuntime {
             return self
                 .object_handle(host_quidditch_page_id())
                 .map(Value::Object);
+        }
+        if context_object.as_ref() == Some(&host_menu_book_id()) {
+            // The frontend owns the menu book and keeps none of its script
+            // state here, so it reads as a closed book: `bIsOpen` is false.
+            let field = self.resolved_object(&field)?;
+            return Ok(self.zero_field_value(&field)?.unwrap_or(Value::None));
         }
         let Some(actor) = actor else {
             let Some(context_object) = context_object.as_ref() else {
@@ -628,6 +647,16 @@ impl ScriptRuntime {
             if object == host_console_id() {
                 self.host_console_instance
                     .insert(field_name.to_ascii_lowercase(), value);
+                return Ok(());
+            }
+            if object == host_canvas_id() {
+                let (_, instance) =
+                    self.host_canvas
+                        .as_mut()
+                        .ok_or_else(|| DispatchError::UnresolvedObject {
+                            message: "the Canvas is used outside an overlay pass".to_owned(),
+                        })?;
+                instance.insert(field, value);
                 return Ok(());
             }
             let Some(actor) = self.object_actors.get(&object).copied() else {

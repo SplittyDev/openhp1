@@ -20,6 +20,7 @@ use crate::{
 
 mod action;
 mod actor;
+mod canvas;
 mod error;
 mod execution;
 mod instance;
@@ -37,6 +38,7 @@ pub use actor::{
     BossHealthUiState, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,
     PlayerTravelState, PlayerUiState,
 };
+pub use canvas::CanvasTile;
 pub use error::{DispatchError, DispatchResult};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -231,6 +233,19 @@ pub struct ScriptRuntime {
     instances: HashMap<usize, InstanceState>,
     object_instances: HashMap<ObjectId, (ObjectId, InstanceState)>,
     host_console_instance: HashMap<String, StoredValue>,
+    /// The viewport's `Canvas`: its `Engine.Canvas` class and instance. It is
+    /// rebuilt for each frame's overlay pass and never saved.
+    host_canvas: Option<(ObjectId, InstanceState)>,
+    /// Tiles the Canvas natives drew during the current overlay pass.
+    canvas_output: canvas::CanvasOutput,
+    /// Decoded `Font` objects with their page textures resolved.
+    canvas_fonts: HashMap<ObjectId, Option<Arc<canvas::CanvasFont>>>,
+    /// `PolyFlags` of textures drawn on the Canvas.
+    canvas_texture_flags: HashMap<ObjectId, u32>,
+    /// The console function that runs when its UWindow root is first created,
+    /// and whether it has run.
+    console_root_setup: Option<String>,
+    console_root_created: bool,
     class_defaults: HashMap<ObjectId, InstanceState>,
     class_relations: HashMap<(ObjectId, ObjectId), bool>,
     fields: HashMap<(ObjectId, String), Option<ObjectId>>,
@@ -486,6 +501,13 @@ fn host_player_id() -> ObjectId {
 fn host_console_id() -> ObjectId {
     ObjectId {
         package: Arc::from("<host-console>"),
+        export_index: 0,
+    }
+}
+
+fn host_canvas_id() -> ObjectId {
+    ObjectId {
+        package: Arc::from("<host-canvas>"),
         export_index: 0,
     }
 }

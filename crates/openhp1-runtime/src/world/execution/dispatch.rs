@@ -129,6 +129,10 @@ impl ScriptRuntime {
         actions: &mut Vec<ActorAction>,
         depth: usize,
     ) -> DispatchResult<CallOutput> {
+        if canvas::is_canvas_native(index) {
+            let (value, outputs) = self.canvas_native(index, actor_class, arguments, instance)?;
+            return Ok(CallOutput { value, outputs });
+        }
         if index == TRACE {
             return self
                 .trace_native(actor, actor_class, arguments, instance)
@@ -440,6 +444,28 @@ impl ScriptRuntime {
             );
         }
         let object = self.object_for_handle(receiver)?;
+        if object == host_canvas_id() {
+            let (class_id, mut instance) =
+                self.host_canvas
+                    .take()
+                    .ok_or_else(|| DispatchError::UnresolvedObject {
+                        message: "the Canvas is used outside an overlay pass".to_owned(),
+                    })?;
+            let result = self.resolved_object(&class_id).and_then(|class| {
+                self.dispatch_call(
+                    current_actor,
+                    &class,
+                    source,
+                    call,
+                    arguments,
+                    &mut instance,
+                    actions,
+                    depth,
+                )
+            });
+            self.host_canvas = Some((class_id, instance));
+            return result;
+        }
         if object == host_console_id() || object == host_menu_book_id() {
             let name = match call {
                 FunctionCall::Virtual(name) | FunctionCall::Global(name) => usize::try_from(name)
