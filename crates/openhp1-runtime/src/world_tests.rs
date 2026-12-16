@@ -120,6 +120,16 @@ fn synthetic_runtime_package() -> Vec<u8> {
     synthetic_runtime_package_for("PlayerPawn")
 }
 
+/// Records that a synthetic class declares none of the actor references that
+/// `AActor::Tick` follows before ticking the actor itself.
+fn seed_without_tick_dependencies(runtime: &mut ScriptRuntime, class: &ObjectId) {
+    for name in ["owner", "tickparent", "tickparent2"] {
+        runtime
+            .fields
+            .insert((class.clone(), name.to_owned()), None);
+    }
+}
+
 fn synthetic_class_script(export_index: usize) -> Arc<ScriptExport> {
     Arc::new(ScriptExport {
         export_index,
@@ -3874,6 +3884,7 @@ fn looping_timer_catches_up_through_bytecode_and_honors_callback_mutation() {
     let level = 0;
     let actor = 1;
     let actor_object = runtime_actor_id(1_000);
+    seed_without_tick_dependencies(&mut runtime, &class_id);
     runtime.actor_classes.insert(level, class_id.clone());
     runtime.actor_classes.insert(actor, class_id.clone());
     runtime.actor_objects.insert(actor, actor_object.clone());
@@ -4128,6 +4139,7 @@ fn outer_tick_dispatches_view_flash_once_but_physics_steps_do_not() {
     let level = 0;
     let player = 1;
     let player_object = runtime_actor_id(1_000);
+    seed_without_tick_dependencies(&mut runtime, &class_id);
     runtime.actor_classes.insert(level, class_id.clone());
     runtime.actor_classes.insert(player, class_id.clone());
     runtime.actor_objects.insert(player, player_object.clone());
@@ -4214,6 +4226,137 @@ fn outer_tick_dispatches_view_flash_once_but_physics_steps_do_not() {
     runtime.player_actor = None;
     runtime.tick(0.05).unwrap();
     assert!(calls.borrow().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn actors_tick_after_their_tick_parents_and_owner() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-tick-parents-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .class_defaults
+        .insert(class_id.clone(), InstanceState::default());
+    runtime
+        .scripts
+        .insert(object_id(&package, 7), named_native_script(7));
+    runtime
+        .scripts
+        .insert(object_id(&package, 8), console_event_script(8, 8, "TICK"));
+
+    let fields = [
+        "TimeSeconds",
+        "TimeDilation",
+        "Physics",
+        "Owner",
+        "TickParent",
+        "TickParent2",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| (name, runtime_actor_id(100 + index)))
+    .collect::<HashMap<_, _>>();
+    for (name, field) in &fields {
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(field.clone()),
+        );
+    }
+    runtime
+        .fields
+        .insert((class_id.clone(), "lifespan".to_owned()), None);
+
+    let level = 0;
+    runtime.actor_classes.insert(level, class_id.clone());
+    runtime.level_info = Some(level);
+    runtime.instances.insert(
+        level,
+        [
+            (
+                fields["TimeSeconds"].clone(),
+                StoredValue::Value(Value::Float(0.0)),
+            ),
+            (
+                fields["TimeDilation"].clone(),
+                StoredValue::Value(Value::Float(1.0)),
+            ),
+            (
+                fields["Physics"].clone(),
+                StoredValue::Value(Value::Byte(0)),
+            ),
+            (fields["Owner"].clone(), StoredValue::Object(None)),
+            (fields["TickParent"].clone(), StoredValue::Object(None)),
+            (fields["TickParent2"].clone(), StoredValue::Object(None)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    // Actor 1 is owned by 2. Actor 3 is owned by 4, which names 3 as its
+    // `TickParent`, so 3 must not wait for its owner. Actor 5's
+    // `TickParent2` is 6.
+    let links = [
+        (1, Some(2), None, None),
+        (2, None, None, None),
+        (3, Some(4), None, None),
+        (4, None, Some(3), None),
+        (5, None, None, Some(6)),
+        (6, None, None, None),
+    ];
+    let object = |actor: usize| runtime_actor_id(1_000 + actor);
+    for (actor, owner, tick_parent, tick_parent2) in links {
+        runtime.actor_classes.insert(actor, class_id.clone());
+        runtime.actor_objects.insert(actor, object(actor));
+        runtime.object_actors.insert(object(actor), actor);
+        runtime.tick_functions.insert(
+            actor,
+            ResolvedObject {
+                package: Arc::clone(&package),
+                export_index: 8,
+            },
+        );
+        let reference = |actor: Option<usize>| StoredValue::Object(actor.map(object));
+        runtime.instances.insert(
+            actor,
+            [
+                (
+                    fields["Physics"].clone(),
+                    StoredValue::Value(Value::Byte(0)),
+                ),
+                (fields["Owner"].clone(), reference(owner)),
+                (fields["TickParent"].clone(), reference(tick_parent)),
+                (fields["TickParent2"].clone(), reference(tick_parent2)),
+            ]
+            .into_iter()
+            .collect(),
+        );
+    }
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    runtime.set_console_command_host(RecordingConsole {
+        calls: Rc::clone(&calls),
+    });
+
+    runtime.tick(0.05).unwrap();
+    let order = calls
+        .borrow()
+        .iter()
+        .map(|(actor, _, _)| *actor)
+        .collect::<Vec<_>>();
+    assert_eq!(order, [2, 1, 3, 4, 6, 5]);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -6753,6 +6896,7 @@ fn startup_resets_level_time_before_automatic_physics_and_later_actor_tick() {
     let level = 0;
     let actor = 1;
     let later_actor = 2;
+    seed_without_tick_dependencies(&mut runtime, &class_id);
     runtime.actor_classes.insert(level, class_id.clone());
     runtime.actor_classes.insert(actor, class_id.clone());
     runtime.actor_classes.insert(later_actor, class_id);
@@ -9403,6 +9547,7 @@ fn latent_movement_matches_retail_acceleration_direction_and_cleanup() {
         (caller, caller_object),
         (receiver, receiver_object.clone()),
     ] {
+        seed_without_tick_dependencies(&mut runtime, &class_id);
         runtime.actor_classes.insert(actor, class_id.clone());
         runtime.actor_objects.insert(actor, object.clone());
         runtime.object_actors.insert(object, actor);
@@ -10765,6 +10910,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         runtime
             .fields
             .insert((class.clone(), "mainscale".to_owned()), None);
+        seed_without_tick_dependencies(&mut runtime, class);
         runtime
             .fields
             .insert((class.clone(), "standingcount".to_owned()), None);

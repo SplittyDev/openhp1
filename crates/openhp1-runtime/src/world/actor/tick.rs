@@ -22,25 +22,18 @@ impl ScriptRuntime {
         self.tick_animation_properties(delta_time, &mut actions);
         let mut actors = self.actor_classes.keys().copied().collect::<Vec<_>>();
         actors.sort_unstable();
-        let player = self.player_actor;
+        let mut pending = actors.iter().copied().collect::<HashSet<_>>();
         let mut player_ticked = false;
         for actor in actors {
-            if self.destroyed.contains(&actor) {
-                continue;
-            }
-            if player == Some(actor) {
-                self.tick_player_events(delta_time, &mut actions)?;
-                player_ticked = true;
-            } else {
-                self.tick_actor_event(actor, delta_time, &mut actions)?;
-            }
-            self.tick_actor_state(actor, delta_time, &mut actions)?;
-            self.tick_actor_timer(actor, delta_time, &mut actions)?;
-            self.tick_actor_lifespan(actor, delta_time, &mut actions)?;
-            self.tick_actor_physics_by_id(actor, delta_time, &mut actions)?;
-            self.tick_pawn_pain(actor, delta_time, &mut actions)?;
+            self.tick_actor_after_parents(
+                actor,
+                &mut pending,
+                &mut player_ticked,
+                delta_time,
+                &mut actions,
+            )?;
         }
-        if player.is_some() && !player_ticked {
+        if self.player_actor.is_some() && !player_ticked {
             self.tick_player_events(delta_time, &mut actions)?;
         }
         // Actors spawned during this tick were not in the stable actor snapshot above.
@@ -49,6 +42,75 @@ impl ScriptRuntime {
             actions.extend(self.dispatch_player_event("ViewFlash", &[Value::Float(delta_time)])?);
         }
         Ok(actions)
+    }
+
+    /// Ticks `actor` once this frame, after the actors it depends on.
+    ///
+    /// `AActor::Tick` first calls `Tick` on the actor's `TickParent` and
+    /// `TickParent2`, then on its `Owner` unless that owner names this actor as
+    /// one of its own tick parents (HP2 `Engine.dll` `0x103c0e3a`; HP1 ticks
+    /// only the `Owner`). Only then does it test and set the per-frame ticked
+    /// bit and run the actor's own tick, so a spline manager moves its owner
+    /// and a cut scene repositions a camera before that camera aims.
+    fn tick_actor_after_parents(
+        &mut self,
+        actor: usize,
+        pending: &mut HashSet<usize>,
+        player_ticked: &mut bool,
+        delta_time: f32,
+        actions: &mut Vec<ActorAction>,
+    ) -> DispatchResult<()> {
+        if !pending.remove(&actor) || self.destroyed.contains(&actor) {
+            return Ok(());
+        }
+        let tick_parent = self.tick_dependency(actor, "TickParent")?;
+        let tick_parent2 = self.tick_dependency(actor, "TickParent2")?;
+        for parent in [tick_parent, tick_parent2].into_iter().flatten() {
+            self.tick_actor_after_parents(parent, pending, player_ticked, delta_time, actions)?;
+        }
+        if let Some(owner) = self.tick_dependency(actor, "Owner")? {
+            let owner_parents = [
+                self.tick_dependency(owner, "TickParent")?,
+                self.tick_dependency(owner, "TickParent2")?,
+            ];
+            if !owner_parents.contains(&Some(actor)) {
+                self.tick_actor_after_parents(owner, pending, player_ticked, delta_time, actions)?;
+            }
+        }
+        if self.destroyed.contains(&actor) {
+            return Ok(());
+        }
+        if self.player_actor == Some(actor) {
+            self.tick_player_events(delta_time, actions)?;
+            *player_ticked = true;
+        } else {
+            self.tick_actor_event(actor, delta_time, actions)?;
+        }
+        self.tick_actor_state(actor, delta_time, actions)?;
+        self.tick_actor_timer(actor, delta_time, actions)?;
+        self.tick_actor_lifespan(actor, delta_time, actions)?;
+        self.tick_actor_physics_by_id(actor, delta_time, actions)?;
+        self.tick_pawn_pain(actor, delta_time, actions)
+    }
+
+    /// Reads an actor reference that `AActor::Tick` follows before ticking
+    /// `actor`. Classes without the property, such as HP1's actors without
+    /// `TickParent`, have no such dependency.
+    fn tick_dependency(&mut self, actor: usize, name: &str) -> DispatchResult<Option<usize>> {
+        let Some(class) = self.actor_classes.get(&actor).cloned() else {
+            return Ok(None);
+        };
+        let class = self.resolved_object(&class)?;
+        let Some(instance) = self.instances.get(&actor).cloned() else {
+            return Ok(None);
+        };
+        match self.instance_property(&class, &instance, name)? {
+            Some(StoredValue::Object(Some(object))) => Ok(self.object_actors.get(&object).copied()),
+            Some(StoredValue::Object(None)) | None => Ok(None),
+            Some(value) => Err(DispatchError::UnresolvedObject {
+                message: format!("actor property {name} is {value:?}"),
+            }),
+        }
     }
 
     fn tick_pawn_pain(

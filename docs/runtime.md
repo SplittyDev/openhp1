@@ -131,6 +131,15 @@ beside `bInterpolating`'s `0x8`) with its current `Rotation` instead of the
 path rotation (HP2 `Engine.dll` `0x10405148`). `Pawn.FollowSplinePath` sets it
 for cut-script `FollowSpline` without `align`, so `BaseCam` keeps aiming at
 its `CamTarget` while it flies a spline.
+Actors tick in level order, but `AActor::Tick` first ticks the actor's
+`TickParent` and `TickParent2`, then its `Owner` unless that owner names the
+actor as one of its own tick parents (HP2 `Engine.dll` `0x103c0e3a`; HP1 has
+only the `Owner` step). The per-frame ticked bit is tested only afterwards, so
+every actor still ticks once. `InterpolationManager.PostBeginPlay` makes the
+manager its owner's `TickParent`, and `Actor`'s declaration notes that a
+captured camera sets its `TickParent2` to the cut scene. A cut script that starts `FollowSplinePath` on the camera therefore
+runs before the camera re-aims at its target. Ticking the camera first showed
+the spline's start direction from `InstantMove` for one frame.
 `Pawn.StopWaiting` zeros only a receiving pawn's pending `Sleep` delay, so the
 normal state tick resumes it without discarding its retained frame or locals.
 
