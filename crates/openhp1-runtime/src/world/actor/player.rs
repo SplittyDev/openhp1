@@ -1335,6 +1335,45 @@ impl ScriptRuntime {
         self.keys_down[usize::from(key).min(INPUT_KEY_COUNT - 1)]
     }
 
+    /// Sets the player's `Button` input bytes: 1 for each named button a
+    /// held key's binding sets, 0 for the others, as `UInput` executes the
+    /// `Button` command. Buttons the player class does not declare as byte
+    /// properties are ignored. Call before [`Self::set_player_input`], whose
+    /// explicit fields take precedence.
+    pub fn set_input_buttons(&mut self, buttons: &[(String, bool)]) -> DispatchResult<()> {
+        let Some(actor) = self.player_actor else {
+            return Ok(());
+        };
+        let class = self
+            .actor_classes
+            .get(&actor)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor })?;
+        let class = self.resolved_object(&class)?;
+        let mut fields = Vec::new();
+        for (name, down) in buttons {
+            let Some(field) = self.find_property(&class, name, 0)? else {
+                continue;
+            };
+            let property = self.resolved_object(&field)?;
+            let summary = property.package.summary();
+            let is_byte = summary
+                .object_name(summary.exports[property.export_index].class)
+                .is_some_and(|class| class.eq_ignore_ascii_case("ByteProperty"));
+            if is_byte {
+                fields.push((field, *down));
+            }
+        }
+        let instance = self
+            .instances
+            .get_mut(&actor)
+            .ok_or(DispatchError::ActiveActorContext { actor })?;
+        for (field, down) in fields {
+            instance.insert(field, StoredValue::Value(Value::Byte(u8::from(down))));
+        }
+        Ok(())
+    }
+
     pub fn set_player_input(&mut self, input: PlayerInput) -> DispatchResult<()> {
         if ![
             input.base_x,

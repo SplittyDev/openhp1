@@ -19,6 +19,7 @@ impl ScriptRuntime {
         self.tick_sound_channels(delta_time);
         self.tick_level_time(delta_time)?;
         let mut actions = Vec::new();
+        self.tick_script_console(&mut actions)?;
         self.tick_animation_properties(delta_time, &mut actions);
         let mut actors = self.actor_classes.keys().copied().collect::<Vec<_>>();
         actors.sort_unstable();

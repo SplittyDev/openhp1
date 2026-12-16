@@ -3,7 +3,7 @@ use std::{any::Any, path::Path};
 use anyhow::Result;
 use openhp1_audio::AudioClip;
 use openhp1_package::GameSettings;
-use openhp1_runtime::{ActorAction, PlayerUiState, Value};
+use openhp1_runtime::{ActorAction, PlayerUiState, ScriptConsole, Value};
 
 use crate::{GameplaySettings, GraphicsSettings};
 
@@ -36,10 +36,10 @@ pub trait Frontend: Sized + 'static {
         false
     }
 
-    /// The configured console class's function that runs when the console
-    /// first creates its UWindow root; see
-    /// `ScriptRuntime::set_console_root_setup`.
-    fn console_root_setup(&self) -> Option<&'static str> {
+    /// Whether the configured console class's script runs, and the
+    /// functions that stand in for its UWindow half; see
+    /// `ScriptRuntime::set_script_console`.
+    fn script_console(&self) -> Option<ScriptConsole> {
         None
     }
 
@@ -126,7 +126,7 @@ pub(crate) trait DynFrontend {
     fn open_pause(&mut self);
     fn ui(&mut self, context: &egui::Context);
     fn draws_script_canvas(&self) -> bool;
-    fn console_root_setup(&self) -> Option<&'static str>;
+    fn script_console(&self) -> Option<ScriptConsole>;
     fn take_action(&mut self) -> Option<FrontendAction>;
     fn set_player_state(&mut self, player: PlayerUiState);
     fn set_graphics_settings(&mut self, settings: GraphicsSettings);
@@ -160,8 +160,8 @@ impl<F: Frontend> DynFrontend for F {
         Frontend::draws_script_canvas(self)
     }
 
-    fn console_root_setup(&self) -> Option<&'static str> {
-        Frontend::console_root_setup(self)
+    fn script_console(&self) -> Option<ScriptConsole> {
+        Frontend::script_console(self)
     }
 
     fn take_action(&mut self) -> Option<FrontendAction> {

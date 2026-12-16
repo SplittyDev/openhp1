@@ -1,5 +1,5 @@
-//! Movement axes for held keys, resolved from the active `[Engine.Input]`
-//! bindings the way UE1's `UInput` executes them.
+//! Movement axes and input buttons for held keys, resolved from the active
+//! `[Engine.Input]` bindings the way UE1's `UInput` executes them.
 
 use winit::keyboard::KeyCode;
 
@@ -127,6 +127,145 @@ impl KeyAxes {
     }
 }
 
+/// Keyboard keys by their `[Engine.Input]` names (`EInputKey` without the
+/// `IK_` prefix). Left and right modifiers both report the generic key.
+const KEYBOARD_KEYS: [(KeyCode, &str); 58] = [
+    (KeyCode::Enter, "Enter"),
+    (KeyCode::NumpadEnter, "Enter"),
+    (KeyCode::Tab, "Tab"),
+    (KeyCode::Space, "Space"),
+    (KeyCode::Backspace, "Backspace"),
+    (KeyCode::ShiftLeft, "Shift"),
+    (KeyCode::ShiftRight, "Shift"),
+    (KeyCode::ControlLeft, "Ctrl"),
+    (KeyCode::ControlRight, "Ctrl"),
+    (KeyCode::AltLeft, "Alt"),
+    (KeyCode::AltRight, "Alt"),
+    (KeyCode::ArrowUp, "Up"),
+    (KeyCode::ArrowDown, "Down"),
+    (KeyCode::ArrowLeft, "Left"),
+    (KeyCode::ArrowRight, "Right"),
+    (KeyCode::Slash, "Slash"),
+    (KeyCode::Digit0, "0"),
+    (KeyCode::Digit1, "1"),
+    (KeyCode::Digit2, "2"),
+    (KeyCode::Digit3, "3"),
+    (KeyCode::Digit4, "4"),
+    (KeyCode::Digit5, "5"),
+    (KeyCode::Digit6, "6"),
+    (KeyCode::Digit7, "7"),
+    (KeyCode::Digit8, "8"),
+    (KeyCode::Digit9, "9"),
+    (KeyCode::KeyA, "A"),
+    (KeyCode::KeyB, "B"),
+    (KeyCode::KeyC, "C"),
+    (KeyCode::KeyD, "D"),
+    (KeyCode::KeyE, "E"),
+    (KeyCode::KeyF, "F"),
+    (KeyCode::KeyG, "G"),
+    (KeyCode::KeyH, "H"),
+    (KeyCode::KeyI, "I"),
+    (KeyCode::KeyJ, "J"),
+    (KeyCode::KeyK, "K"),
+    (KeyCode::KeyL, "L"),
+    (KeyCode::KeyM, "M"),
+    (KeyCode::KeyN, "N"),
+    (KeyCode::KeyO, "O"),
+    (KeyCode::KeyP, "P"),
+    (KeyCode::KeyQ, "Q"),
+    (KeyCode::KeyR, "R"),
+    (KeyCode::KeyS, "S"),
+    (KeyCode::KeyT, "T"),
+    (KeyCode::KeyU, "U"),
+    (KeyCode::KeyV, "V"),
+    (KeyCode::KeyW, "W"),
+    (KeyCode::KeyX, "X"),
+    (KeyCode::KeyY, "Y"),
+    (KeyCode::KeyZ, "Z"),
+    (KeyCode::F1, "F1"),
+    (KeyCode::F2, "F2"),
+    (KeyCode::F3, "F3"),
+    (KeyCode::F4, "F4"),
+    (KeyCode::F5, "F5"),
+    (KeyCode::F6, "F6"),
+];
+
+/// The `Button` commands bound to keyboard keys. `UInput` sets a button's
+/// byte while a key that names it, directly or through an alias, is held.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct KeyButtons {
+    keys: Vec<(KeyCode, Vec<String>)>,
+    names: Vec<String>,
+}
+
+impl KeyButtons {
+    pub(super) fn from_config(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let aliases = (0..ALIAS_COUNT)
+            .filter_map(|index| lookup(&format!("Aliases[{index}]")))
+            .filter_map(|value| parse_alias(&value))
+            .collect::<Vec<_>>();
+        let keys = KEYBOARD_KEYS
+            .iter()
+            .filter_map(|&(key, name)| {
+                let buttons = binding_buttons(&lookup(name)?, &aliases);
+                (!buttons.is_empty()).then_some((key, buttons))
+            })
+            .collect::<Vec<_>>();
+        let mut names = Vec::<String>::new();
+        for name in keys.iter().flat_map(|(_, buttons)| buttons) {
+            if !names.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+                names.push(name.clone());
+            }
+        }
+        Self { keys, names }
+    }
+
+    /// Every bound button with whether a held key sets it.
+    pub(super) fn held(&self, held: impl Fn(KeyCode) -> bool) -> Vec<(String, bool)> {
+        self.names
+            .iter()
+            .map(|name| {
+                let down = self.keys.iter().any(|(key, buttons)| {
+                    held(*key)
+                        && buttons
+                            .iter()
+                            .any(|button| button.eq_ignore_ascii_case(name))
+                });
+                (name.clone(), down)
+            })
+            .collect()
+    }
+}
+
+/// The buttons a binding names, directly or through the first alias of a
+/// command's name.
+fn binding_buttons(binding: &str, aliases: &[(String, String)]) -> Vec<String> {
+    let mut buttons = Vec::new();
+    for command in binding.split('|').map(str::trim) {
+        if let Some(button) = button_command(command) {
+            buttons.push(button);
+            continue;
+        }
+        let name = command.split_whitespace().next().unwrap_or_default();
+        if let Some((_, aliased)) = aliases
+            .iter()
+            .find(|(alias, _)| alias.eq_ignore_ascii_case(name))
+        {
+            buttons.extend(aliased.split('|').map(str::trim).filter_map(button_command));
+        }
+    }
+    buttons
+}
+
+/// Parses `Button <name>`.
+fn button_command(command: &str) -> Option<String> {
+    let mut words = command.split_whitespace();
+    if !words.next()?.eq_ignore_ascii_case("Button") {
+        return None;
+    }
+    words.next().map(str::to_owned)
+}
+
 /// Parses `(Command="...",Alias=Name)`.
 fn parse_alias(value: &str) -> Option<(String, String)> {
     let command_start = value.find("Command=\"")? + "Command=\"".len();
@@ -231,6 +370,30 @@ mod tests {
             "(Command=\"Axis aForward  Speed=+300.0\",Alias=MoveForward)",
         ),
     ];
+
+    #[test]
+    fn held_keys_set_their_buttons_directly_and_through_aliases() {
+        let entries = [
+            (
+                "Aliases[8]",
+                "(Command=\"Jump | Button bSpellBallAction\",Alias=Jump)",
+            ),
+            ("Enter", "button bSkipCutScene"),
+            ("Ctrl", "Jump | Button bBroomAction"),
+            ("Q", "Button bDrinkWiggenwell"),
+        ];
+        let buttons = KeyButtons::from_config(config(&entries));
+        let held = buttons.held(|key| key == KeyCode::Enter || key == KeyCode::ControlRight);
+        assert_eq!(
+            held,
+            [
+                ("bSkipCutScene".to_owned(), true),
+                ("bSpellBallAction".to_owned(), true),
+                ("bBroomAction".to_owned(), true),
+                ("bDrinkWiggenwell".to_owned(), false),
+            ]
+        );
+    }
 
     #[test]
     fn letter_keys_follow_their_own_strafe_bindings() {

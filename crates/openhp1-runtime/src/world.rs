@@ -23,6 +23,7 @@ mod actor;
 mod canvas;
 mod error;
 mod execution;
+mod host_console;
 mod instance;
 mod movement;
 mod native;
@@ -40,6 +41,7 @@ pub use actor::{
 };
 pub use canvas::CanvasTile;
 pub use error::{DispatchError, DispatchResult};
+pub use host_console::ScriptConsole;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BspDecalAttachment {
@@ -244,7 +246,7 @@ pub struct ScriptRuntime {
     canvas_texture_flags: HashMap<ObjectId, u32>,
     /// The console function that runs when its UWindow root is first created,
     /// and whether it has run.
-    console_root_setup: Option<String>,
+    script_console: Option<ScriptConsole>,
     console_root_created: bool,
     class_defaults: HashMap<ObjectId, InstanceState>,
     class_relations: HashMap<(ObjectId, ObjectId), bool>,

@@ -36,7 +36,7 @@ use self::{
     audio_device::{AudioDevice, audio_settings},
     console::DeveloperConsole,
     graphics_settings::window_size,
-    key_axes::KeyAxes,
+    key_axes::{KeyAxes, KeyButtons},
     presentation::Presentation,
 };
 pub use self::{
@@ -423,6 +423,7 @@ struct InputState {
     jump_requested: bool,
     captured: bool,
     key_axes: KeyAxes,
+    key_buttons: KeyButtons,
 }
 
 impl InputState {
@@ -950,10 +951,12 @@ impl Graphics {
         self.input.set_mouse_button(button, state);
     }
 
-    /// Re-reads the movement key bindings, which menus may have changed.
+    /// Re-reads the movement and button key bindings, which menus may have
+    /// changed.
     fn refresh_key_axes(&mut self) {
-        self.input.key_axes =
-            KeyAxes::from_config(|key| self.console.config_value("User", "Engine.Input", key));
+        let lookup = |key: &str| self.console.config_value("User", "Engine.Input", key);
+        self.input.key_axes = KeyAxes::from_config(lookup);
+        self.input.key_buttons = KeyButtons::from_config(lookup);
     }
 
     fn capture_input(&mut self) {
@@ -1116,8 +1119,6 @@ impl Graphics {
         );
         let canvas_tiles = if self.game_ui.draws_script_canvas() {
             let [width, height] = self.presentation.size();
-            self.runtime
-                .set_console_root_setup(self.game_ui.console_root_setup().map(str::to_owned));
             match self.runtime.render_canvas(width, height) {
                 Ok((tiles, actions)) => {
                     self.apply_actions(actions);
@@ -1613,9 +1614,16 @@ impl Graphics {
         for (key, down) in (0..=u8::MAX).zip(self.input.keys_down()) {
             self.runtime.set_key_down(key, down);
         }
+        let buttons = self
+            .input
+            .key_buttons
+            .held(|key| self.input.keys.contains(&key));
+        self.runtime
+            .set_script_console(self.game_ui.script_console());
         match self
             .runtime
-            .set_player_input(input)
+            .set_input_buttons(&buttons)
+            .and_then(|_| self.runtime.set_player_input(input))
             .and_then(|_| self.runtime.tick(delta_time))
         {
             Ok(actions) => self.apply_actions(actions),

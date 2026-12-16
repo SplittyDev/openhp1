@@ -382,6 +382,14 @@ impl ScriptRuntime {
         {
             return self.object_handle(host_console_id()).map(Value::Object);
         }
+        // `Viewport.Actor`: the pawn the player's viewport possesses.
+        if context_object.as_ref() == Some(&host_player_id())
+            && field_name.eq_ignore_ascii_case("Actor")
+            && let Some(player) = self.player_actor
+            && let Some(object) = self.actor_objects.get(&player).cloned()
+        {
+            return self.object_handle(object).map(Value::Object);
+        }
         if context_object.as_ref() == Some(&host_console_id())
             && field_name.eq_ignore_ascii_case("menuBook")
         {

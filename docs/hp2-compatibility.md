@@ -260,6 +260,11 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     on, `SetupLanguage` filling the console's `Local*Font`s, runs once
     against the configured console class on the first pass; the HP2 frontend
     names that function.
+- Enter skips cutscenes through HP2's own script (see the console notes in
+  `docs/runtime.md`). Each `CutScene` is skipped separately, so the Willow
+  intro, whose last command starts a second cutscene, needs Enter again or
+  held. `HandleFastForward` sends `MUTESOUNDS` and `UNMUTESOUNDS`, which no
+  host command implements yet, so sound keeps playing during a skip.
   - In the `CreateNativeFont` languages (Chinese, Japanese, Korean, Thai,
     Greek, Russian, Czech, Polish), those fonts name Windows TrueType fonts
     and have no glyph pages, so HUD text cannot draw there yet.

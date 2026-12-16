@@ -37,7 +37,7 @@ impl ScriptRuntime {
             canvas_output: canvas::CanvasOutput::default(),
             canvas_fonts: HashMap::default(),
             canvas_texture_flags: HashMap::default(),
-            console_root_setup: None,
+            script_console: None,
             console_root_created: false,
             class_defaults: HashMap::default(),
             class_relations: HashMap::default(),

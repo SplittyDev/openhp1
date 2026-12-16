@@ -80,6 +80,33 @@ instance state. Desktop Space and wand press/release edges update the same
 `bSpacePressed` and `bSpaceReleased` fields read and written by HP1 scripts;
 host calls and ordinary context field access therefore share one receiver.
 
+A frontend whose console is UnrealScript (HP2's `HPConsole`) opts in with
+`ScriptRuntime::set_script_console` (`world/host_console.rs`). Calls on
+`Player.Console` that no host bridge handles then run the configured
+`[Engine.Engine] Console` class's own function against those same fields.
+The console's `Viewport` is the host player, whose `Actor` is the player
+pawn, as `UConsole::_Init` links them. The console's UWindow half (its root
+window and menus) belongs to the frontend, so the frontend names two
+functions that stand in for the engine's calls into the rest:
+
+- `root_setup` runs once, where `RenderUWindow` first creates its root (HP2:
+  `SetupLanguage`, which picks the HUD's fonts).
+- `tick` runs at the start of each runtime tick, where the engine ticks the
+  console before the level (HP2: `HandleFastForward`). `HPConsole.Tick`
+  calls `LaunchUWindow` on its first call, then `HandleFastForward`, then
+  `Root.Tick`; its `UWindow` state's `Tick` calls the global one and
+  `Root.Tick` again. Only `HandleFastForward` is not UWindow's.
+
+`ScriptRuntime::set_input_buttons` sets the player's `Button` bytes for the
+keys a frontend reads from `[Engine.Input]`: 1 while a held key's binding
+names the button directly or through an alias, as `UInput` executes `Button`,
+otherwise 0. Buttons the player class does not declare as byte properties are
+ignored, and the explicit fields of `set_player_input`, called after it, take
+precedence. HP2 binds `Enter=button bSkipCutScene`; while `myHUD` is in cut
+scene mode, `harry.PlayerInput` then calls `HPConsole.StartFastForward`, which
+fast-forwards every playing `CutScene`, and `HandleFastForward` restores
+normal play once none is still fast-forwarding.
+
 Runtime actions update both persistent actor state and the corresponding scene
 state. In particular, later animation ticks must not undo `SetLocation` or
 other transform changes. Direct `PrePivot` assignments also move rendered

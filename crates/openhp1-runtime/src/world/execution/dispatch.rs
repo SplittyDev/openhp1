@@ -507,6 +507,14 @@ impl ScriptRuntime {
                         event_when_done,
                     });
                 }
+                (Some(name), arguments) if object == host_console_id() => {
+                    let name = name.to_owned();
+                    if let Some(value) =
+                        self.run_console_function(current_actor, &name, arguments, actions)?
+                    {
+                        return Ok(CallOutput::value(value));
+                    }
+                }
                 _ => {}
             }
             return Ok(CallOutput::value(Value::None));

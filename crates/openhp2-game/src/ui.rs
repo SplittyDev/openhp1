@@ -1,5 +1,5 @@
 use anyhow::Result;
-use openhp1_runtime::PlayerUiState;
+use openhp1_runtime::{PlayerUiState, ScriptConsole};
 use openhp1_shell::{Frontend, FrontendAction, FrontendLoad, GraphicsSettings};
 
 /// HP2's menus and HUD. The HUD is HP2's own UnrealScript drawing on the
@@ -34,10 +34,16 @@ impl Frontend for GameUi {
         true
     }
 
-    /// `HPConsole.RenderUWindow` calls `SetupLanguage` once, when it first
-    /// creates its root window; it picks the HUD's `Local*Font`s.
-    fn console_root_setup(&self) -> Option<&'static str> {
-        Some("SetupLanguage")
+    /// `HPConsole` is script. `RenderUWindow` calls `SetupLanguage` once,
+    /// when it first creates its root window; it picks the HUD's
+    /// `Local*Font`s. `HPConsole.Tick` launches UWindow on its first call,
+    /// then runs `HandleFastForward`, which finishes cutscene skips, and ticks
+    /// the root window; only `HandleFastForward` is not UWindow's.
+    fn script_console(&self) -> Option<ScriptConsole> {
+        Some(ScriptConsole {
+            root_setup: "SetupLanguage".to_owned(),
+            tick: "HandleFastForward".to_owned(),
+        })
     }
 
     fn take_action(&mut self) -> Option<FrontendAction> {
