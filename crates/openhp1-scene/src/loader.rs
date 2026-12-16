@@ -812,7 +812,12 @@ impl LoadedScene {
             let Some(render) = actor.render.as_ref() else {
                 continue;
             };
-            if actor.hidden {
+            // Hidden and `DT_None` actors keep their collapsed quad.
+            if actor.hidden
+                || self
+                    .hidden_actor_positions
+                    .contains_key(&sprite.actor_index)
+            {
                 continue;
             }
             let center = actor.location + actor.pre_pivot;
@@ -8027,6 +8032,30 @@ mod tests {
         )
         .unwrap();
         assert!(point.x >= 0.0 && point.y >= 0.0 && point.x + point.y <= 1.0001);
+    }
+
+    #[test]
+    fn sprites_set_to_draw_type_none_stay_collapsed_when_billboarded() {
+        let mut scene = particle_test_scene();
+        scene.actors[0].draw_type = 1;
+        scene.actor_states[0].actor.draw_type = 1;
+        scene.actors[0].location = glam::Vec3::new(5.0, 6.0, 7.0);
+        scene.actors[0].render = Some(crate::SceneActorRenderRange {
+            vertices: 0..4,
+            indices: 0..6,
+        });
+        scene.render.mesh.positions = vec![glam::Vec3::ZERO; 4];
+        scene.sprites.push(super::SpriteActor {
+            actor_index: 0,
+            half_size: glam::Vec2::splat(8.0),
+            texture: 0,
+        });
+        assert!(scene.update_sprite_billboards(super::Rotator::default()));
+
+        assert!(scene.set_actor_draw_type(0, 0).unwrap());
+        let collapsed = scene.render.mesh.positions.clone();
+        assert!(!scene.update_sprite_billboards(super::Rotator::default()));
+        assert_eq!(scene.render.mesh.positions, collapsed);
     }
 
     #[test]
