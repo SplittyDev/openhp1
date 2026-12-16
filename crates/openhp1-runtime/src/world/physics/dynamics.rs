@@ -927,8 +927,18 @@ impl ScriptRuntime {
         };
         let location = Vec3::from_array(self.other_actor_vector(owner, "Location")?);
         self.set_actor_location(actor, class, instance, location, actions)?;
+        // `AActor::physTrailer` turns every non-sprite trailer (HP1
+        // `Engine.dll` `0x103f6285`, HP2 `0x1040276a`): to the owner's
+        // `Rotation` with `bTrailerSameRotation`, otherwise against the
+        // owner's `Velocity`, or straight up (pitch 16384) while every
+        // velocity component is below 0.0001. An attached torch flame thus
+        // rises instead of pointing along its torch.
         if self.actor_byte(class, instance, "DrawType")? != 1 {
-            let rotation = self.other_actor_rotator(owner, "Rotation")?;
+            let rotation = trailer_rotation(
+                self.actor_bool(class, instance, "bTrailerSameRotation")?,
+                self.other_actor_rotator(owner, "Rotation")?,
+                Vec3::from_array(self.other_actor_vector(owner, "Velocity")?),
+            );
             self.set_actor_value(class, instance, "Rotation", Value::Rotator(rotation))?;
             actions.push(ActorAction::SetRotation { actor, rotation });
         }

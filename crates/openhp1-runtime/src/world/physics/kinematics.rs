@@ -110,6 +110,45 @@ pub(super) fn direction_rotator(direction: Vec3) -> [i32; 3] {
     ]
 }
 
+/// The rotation `AActor::physTrailer` gives a non-sprite trailer.
+pub(super) fn trailer_rotation(
+    same_rotation: bool,
+    owner_rotation: [i32; 3],
+    owner_velocity: Vec3,
+) -> [i32; 3] {
+    if same_rotation {
+        owner_rotation
+    } else if owner_velocity.abs().max_element() < 0.0001 {
+        [16_384, 0, 0]
+    } else {
+        direction_rotator(-owner_velocity)
+    }
+}
+
+#[cfg(test)]
+mod trailer_tests {
+    use super::*;
+
+    #[test]
+    fn trailers_face_up_or_against_their_owners_motion() {
+        let owner = [0, -16_160, 0];
+        assert_eq!(trailer_rotation(true, owner, Vec3::X), owner);
+        assert_eq!(trailer_rotation(false, owner, Vec3::ZERO), [16_384, 0, 0]);
+        assert_eq!(
+            trailer_rotation(false, owner, Vec3::new(0.0, 0.0, 0.00009)),
+            [16_384, 0, 0]
+        );
+        assert_eq!(
+            trailer_rotation(false, owner, Vec3::new(100.0, 0.0, 0.0)),
+            [0, -32_767, 0]
+        );
+        assert_eq!(
+            trailer_rotation(false, owner, Vec3::new(0.0, 0.0, 50.0))[0],
+            -16_384
+        );
+    }
+}
+
 pub(super) fn lerp_rotator(first: [i32; 3], second: [i32; 3], alpha: f32) -> [i32; 3] {
     std::array::from_fn(|index| {
         (first[index] as f32 * (1.0 - alpha)) as i32 + (second[index] as f32 * alpha) as i32

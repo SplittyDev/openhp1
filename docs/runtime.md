@@ -139,6 +139,17 @@ velocity each frame, and pawn rotation physics turned the apparent
 acceleration into camera roll during cut-scene flights. HP2 additionally skips
 `physicsRotation` for pawns in modes 8 and 10 (`0x103f2c51`); that branch is
 not modeled yet.
+`AActor::physTrailer` (HP1 `Engine.dll` `0x103f5f80`, HP2 `0x10402470`)
+moves a trailer to its owner's location. A non-sprite trailer also turns: to
+the owner's `Rotation` only with `bTrailerSameRotation`, otherwise against the
+owner's `Velocity` (`(-Velocity).Rotation()`), or straight up, pitch 16384,
+while every velocity component is below 0.0001 (HP1 `0x103f6285`, HP2
+`0x1040276a`). HP2's `HPawn.CreateAttachedParticleFX` gives attached effects,
+such as wall-torch flames, their class default `Rotation` and `PHYS_Trailer`,
+so a still torch's flame rises rather than pointing along the torch. The
+`PrePivot` offset that `bTrailerPrePivot` or `bTrailerSameRotation` add, and
+HP2's attach-to-bone branch for a nonzero Actor byte at `0x78`, are not
+modeled yet.
 Actors tick in level order, but `AActor::Tick` first ticks the actor's
 `TickParent` and `TickParent2`, then its `Owner` unless that owner names the
 actor as one of its own tick parents (HP2 `Engine.dll` `0x103c0e3a`; HP1 has
