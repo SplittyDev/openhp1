@@ -544,8 +544,9 @@ impl ScriptRuntime {
     }
 
     /// `execStrLen` (`0x10391260`) and `execTextSize` (`0x103929b0`): measure
-    /// with `WrappedPrint` without drawing. `StrLen` wraps at `ClipX`;
-    /// `TextSize` measures one unbounded line. Both leave the cursor (and
+    /// with `WrappedPrint` without drawing, from a cursor moved to zero
+    /// (`0x1039136b`, `0x10392b11`). `StrLen` wraps at `ClipX`; `TextSize`
+    /// measures one unbounded line. Both then restore the cursor (and
     /// `TextSize` `ClipX`) truncated to whole pixels.
     fn canvas_measure(
         &mut self,
@@ -559,6 +560,7 @@ impl ScriptRuntime {
         let text = string_argument(arguments.first());
         let saved_cur = canvas.cur.map(f32::trunc);
         let saved_clip = canvas.clip[0].trunc();
+        canvas.cur = [0.0; 2];
         if text_size {
             canvas.clip[0] = 32767.0;
         }

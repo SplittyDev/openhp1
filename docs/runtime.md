@@ -1088,7 +1088,8 @@ Natives (`world/canvas.rs`, addresses in HP2 `Engine.dll`):
   cursor, cropping each glyph texel for texel to `[0, Clip]`, handles `&`
   hot keys, and does not move the cursor.
 - `StrLen` (464) and `TextSize` (470) measure with `WrappedPrint` without
-  drawing. `StrLen` wraps at `ClipX`; `TextSize` sets `ClipX` to 32767. Both
+  drawing, from a cursor moved to zero, so earlier text on the line does
+  not widen the result. `StrLen` wraps at `ClipX`; `TextSize` sets `ClipX` to 32767. Both
   leave `CurX`/`CurY` (and `TextSize` `ClipX`) truncated.
 
 ## Console commands and saved games
