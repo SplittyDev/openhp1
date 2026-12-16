@@ -1,4 +1,4 @@
-# HP1 palette and texture exports
+# HP1 palette, texture, and font exports
 
 HP1's ordinary UE1 textures use 8-bit palette indices. A `Texture` export
 refers to a separate `Palette` object and stores one byte per texel at each
@@ -134,3 +134,30 @@ The shipped corpus has no reachable owner of either attachment: the 24
 non-null detail properties are confined to otherwise-unused texture exports,
 and no non-null macro property exists. Synthetic checks therefore protect the
 decode, UV, pass-order, saturation, and detail-band equations.
+
+## Fonts
+
+`Font` exports (package versions 64 and later; older versions stored a font as
+a texture and are rejected) serialize tagged properties, then
+`TArray<FFontPage> Pages` and `INT CharactersPerPage`. Each page is a texture
+object reference followed by a compact-counted `TArray<FFontCharacter>`, four
+little-endian `INT`s each: `StartU`, `StartV`, `USize`, `VSize` in texels of
+the page texture. Character code `c` uses page `c / CharactersPerPage` and
+glyph `c % CharactersPerPage`.
+
+Every font in both installs decodes with `pages × CharactersPerPage` equal to
+its glyph count: 256-glyph fonts use one page of 256, two of 128, or eight of
+32, and HP1's Polish `HPFonts.utx` fonts sixteen pages of 32.
+
+Bytes after `CharactersPerPage` are kept undecoded in `Font::unparsed_tail`:
+
+- HP1's fonts end there, except the five `HPFonts.utx` fonts, which carry
+  1094 more bytes.
+- HP2's version-79 bitmap fonts end with five zero bytes.
+- HP2's zero-page localized fonts (`AsianFont*`, `JapFont*`, `ThaiFont*`,
+  `SystemFont*`) end with four zero bytes, a Windows font name string
+  (`Gulim`, `PMingLiU`, `Tahoma`, `system`), and what looks like a point size
+  `INT` (14, 18, 20). These name a TrueType font rather than glyph pages.
+
+`cargo run -p openhp1-texture --example font_scan -- <packages>` decodes every
+font in the given packages and reports its shape and tail length.

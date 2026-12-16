@@ -28,6 +28,16 @@ pub enum Error {
         offset: usize,
     },
 
+    #[error("package version {version} stores fonts as textures, which is not supported")]
+    UnsupportedFontVersion { version: u16 },
+
+    #[error("{field} count {count} at byte {offset:#x} exceeds the export")]
+    InvalidFontCount {
+        field: &'static str,
+        count: usize,
+        offset: usize,
+    },
+
     #[error("palette color count {count} is too large")]
     InvalidPaletteCount { count: usize },
 

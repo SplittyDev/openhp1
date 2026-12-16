@@ -1,13 +1,15 @@
-//! Decoders for the paletted UE1 textures used by Harry Potter 1.
+//! Decoders for the paletted UE1 textures and fonts used by the HP games.
 
 mod decode;
 mod error;
 mod fire;
+mod font;
 mod palette;
 mod texture;
 
 pub use error::{Error, Result};
 pub use fire::{FireAnimation, FireRng, FireSpark, FireTexture};
+pub use font::{Font, FontCharacter, FontPage};
 pub use palette::{Color, Palette};
 pub use texture::{
     IceAnimation, IcePanningStyle, IceTexture, IceTimeMethod, MipLevel, Texture,
