@@ -689,11 +689,33 @@ spell, impact, and audio-effect actors do not become permanent ticking actors.
 byte, and `bItems` flag; the script runtime neither parses nor opens the next
 map. Before the game host opens that map, it captures the player's compiled
 `0x00010000` (`travel`) value properties and restores matching properties on
-the destination player before the automatic slot save. This preserves HP1's
+the destination player before the automatic slot save. As in retail
+`ULevel::SpawnPlayActor`, which imports them after `SetPlayer` fires `Possess`
+(HP2 `Engine.dll` `0x103b210c`), they are restored after the destination
+player's `Possess` and before GameState screening and HUD setup. This preserves HP1's
 beans, house points, wizard-card array, health, and quest flags. Actor-valued
 travel properties are omitted until the runtime can remap the complete travel
 object graph; stale source-map object identities are never copied.
-`LevelInfo.ServerTravel` uses the same host action. The authored
+`LevelInfo.ServerTravel` uses the same host action.
+
+HP2's map loader (`Engine.dll` `0x103a5430`) calls
+`ULevel::ScreenActorsByGameState` (`0x103b86d0`) for every level package but
+`Entry`, after `SetInitialState`, the base pass, and `SpawnPlayActor`, before
+the first tick. The first `bIsPlayer` pawn's upper-cased `CurrentGameState`
+selects the state; an empty or `NONE` state, or one absent from its
+`GameStateMasterList`, skips the pass. For every actor, an
+`ExcludeGameStates` string containing the state clears `bInCurrentGameState`.
+Otherwise the upper-cased `Group` name is scanned for comma-terminated
+`GSTATE` tokens of `GameStateTokenLen` characters that occur in the master
+list (others are logged as invalid): one equal to the state sets the flag, and
+a `Group` with only other tokens clears it. Actors with neither keep their
+flag. The pass then sends every actor `OnResolveGameState`, whose HP2 overrides
+hide and disable out-of-state actors and put a `CutScene` into `disabled` or
+`Idle`. OpenHP1 runs it from `resolve_player_game_state`; the
+viewer path without a player login runs it at the end of startup. The
+original's `GAMESTATE=` command-line override is not exposed. HP1's
+`Engine.dll` has no such pass and its `PlayerPawn` no `CurrentGameState`, so
+HP1 maps take the empty-state exit. The authored
 `ServerTravel("?Restart", false)` death path reloads the current map without
 restoring the dead player's travel state.
 Compiled `GameInfo.ProcessServerTravel` distinguishes remote players with

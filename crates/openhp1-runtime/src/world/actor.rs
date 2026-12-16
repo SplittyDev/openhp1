@@ -1,6 +1,7 @@
 use super::state::{event_disabled, set_event_disabled};
 use super::*;
 
+mod game_state;
 mod player;
 mod tick;
 

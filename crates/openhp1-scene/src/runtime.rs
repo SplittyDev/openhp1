@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use anyhow::{Context, Result};
 use glam::Vec3;
-use openhp1_runtime::{ActorAction, ConsoleCommandHost, ScriptRuntime};
+use openhp1_runtime::{ActorAction, ConsoleCommandHost, PlayerTravelState, ScriptRuntime};
 use tracing::{info, warn};
 
 use crate::{LoadedScene, Rotator};
@@ -23,9 +23,13 @@ pub fn initialize_runtime_with(
     let settings = scene.settings().clone();
     let mut runtime = ScriptRuntime::new(game_root, &settings)?;
     initialize_runtime_after_creation(scene, &mut runtime, external, true)?;
+    let actions = runtime.screen_actors_by_game_state()?;
+    apply_runtime_actions(scene, &mut runtime, actions)?;
     Ok(runtime)
 }
 
+/// Starts the map's runtime for a game session. The caller logs the player
+/// in and must then call [`resolve_player_game_state`] before HUD setup.
 pub fn initialize_runtime_with_console(
     scene: &mut LoadedScene,
     console: impl ConsoleCommandHost + 'static,
@@ -152,6 +156,26 @@ fn initialize_runtime_after_creation(
     deferred += applied.1;
     info!(events, animations, deferred, "initialized script runtime");
     Ok(())
+}
+
+/// Finishes retail's player login after `Possess`: `ULevel::SpawnPlayActor`
+/// imports the previous map's travel properties after `SetPlayer` (HP2
+/// `Engine.dll` `0x103b210c`), and the map loader then runs HP2's
+/// `ScreenActorsByGameState` (`0x103a764f`) with the player's restored
+/// `CurrentGameState`. Returns the number of deferred script calls.
+pub fn resolve_player_game_state(
+    scene: &mut LoadedScene,
+    runtime: &mut ScriptRuntime,
+    travel: Option<&PlayerTravelState>,
+    external: impl FnMut(ActorAction) -> Result<()>,
+) -> Result<usize> {
+    if let Some(travel) = travel {
+        runtime
+            .restore_player_travel_state(travel)
+            .context("could not restore player travel properties")?;
+    }
+    let actions = runtime.screen_actors_by_game_state()?;
+    Ok(apply_runtime_actions_with(scene, runtime, actions, external)?.1)
 }
 
 pub fn apply_runtime_actions(

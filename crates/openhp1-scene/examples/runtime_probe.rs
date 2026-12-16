@@ -76,6 +76,11 @@ fn main() -> Result<()> {
             }
             Err(error) => errors.record(0, "possess", error),
         }
+        if let Err(error) =
+            openhp1_scene::resolve_player_game_state(&mut scene, &mut runtime, None, |_| Ok(()))
+        {
+            errors.record(0, "game state", error);
+        }
         match runtime.initialize_player_hud() {
             Ok(actions) => {
                 if let Err(error) =

@@ -20,6 +20,7 @@ pub use render::{
 };
 pub use runtime::{
     apply_runtime_actions, apply_runtime_actions_with, initialize_runtime, initialize_runtime_with,
-    initialize_runtime_with_console, initialize_runtime_with_console_unstarted, sync_runtime_pose,
+    initialize_runtime_with_console, initialize_runtime_with_console_unstarted,
+    resolve_player_game_state, sync_runtime_pose,
 };
 pub use texture_overrides::load_texture_override;

@@ -19,7 +19,7 @@ use openhp1_runtime::{
 };
 use openhp1_scene::{
     LoadedScene, Rotator, apply_runtime_actions_with, initialize_runtime_with_console,
-    render_to_unreal, unreal_to_render,
+    render_to_unreal, resolve_player_game_state, unreal_to_render,
 };
 use tracing::error;
 use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration};
@@ -229,17 +229,9 @@ impl ApplicationHandler for GameApp {
                         scene,
                         graphics_settings,
                         save_slot.is_some(),
+                        travel.as_ref(),
                         self.load_frontend,
-                    )
-                    .and_then(|mut replacement| {
-                        if let Some(travel) = &travel {
-                            replacement
-                                .runtime
-                                .restore_player_travel_state(travel)
-                                .context("could not restore player travel properties")?;
-                        }
-                        Ok(replacement)
-                    }) {
+                    ) {
                         Ok(mut replacement) => {
                             replacement.last_save_slot = save_slot;
                             if let Some(slot) = save_slot
@@ -632,6 +624,7 @@ impl Graphics {
             None,
             renderer_override,
             false,
+            None,
             load_frontend,
         )
     }
@@ -641,6 +634,7 @@ impl Graphics {
         scene: LoadedScene,
         graphics_settings: GraphicsSettings,
         in_hub_flow: bool,
+        travel: Option<&PlayerTravelState>,
         load_frontend: FrontendLoader,
     ) -> Result<Self> {
         Self::new_inner(
@@ -650,6 +644,7 @@ impl Graphics {
             Some(graphics_settings),
             None,
             in_hub_flow,
+            travel,
             load_frontend,
         )
     }
@@ -668,6 +663,7 @@ impl Graphics {
             Some(graphics_settings),
             None,
             true,
+            None,
             load_frontend,
         )
     }
@@ -679,6 +675,7 @@ impl Graphics {
         graphics_settings: Option<GraphicsSettings>,
         renderer_override: Option<RendererSettings>,
         in_hub_flow: bool,
+        travel: Option<&PlayerTravelState>,
         load_frontend: FrontendLoader,
     ) -> Result<Self> {
         let mut last_error = None;
@@ -755,22 +752,31 @@ impl Graphics {
                     play_audio_action(audio.as_mut(), action)
                 })?
                 .1;
-        } else if let Err(error) = (|| -> Result<()> {
-            let actions = runtime.dispatch_player_event("Possess", &[])?;
+        } else {
+            let possessed = (|| -> Result<()> {
+                let actions = runtime.dispatch_player_event("Possess", &[])?;
+                deferred_calls +=
+                    apply_runtime_actions_with(&mut scene, &mut runtime, actions, |action| {
+                        play_audio_action(audio.as_mut(), action)
+                    })?
+                    .1;
+                Ok(())
+            })();
             deferred_calls +=
-                apply_runtime_actions_with(&mut scene, &mut runtime, actions, |action| {
+                resolve_player_game_state(&mut scene, &mut runtime, travel, |action| {
                     play_audio_action(audio.as_mut(), action)
-                })?
-                .1;
-            let actions = runtime.initialize_player_hud()?;
-            deferred_calls +=
-                apply_runtime_actions_with(&mut scene, &mut runtime, actions, |action| {
-                    play_audio_action(audio.as_mut(), action)
-                })?
-                .1;
-            Ok(())
-        })() {
-            last_error = Some(format!("player initialization deferred: {error}"));
+                })?;
+            if let Err(error) = possessed.and_then(|()| {
+                let actions = runtime.initialize_player_hud()?;
+                deferred_calls +=
+                    apply_runtime_actions_with(&mut scene, &mut runtime, actions, |action| {
+                        play_audio_action(audio.as_mut(), action)
+                    })?
+                    .1;
+                Ok(())
+            }) {
+                last_error = Some(format!("player initialization deferred: {error}"));
+            }
         }
         let player_actor = scene
             .actors

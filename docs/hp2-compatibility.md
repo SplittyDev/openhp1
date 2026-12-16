@@ -166,6 +166,17 @@ whose unfinished brick shell is never seen in the original. Whether the
 sequence's timing matches the original has not been checked: its `say` lines
 wait on dialogue playback.
 
+The map holds three cutscenes selected by HP2's GameState system.
+`PrivetIntroPart2` ends with `Harry ChangeGameState gstate010` and a
+`TriggerChangeLevel` that reloads `PrivetDr.unr`. `CutScene4` has
+`Group=GState010`, so only on that reload does it pass the map loader's
+`ScreenActorsByGameState` and play `PrivetIntroPart3`, which ends in
+Diagon Alley under `GSTATE000`. Without the screening both parts start
+together at load: Part 3 captures Harry and Ron, and Part 2 stalls on its
+uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
+`SplineManager` to inherit `AInterpolationManager`'s native physics; see
+[`runtime.md`](runtime.md).
+
 ## Not yet verified
 
 - Texture decoding was not scanned directly. Several maps have fewer textured
