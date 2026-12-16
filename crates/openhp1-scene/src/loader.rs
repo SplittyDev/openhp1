@@ -1653,7 +1653,7 @@ impl LoadedScene {
     pub(crate) fn runtime_weapon_poses(&self) -> Result<Vec<(usize, [f32; 3], [i32; 3])>> {
         let mut poses = Vec::new();
         for animation in &self.animations {
-            let Some(transform) = animation.attachment()? else {
+            let Some(transform) = animation.weapon_rotation_frame()? else {
                 continue;
             };
             let Some(rotation) = ortho_rotation(transform) else {
@@ -2999,7 +2999,23 @@ impl AnimatedActorMesh {
 
     fn attachment(&self) -> openhp1_mesh::Result<Option<Mat4>> {
         self.local_attachment()
-            .map(|attachment| attachment.map(|local| self.transform * local))
+            .map(|attachment| attachment.map(|(local, _)| self.transform * local))
+    }
+
+    /// The frame `Render.dll` measures `WeaponRot` from. `GetFrame` rebuilds
+    /// a weapon-bone frame's Y as `-normalize(X x Z)` from the native bone;
+    /// OpenHP1 rebuilds it after the ActorX Y mirror, which flips that cross
+    /// product, so the native frame is the drawn one with Y negated.
+    fn weapon_rotation_frame(&self) -> openhp1_mesh::Result<Option<Mat4>> {
+        let Some((local, from_weapon_bone)) = self.local_attachment()? else {
+            return Ok(None);
+        };
+        let local = if from_weapon_bone {
+            Mat4::from_cols(local.x_axis, -local.y_axis, local.z_axis, local.w_axis)
+        } else {
+            local
+        };
+        Ok(Some(self.transform * local))
     }
 
     fn bone_positions_from(&self, sample: &openhp1_mesh::MeshSample) -> Vec<Vec3> {
@@ -3018,8 +3034,9 @@ impl AnimatedActorMesh {
     }
 
     /// The weapon frame of the displayed pose: the tweened sequence sample with
-    /// its layered channels, the same bones the pawn is skinned with.
-    fn local_attachment(&self) -> openhp1_mesh::Result<Option<Mat4>> {
+    /// its layered channels, the same bones the pawn is skinned with. The
+    /// flag tells whether it is a weapon-bone frame rather than a special face.
+    fn local_attachment(&self) -> openhp1_mesh::Result<Option<(Mat4, bool)>> {
         if !self.mesh.has_attachment_pose() {
             return Ok(None);
         }
@@ -3027,9 +3044,12 @@ impl AnimatedActorMesh {
             return Ok(None);
         };
         if let Some(points) = self.mesh.skeletal_pose_attachment(&pose)? {
-            return Ok(triangle_attachment_transform(points));
+            return Ok(triangle_attachment_transform(points).map(|frame| (frame, false)));
         }
-        self.mesh.skeletal_pose_weapon_transform(&pose)
+        Ok(self
+            .mesh
+            .skeletal_pose_weapon_transform(&pose)?
+            .map(|frame| (frame, true)))
     }
 }
 

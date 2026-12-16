@@ -226,14 +226,11 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     yet, so the sizes stay zero and the flight target is not finite.
   - Brush notes ("no brush assigned", "no renderable polygons") also occur in
     HP1 maps.
-- Harry's wand orientation is not fully verified, and neither is
-  `WeaponRot`, which places the lumos light and spell origin. HP2 script puts
-  the wand tip at `WeaponLoc + (vect(0,0,20) >> WeaponRot)`
-  (`baseWand.GetWandEndPoint`). With the native `GetFrame` frame and the
-  `OrthoRotation` roll below, Harry's idle wand stands up from his hand, and
-  that point lies 12 to 14 units from the rendered wand's far end (8 while
-  casting), at the same height but off to the side. The previous basis (mesh
-  `-Z` along the bone's `+X`) left it 40 units away, on the opposite side.
+- Harry's wand and `WeaponRot` follow the native weapon frame.
+  `baseWand.GetWandEndPoint` puts the wand tip, which places the lumos light
+  and the spell origin, at `WeaponLoc - (vect(0,0,20) >> WeaponRot)`: native
+  216 is vector subtraction, so `WeaponRot`'s Z axis points from the tip back
+  toward the hand.
   - HP1 and HP2 build the weapon frame with the same instructions in
     `USkeletalMesh::GetFrame` (HP1 `Engine.dll` `0x1041e610`, HP2
     `0x1042d040`). The frame is the weapon adjustment composed onto the
@@ -247,9 +244,10 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     `S = UnitCoords / (pitch, yaw, 0)`. It then draws `ThirdPersonMesh` with
     the cached frame, the weapon's `Rotation` zeroed, and its `Location`
     added to the origin.
-  - The remaining sideways gap may be the wand mesh's own authored tilt or
-    a `Render.dll` convention not yet traced; it needs comparison against
-    the original game.
+  - OpenHP1 rebuilds the frame after the ActorX Y mirror. The mirror flips
+    `X' × Z`, so the drawn frame is the native one with Y negated, and
+    `WeaponRot` is measured from (X, -Y, Z). With that, the tip lands within
+    a unit of the rendered wand's far end at idle and while casting.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD
   are a separate frontend. `openhp1-runtime` still contains HP1-specific code
   that HP2 will need its own versions of: HUD state readers in

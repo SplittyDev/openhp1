@@ -47,7 +47,10 @@ adjustment onto the bone and rebuilds the frame as `X' = X̂`,
 frame and derives `WeaponLoc` and `WeaponRot` from it with
 `FCoords::OrthoRotation`, which measures roll as `atan2(Z · S.Y, Y · S.Y)` with
 `S = UnitCoords / (pitch, yaw, 0)` (HP2 `Core.dll` `0x101504f0`). OpenHP1
-uses that frame directly, in the mirrored mesh space the skin is drawn in.
+rebuilds the frame in the mirrored mesh space the skin is drawn in. The mirror
+flips `X' × Z`, so that frame is the native one with Y negated; `WeaponRot` is
+measured from (X, -Y, Z), which puts `baseWand.GetWandEndPoint`'s
+`WeaponLoc - (vect(0,0,20) >> WeaponRot)` on the wand's tip.
 `GetFrame` takes the weapon bone from the same bones
 `ApplyAnim` produced for skinning (HP1 `Engine.dll` `0x1041e610`, HP2
 `0x1042d040`), so the attachment is read from the displayed pose: the
