@@ -57,6 +57,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             "Jump" | "JumpIfNot" => operand
                 .and_then(|operand| operand.get(..2))
                 .map(|value| format!(" -> {:#06x}", u16::from_le_bytes([value[0], value[1]]))),
+            "NameConst" => i32_at(0)
+                .and_then(|index| usize::try_from(index).ok())
+                .map(|index| format!(" '{}'", package.summary().name(index))),
             "FloatConst" => i32_at(0).map(|value| format!(" {}", f32::from_bits(value as u32))),
             "IntConst" => i32_at(0).map(|value| format!(" {value}")),
             "StringConst" => operand.map(|operand| {
@@ -77,7 +80,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             call = token
                 .call
                 .as_ref()
-                .map(|call| format!(" {call:?}"))
+                .map(|call| match call {
+                    openhp1_script::CallTarget::Virtual(name)
+                    | openhp1_script::CallTarget::Global(name) => {
+                        format!(" {call:?} '{}'", package.summary().name(*name))
+                    }
+                    _ => format!(" {call:?}"),
+                })
                 .unwrap_or_default()
         );
     }
