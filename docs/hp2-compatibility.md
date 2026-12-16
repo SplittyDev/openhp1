@@ -226,6 +226,29 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     yet, so the sizes stay zero and the flight target is not finite.
   - Brush notes ("no brush assigned", "no renderable polygons") also occur in
     HP1 maps.
+- Harry's wand orientation is not verified, and neither is `WeaponRot`, which
+  places the lumos light and spell origin. HP2 script puts the wand tip at
+  `WeaponLoc + (vect(0,0,20) >> WeaponRot)` (`baseWand.GetWandEndPoint`). With
+  OpenHP1's skeletal weapon basis (mesh `-Z` along the weapon bone's `+X`),
+  that point lies about 40 units from the rendered wand's far end, on the
+  opposite side, so the lumos light floats away from the wand.
+  - HP1 and HP2 build the weapon frame with the same instructions in
+    `USkeletalMesh::GetFrame` (HP1 `Engine.dll` `0x1041e610`, HP2
+    `0x1042d040`). The frame is the weapon adjustment composed onto the
+    weapon bone, rebuilt as `X' = X̂`, `N = normalize(X' × Z)`, `Y' = -N`,
+    `Z' = X' × N`, then cached on the mesh.
+  - `Render.dll` copies the cached frame for skeletal meshes with a weapon
+    bone (HP1 `0x10b1109f`, HP2 `0x10b10965`). It derives `WeaponLoc` and
+    `WeaponRot` with `FCoords::OrthoRotation` (HP1 `0x10b32f3a`, HP2
+    `0x10b335bc`). `OrthoRotation` (HP2 `Core.dll` `0x101504f0`) measures
+    roll as `atan2(Z · S.Y, Y · S.Y)`, where
+    `S = UnitCoords / (pitch, yaw, 0)`. It then draws `ThirdPersonMesh` with
+    the cached frame, the weapon's `Rotation` zeroed, and its `Location`
+    added to the origin.
+  - Using that frame directly fixes the tip mismatch only when the roll is
+    small. In other frames the gap stays near 40 units, so the
+    `Render.dll` frame conventions still need to be traced before the basis
+    changes.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD
   are a separate frontend. `openhp1-runtime` still contains HP1-specific code
   that HP2 will need its own versions of: HUD state readers in
