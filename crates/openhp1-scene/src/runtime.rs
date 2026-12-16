@@ -423,6 +423,9 @@ pub fn apply_runtime_actions_with(
                 scene.set_actor_animation_channels(actor, &channels)?;
                 bone_positions_changed = true;
             }
+            ActorAction::ClearAnimation { actor } => {
+                bone_positions_changed |= scene.clear_animation_channel(actor);
+            }
             ActorAction::SetAmbientGlow {
                 actor,
                 ambient_glow,

@@ -7,7 +7,7 @@ use super::state::set_event_disabled;
 use super::*;
 
 const MAGIC: [u8; 4] = *b"OHPS";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const MAX_SAVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ITEMS: usize = 1_000_000;
 const MAX_DEPTH: usize = 64;
@@ -102,6 +102,8 @@ struct SavedAnimationChannel {
     actor: usize,
     root_bone: usize,
     target: usize,
+    transient: bool,
+    not_replaceable: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +205,8 @@ impl ScriptRuntime {
                         actor,
                         root_bone: channel.root_bone,
                         target: channel.actor,
+                        transient: channel.transient,
+                        not_replaceable: channel.not_replaceable,
                     })
             })
             .collect::<Vec<_>>();
@@ -481,6 +485,8 @@ impl ScriptRuntime {
                 .push(AnimationChannel {
                     root_bone: channel.root_bone,
                     actor: saved_actor_target(&targets, channel.target)?,
+                    transient: channel.transient,
+                    not_replaceable: channel.not_replaceable,
                 });
         }
         self.animating.retain(|actor| transient.contains(actor));
@@ -1216,6 +1222,8 @@ fn write_runtime(writer: &mut SaveWriter, snapshot: &SavedRuntime) -> DispatchRe
         writer.u32(
             u32::try_from(channel.target).map_err(|_| save_error("actor index is too large"))?,
         );
+        writer.bool(channel.transient);
+        writer.bool(channel.not_replaceable);
     }
     write_actor_list(writer, &snapshot.animating)?;
     write_actor_list(writer, &snapshot.player_probe_touching)?;
@@ -1229,7 +1237,10 @@ fn read_runtime(bytes: &[u8]) -> DispatchResult<SavedRuntime> {
             "save file magic does not identify OpenHP1 state",
         ));
     }
-    if reader.u16()? != VERSION {
+    // Version 1 saves predate the channel replacement flags, which no
+    // shipped script sets.
+    let version = reader.u16()?;
+    if !(1..=VERSION).contains(&version) {
         return Err(save_error("save file version is unsupported"));
     }
     let map = reader.string()?;
@@ -1250,6 +1261,8 @@ fn read_runtime(bytes: &[u8]) -> DispatchResult<SavedRuntime> {
                 actor: read_actor_index(&mut reader)?,
                 root_bone: read_actor_index(&mut reader)?,
                 target: read_actor_index(&mut reader)?,
+                transient: version >= 2 && reader.bool()?,
+                not_replaceable: version >= 2 && reader.bool()?,
             })
         })
         .collect::<DispatchResult<Vec<_>>>()?;
@@ -1703,6 +1716,8 @@ mod tests {
                 actor: 1,
                 root_bone: 0,
                 target: 9,
+                transient: false,
+                not_replaceable: false,
             }],
             animating: vec![9],
             player_probe_touching: vec![9],

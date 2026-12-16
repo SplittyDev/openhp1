@@ -512,6 +512,9 @@ fn apply_actions(
             ActorAction::SetAnimationChannels { actor, channels } => {
                 scene.set_actor_animation_channels(actor, &channels)?;
             }
+            ActorAction::ClearAnimation { actor } => {
+                scene.clear_animation_channel(actor);
+            }
             ActorAction::SetAmbientGlow {
                 actor,
                 ambient_glow,

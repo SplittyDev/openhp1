@@ -925,6 +925,23 @@ Each registered channel is mirrored to the scene as `SetAnimationChannels`
 with its actor and root bone index, after creation and after a restored save;
 animation requests addressed to a channel actor drive that channel's clock on
 the owner's mesh, and destroying the channel actor removes it.
+`CreateAnimChannel`'s optional `bTransient` (HP1 and HP2) and
+`bNotReplaceable` (HP2 only) become channel flag bits 8 and 9 (HP2
+`Engine.dll` `0x104160da..0x10416117`). `PlayAnim`, `LoopAnim`, and
+`TweenAnim` all reach `AActor::PlayAnim`, which, for an `AT_Replace` request
+(the default `Type`; `TweenAnim` always passes it) without a root bone or on a
+mesh without bones, walks the caller's own channels from last to first before
+it looks up the sequence (HP1 `0x10409256`, HP2 `0x10416c9c`). It skips
+`bNotReplaceable` channels, destroys `bTransient` ones, and sets the rest's
+`AnimSequence` to `None`, so they stop layering over the pose. Their latent
+`FinishAnim` keeps waiting, since `execPollFinishAnim` resumes only on
+`bAnimFinished`. HP2 Harry depends on this to drop the aiming pose: on
+release, `PlayerWalking.PlayerTick` sends `HarryAnimChannel` to
+`stateCancelCasting` and, through `StopAiming`, straight on to `stateIdle`, so
+the channel's own idle `PlayAnim` never runs. Harry's next replacing idle
+`LoopAnim` clears `CastAim` instead. No shipped script passes either flag. The
+transient channels native `PlayAnim` creates for a root-bone request, and the
+reuse of a matching existing channel in `CreateAnimChannel`, are not modeled.
 `PickTarget` selects visible living pawns within 2500 units using the authored
 fire direction and updates its `bestAim` and `bestDist` output parameters.
 `Object.Localize` reads case-insensitive section/key values from the package's

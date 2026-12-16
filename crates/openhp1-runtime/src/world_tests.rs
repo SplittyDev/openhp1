@@ -6490,6 +6490,8 @@ fn is_animating_root_bone_dispatches_to_the_matching_channel() {
         vec![AnimationChannel {
             root_bone: 1,
             actor: 1,
+            transient: false,
+            not_replaceable: false,
         }],
     );
     runtime.animating.insert(0);
@@ -13204,4 +13206,109 @@ fn null_context_rotator_zero_fill_reads_as_a_rotator() {
         Ok(Value::Rotator([1, 2, 3]))
     );
     assert!(scalar_native(0x13c, &[Value::Vector([1.0; 3]), Value::Rotator([1, 2, 3])]).is_err());
+}
+
+#[test]
+fn replacing_animations_clear_the_owners_replaceable_channels() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-replace-channels-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, class.export_index);
+    let mesh = runtime_actor_id(810);
+    let sequence = runtime_actor_id(811);
+    for (name, field) in [("Mesh", &mesh), ("AnimSequence", &sequence)] {
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(field.clone()),
+        );
+    }
+    let owner = [(mesh.clone(), StoredValue::Object(Some(runtime_actor_id(9))))]
+        .into_iter()
+        .collect::<InstanceState>();
+    for channel in [1, 2] {
+        runtime.actor_classes.insert(channel, class_id.clone());
+        runtime.instances.insert(
+            channel,
+            [(sequence.clone(), StoredValue::Name("CastAim".to_owned()))]
+                .into_iter()
+                .collect(),
+        );
+        runtime.animating.insert(channel);
+    }
+    runtime
+        .actor_bone_names
+        .insert(0, vec!["Root".to_owned(), "Spine".to_owned()]);
+    runtime.animation_channels.insert(
+        0,
+        vec![
+            AnimationChannel {
+                root_bone: 1,
+                actor: 1,
+                transient: false,
+                not_replaceable: false,
+            },
+            AnimationChannel {
+                root_bone: 1,
+                actor: 2,
+                transient: false,
+                not_replaceable: true,
+            },
+        ],
+    );
+    let sequence_of =
+        |runtime: &ScriptRuntime, actor: usize| runtime.instances[&actor][&sequence].clone();
+    let cast_aim = StoredValue::Name("CastAim".to_owned());
+
+    // AT_Combine and a root bone on a skeletal mesh leave channels alone.
+    let mut actions = Vec::new();
+    for (animation_type, root_bone) in [
+        (Some(Value::Byte(1)), None),
+        (None, Some(Value::NameText("Spine".to_owned()))),
+    ] {
+        runtime
+            .replace_animation_channels(
+                0,
+                &class,
+                &owner,
+                &package,
+                animation_type.as_ref(),
+                root_bone.as_ref(),
+                &mut actions,
+            )
+            .unwrap();
+    }
+    assert!(actions.is_empty());
+    assert_eq!(sequence_of(&runtime, 1), cast_aim);
+
+    // An omitted Type is AT_Replace.
+    runtime
+        .replace_animation_channels(0, &class, &owner, &package, None, None, &mut actions)
+        .unwrap();
+    assert_eq!(
+        sequence_of(&runtime, 1),
+        StoredValue::Name("None".to_owned())
+    );
+    assert!(!runtime.animating.contains(&1));
+    assert!(matches!(
+        actions[..],
+        [ActorAction::ClearAnimation { actor: 1 }]
+    ));
+    assert_eq!(sequence_of(&runtime, 2), cast_aim);
+    assert!(runtime.animating.contains(&2));
+    fs::remove_dir_all(root).unwrap();
 }

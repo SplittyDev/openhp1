@@ -410,6 +410,11 @@ struct AnimationCommand {
 struct AnimationChannel {
     root_bone: usize,
     actor: usize,
+    /// `CreateAnimChannel`'s `bTransient`: an `AT_Replace` request on the
+    /// owner destroys the channel instead of clearing its sequence.
+    transient: bool,
+    /// HP2's `bNotReplaceable`: `AT_Replace` requests leave the channel alone.
+    not_replaceable: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -1025,6 +1025,93 @@ impl ScriptRuntime {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// `AActor::PlayAnim`'s `AT_Replace` pass, which `PlayAnim`, `LoopAnim`,
+    /// and `TweenAnim` all reach before looking up the sequence (HP1
+    /// Engine.dll `0x10409256`, HP2 `0x10416c9c`). For an actor with a mesh,
+    /// a replacing request without a root bone (or on a mesh without bones)
+    /// walks the actor's own channels from last to first: it skips
+    /// `bNotReplaceable` channels, destroys `bTransient` ones, and sets
+    /// `AnimSequence` to `None` on the rest, which stops them contributing
+    /// to the pose. Their latent `FinishAnim` keeps waiting, because
+    /// `execPollFinishAnim` only resumes on `bAnimFinished`.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::world) fn replace_animation_channels(
+        &mut self,
+        actor: usize,
+        actor_class: &ResolvedObject,
+        instance: &InstanceState,
+        source: &Package,
+        animation_type: Option<&Value>,
+        root_bone: Option<&Value>,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<(), String> {
+        const AT_REPLACE: u8 = 0;
+        let replaces = match animation_type {
+            None | Some(Value::None) => true,
+            Some(Value::Byte(value)) => *value == AT_REPLACE,
+            Some(value) => return Err(format!("animation type is {}", value.kind())),
+        };
+        let Some(channels) = self.animation_channels.get(&actor).cloned() else {
+            return Ok(());
+        };
+        if !replaces || self.actor_object(actor_class, instance, "Mesh")?.is_none() {
+            return Ok(());
+        }
+        let rooted = match root_bone {
+            None | Some(Value::None) => false,
+            Some(value) => !runtime_name(source, value)?.eq_ignore_ascii_case("None"),
+        };
+        if rooted && self.actor_bone_names.contains_key(&actor) {
+            return Ok(());
+        }
+        let mut destroyed = false;
+        for channel in channels.iter().rev() {
+            if channel.not_replaceable {
+                continue;
+            }
+            destroyed |= channel.transient;
+            let class = self
+                .actor_classes
+                .get(&channel.actor)
+                .cloned()
+                .ok_or_else(|| format!("animation channel {} is not registered", channel.actor))?;
+            let class = self
+                .resolved_object(&class)
+                .map_err(|error| error.to_string())?;
+            // A channel running script (its state code calling into the owner)
+            // holds its own instance; its sequence is then cleared below only.
+            if let Some(mut channel_instance) = self.instances.remove(&channel.actor) {
+                let result = if channel.transient {
+                    self.destroy_actor(channel.actor, &class, &mut channel_instance, actions)
+                        .map(|_| ())
+                } else {
+                    self.set_actor_stored(
+                        &class,
+                        &mut channel_instance,
+                        "AnimSequence",
+                        StoredValue::Name("None".to_owned()),
+                    )
+                };
+                self.instances.insert(channel.actor, channel_instance);
+                result?;
+            }
+            if !channel.transient {
+                self.animation_commands.remove(&channel.actor);
+                self.animating.remove(&channel.actor);
+                actions.push(ActorAction::ClearAnimation {
+                    actor: channel.actor,
+                });
+            }
+        }
+        if destroyed {
+            if let Some(channels) = self.animation_channels.get_mut(&actor) {
+                channels.retain(|channel| channel.not_replaceable || !channel.transient);
+            }
+            actions.push(self.animation_channel_action(actor));
+        }
+        Ok(())
+    }
+
     pub(in crate::world) fn start_animation(
         &mut self,
         actor: usize,

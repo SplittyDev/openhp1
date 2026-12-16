@@ -305,6 +305,15 @@ impl ScriptRuntime {
             let name = runtime_name(source, name)?;
             let (rate, tween_time) = animation_parameters("PlayAnim", rest)?;
             let root_motion = animation_root_motion("PlayAnim", source, rest, 3)?;
+            self.replace_animation_channels(
+                actor,
+                actor_class,
+                instance,
+                source,
+                rest.get(2),
+                rest.get(3),
+                actions,
+            )?;
             let sequence_metadata_pending = !self.animation_sequences.contains_key(&actor);
             let configured = self.start_animation(
                 actor,
@@ -335,6 +344,15 @@ impl ScriptRuntime {
             let name = runtime_name(source, name)?;
             let (rate, tween_time) = animation_parameters("LoopAnim", rest)?;
             let root_motion = animation_root_motion("LoopAnim", source, rest, 4)?;
+            self.replace_animation_channels(
+                actor,
+                actor_class,
+                instance,
+                source,
+                rest.get(3),
+                rest.get(4),
+                actions,
+            )?;
             let sequence_metadata_pending = !self.animation_sequences.contains_key(&actor);
             let configured = self.start_animation(
                 actor,
@@ -375,6 +393,16 @@ impl ScriptRuntime {
                     ));
                 }
             };
+            // execTweenAnim calls AActor::PlayAnim with AT_Replace and no root.
+            self.replace_animation_channels(
+                actor,
+                actor_class,
+                instance,
+                source,
+                None,
+                None,
+                actions,
+            )?;
             self.start_animation(
                 actor,
                 actor_class,
@@ -580,13 +608,29 @@ impl ScriptRuntime {
                         .join(", ")
                 ));
             };
-            if rest.len() > 1
-                || rest
-                    .first()
-                    .is_some_and(|value| !matches!(value, Value::Bool(_) | Value::None))
-            {
-                return Err("CreateAnimChannel transient flag is not a bool".to_owned());
+            // HP1 declares `optional bool bTransient`; HP2 adds
+            // `optional bool bNotReplaceable`. Engine.dll stores them in the
+            // channel's flag bits 8 and 9 (HP2 `0x104160da..0x10416117`).
+            let mut flags = [false; 2];
+            if rest.len() > flags.len() {
+                return Err(format!(
+                    "CreateAnimChannel expects at most two flags, found {}",
+                    rest.len()
+                ));
             }
+            for (flag, value) in flags.iter_mut().zip(rest) {
+                *flag = match value {
+                    Value::Bool(value) => *value,
+                    Value::None => false,
+                    value => {
+                        return Err(format!(
+                            "CreateAnimChannel flag is {}, not a bool",
+                            value.kind()
+                        ));
+                    }
+                };
+            }
+            let [transient, not_replaceable] = flags;
             let root_bone = runtime_name(source, root_bone)?;
             let channel = self.spawn_actor(
                 actor,
@@ -613,6 +657,8 @@ impl ScriptRuntime {
                     .push(AnimationChannel {
                         root_bone,
                         actor: channel_actor,
+                        transient,
+                        not_replaceable,
                     });
                 actions.push(self.animation_channel_action(actor));
                 if let Some(sequences) = self.animation_sequences.get(&actor).cloned() {

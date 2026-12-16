@@ -2001,6 +2001,21 @@ impl LoadedScene {
         })
     }
 
+    /// Clears a channel actor's sequence, as `AnimSequence = None` does, so
+    /// it no longer layers over its owner's pose. Reports whether
+    /// `actor_index` is an animation channel.
+    pub fn clear_animation_channel(&mut self, actor_index: usize) -> bool {
+        let Some((_, channel)) = self.animation_channel_mut(actor_index) else {
+            return false;
+        };
+        channel.sequence = None;
+        channel.phase = 0.0;
+        channel.rate = 0.0;
+        channel.playing = false;
+        channel.looping = false;
+        true
+    }
+
     fn remove_animation_channel(&mut self, actor_index: usize) {
         for animation in &mut self.animations {
             animation

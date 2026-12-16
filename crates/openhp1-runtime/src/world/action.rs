@@ -653,6 +653,11 @@ pub enum ActorAction {
         actor: usize,
         skel_anim: Option<RuntimeObject>,
     },
+    /// `AnimSequence` became `None`: an animation channel stops contributing
+    /// to its owner's pose until it plays again.
+    ClearAnimation {
+        actor: usize,
+    },
     /// The owner's animation channels in the order `USkeletalMesh::ApplyAnim`
     /// layers them over the owner's pose.
     SetAnimationChannels {
@@ -738,6 +743,7 @@ impl ActorAction {
             | Self::SetSkin { actor, .. }
             | Self::SetTexture { actor, .. }
             | Self::SetSkelAnim { actor, .. }
+            | Self::ClearAnimation { actor }
             | Self::SetAnimationChannels { actor, .. }
             | Self::SetAmbientGlow { actor, .. }
             | Self::SetLightBrightness { actor, .. }
