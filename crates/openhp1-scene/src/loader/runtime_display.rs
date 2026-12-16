@@ -148,6 +148,22 @@ impl LoadedScene {
         self.rebuild_current_actor_render(actor_index)
     }
 
+    /// Updates the `CollisionHeight` that aligns a skeletal mesh with the
+    /// bottom of its collision cylinder. HP2's `USkeletalMesh::GetMeshCoords`
+    /// (`Engine.dll` `0x10429acb`) reads the live field at actor `+0x1f8`,
+    /// so a script `SetCollisionSize` moves the drawn mesh immediately.
+    pub fn set_actor_collision_height(&mut self, actor_index: usize, height: f32) -> Result<bool> {
+        ensure!(height.is_finite(), "actor collision height is not finite");
+        self.actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?;
+        if self.actor_states[actor_index].actor.collision_height == height {
+            return Ok(false);
+        }
+        self.actor_states[actor_index].actor.collision_height = height;
+        self.rebuild_current_actor_render(actor_index)
+    }
+
     pub fn set_actor_draw_scale(&mut self, actor_index: usize, draw_scale: f32) -> Result<bool> {
         ensure!(draw_scale.is_finite(), "actor draw scale is not finite");
         let actor = self

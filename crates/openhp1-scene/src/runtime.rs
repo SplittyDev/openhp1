@@ -390,6 +390,12 @@ pub fn apply_runtime_actions_with(
                 }
                 bone_positions_changed = true;
             }
+            ActorAction::SetCollisionHeight { actor, height } => {
+                if scene.set_actor_collision_height(actor, height)? {
+                    transformed = true;
+                    bone_positions_changed = true;
+                }
+            }
             ActorAction::SetPhysics { actor, physics } => {
                 transformed |= scene.set_actor_physics(actor, physics)?;
                 runtime.clear_actor_visual_bounds(actor);

@@ -470,6 +470,11 @@ fn apply_actions(
                     runtime.set_actor_visual_bounds(actor, minimum, maximum)?;
                 }
             }
+            ActorAction::SetCollisionHeight { actor, height } => {
+                stats.visibility += 1;
+                stats.visibility_changed +=
+                    usize::from(scene.set_actor_collision_height(actor, height)?);
+            }
             ActorAction::SetPhysics { actor, physics } => {
                 stats.visibility += 1;
                 stats.visibility_changed += usize::from(scene.set_actor_physics(actor, physics)?);

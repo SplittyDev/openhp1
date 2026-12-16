@@ -1067,6 +1067,10 @@ impl ScriptRuntime {
                 self.set_actor_value(actor_class, instance, "CollisionWidth", Value::Float(width))?;
             }
             self.refresh_cached_collision_actor(actor, actor_class, instance)?;
+            actions.push(ActorAction::SetCollisionHeight {
+                actor,
+                height: *height,
+            });
             return Ok(Value::Bool(true));
         }
         if index == SET_PHYSICS {

@@ -485,7 +485,14 @@ authored placement. The shipped `Engine.dll` reads the actor byte at offset
 `0x30` for this condition, and `AActor::setPhysics` writes that same byte. Its
 vertical adjustment is
 `(Mesh.Origin.Z - Mesh.BoundingBox.Min.Z) * Mesh.Scale.Z * DrawScale -
-CollisionHeight - 2.5`, matching the shipped `Engine.dll`. Mover geometry comes
+CollisionHeight - 2.5`, matching the shipped `Engine.dll`. The engine reads the
+live `CollisionHeight` each frame: HP2's `USkeletalMesh::GetMeshCoords`
+(`0x10429acb`) loads it from actor `+0x1f8`, the field
+`AActor::SetCollisionSize` writes (`0x10380912`). The runtime therefore reports
+every `CollisionHeight` change, and the scene rebuilds the alignment.
+HP2's `harry.MountFinish` halves the collision size and lowers `PrePivot.Z` by
+the new height. The live alignment then raises the mesh by the same amount,
+so Harry stays drawn at his feet instead of sinking into the ledge. Mover geometry comes
 from the brush model's `Polys` export and follows UE1's
 `Location * Rotation * MainScale * -PrePivot` transform; runtime mover rotation
 therefore pivots around `Location`. A `MainScale` transform with negative

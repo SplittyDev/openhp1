@@ -875,6 +875,14 @@ fn scene_property_action(
                 physics: *physics,
             }
         }
+        (name, StoredValue::Value(Value::Float(height)))
+            if name.eq_ignore_ascii_case("CollisionHeight") =>
+        {
+            ActorAction::SetCollisionHeight {
+                actor,
+                height: *height,
+            }
+        }
         (name, StoredValue::Value(Value::Float(draw_scale)))
             if name.eq_ignore_ascii_case("DrawScale") =>
         {
@@ -959,7 +967,22 @@ fn scene_property_action(
 
 #[cfg(test)]
 mod tests {
-    use super::{ActorAction, StoredValue, Value, scene_projection_actions};
+    use super::{ActorAction, StoredValue, Value, scene_projection_actions, scene_property_action};
+
+    #[test]
+    fn collision_height_assignment_projects_to_the_scene() {
+        assert_eq!(
+            scene_property_action(
+                7,
+                "CollisionHeight",
+                &StoredValue::Value(Value::Float(21.0))
+            ),
+            Some(ActorAction::SetCollisionHeight {
+                actor: 7,
+                height: 21.0,
+            })
+        );
+    }
 
     #[test]
     fn nonnegative_anim_frame_projects_to_the_scene() {

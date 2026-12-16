@@ -633,6 +633,12 @@ pub enum ActorAction {
         actor: usize,
         physics: u8,
     },
+    /// The actor's `CollisionHeight` changed. Engine mesh coordinates read
+    /// it each frame to align a skeletal mesh with its cylinder's bottom.
+    SetCollisionHeight {
+        actor: usize,
+        height: f32,
+    },
     SetDrawScale {
         actor: usize,
         draw_scale: f32,
@@ -743,6 +749,7 @@ impl ActorAction {
             | Self::SetDrawType { actor, .. }
             | Self::SetMesh { actor, .. }
             | Self::SetPhysics { actor, .. }
+            | Self::SetCollisionHeight { actor, .. }
             | Self::SetDrawScale { actor, .. }
             | Self::SetStyle { actor, .. }
             | Self::SetScaleGlow { actor, .. }

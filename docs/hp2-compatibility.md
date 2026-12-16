@@ -118,6 +118,25 @@ and `Adv3DungeonQuest`. The same `Render.dll` path also handles surfaces with
 only `PF_Modulated`; for them it changes only depth writes, which OpenHP1
 does not model.
 
+### Root motion
+
+HP2's `AActor::PlayAnim` (`0x10416830`) compares `RootBone` with `Move`.
+When they match, it clears the bone name and sets bit `0x20` of the actor's
+flags at `+0x28`; any other root bone clears the bit. During the actor tick
+(`0x103c1d39`-`0x103c1f39`), an actor with that bit, `Role == ROLE_Authority`,
+and a mesh calls the mesh's `GetRootMovement` (`USkeletalMesh` `0x1042d830`).
+That call returns the root translation accumulated by `ApplyAnim`,
+transformed to world space, and then clears it. The tick moves the actor with
+one `MoveActor`. If that move is blocked, it slides once along the hit normal
+and passes any unmoved remainder to `AdjustRootMovement` (`0x1042d9e0`). That
+remainder goes into a local accumulator at cache `+0x8c`. Where it is consumed
+is not yet traced. OpenHP1 still applies root motion through HP1's
+`moveSmooth` path and drops the remainder.
+
+The climb animations in `harry.Mounting` use this root motion.
+`harry.MountFinish` halves Harry's collision radius and height while he
+climbs, so his cylinder overlaps the ledge face by half a radius in retail too.
+
 ## Script bytecode
 
 HP2's `Core.dll` numbers part of the script token table differently from
