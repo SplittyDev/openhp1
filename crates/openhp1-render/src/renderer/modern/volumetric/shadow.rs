@@ -1493,6 +1493,7 @@ mod tests {
                 location: Vec3::ZERO,
                 rotation: Default::default(),
             }),
+            vertex_opacities: Vec::new(),
         }
     }
 

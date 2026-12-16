@@ -7,7 +7,7 @@ mod tick;
 
 pub use player::{
     BossHealthUiState, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,
-    PlayerTravelState, PlayerUiState,
+    PlayerLumos, PlayerTravelState, PlayerUiState,
 };
 pub(super) use tick::decode_latent_action;
 use tick::{

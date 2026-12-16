@@ -87,6 +87,37 @@ Notable differences in the file inventory:
   version-79 world models decode, so the cause is data-specific rather than a
   format-wide change. The cause has not been investigated.
 
+### Lumos surfaces
+
+Secret walls that Lumos opens, and stones that Lumos makes appear, are world
+BSP surfaces flagged `PF_Modulated | 0x800000`. A permanent invisible mover,
+such as `Grounds_Night` `Mover13` (`Tag=Lumos01`) or `Adv1Willow` `Mover1`
+(`Tag=LumosDoor01`), blocks the opening until a `LumosTrigger` event moves it.
+`Render.dll` drives the visuals natively from the viewport player's
+`bLumosOn` at offset `0x950` and `fLumosRadius` at `0x954`. `LumosLight.TurnOn`
+sets the former, and the latter is a class default:
+
+- Reveal (`0x10b2251c`-`0x10b2268b`): while `bLumosOn` is set, every node
+  whose zones both equal the view zone, and that has a vertex nearer the
+  player's `Location` than `fLumosRadius`, ORs `0x40000` into its surface's
+  flags. Nothing clears that bit, so the reveal is permanent for the level.
+  Some maps save it already set.
+- Draw (`0x10b25dbd`-`0x10b260c7`, the non-span device path): an unrevealed
+  surface draws with alpha 0 and depth writes (solid), or with alpha 255
+  (invisible) when it also has `0x200000`. A revealed node takes `d`, the
+  distance from the player to its nearest point, and computes
+  `x = min(d / (0.8 * fLumosRadius), 1)`. A plain surface then uses
+  `min(trunc(255 - 255x), 200)` and writes depth only at 0. A `0x200000`
+  surface uses `max(trunc(255x), 100)`. The fade does not check `bLumosOn`.
+
+`ScriptRuntime::player_lumos` reads those fields, and
+`LoadedScene::update_lumos_surfaces` reproduces the reveal and per-node alpha
+each frame, using the camera's zone as the view zone. HP2 maps with Lumos
+surfaces include `Grounds_Night`, `Grounds_hub`, `Adv1Willow`, `Ch6WizardCard`,
+and `Adv3DungeonQuest`. The same `Render.dll` path also handles surfaces with
+only `PF_Modulated`; for them it changes only depth writes, which OpenHP1
+does not model.
+
 ## Script bytecode
 
 HP2's `Core.dll` numbers part of the script token table differently from

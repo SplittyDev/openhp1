@@ -412,6 +412,23 @@ present and clears masking only for translucent surfaces.
 Actors with `Opacity < 1` use HP1's native `SrcAlpha` / `OneMinusSrcAlpha`
 blend, clear masking, and join the same depth-tested, non-writing sorted pass.
 
+HP2 Lumos surfaces are world BSP surfaces with both `PF_Modulated` (`0x40`)
+and HP2's Lumos bit (`0x800000`, UE1's `PF_HighShadowDetail`). HP2's
+`D3DDrv` `SetBlending` (`0x10009315`) tests both bits before any other blend
+flag and selects `INVSRCALPHA`/`SRCALPHA`, so the source alpha is the
+fraction of the destination that stays visible. Stage-0 alpha is texture
+alpha times the diffuse alpha that `Render.dll` passes to
+`DrawComplexSurface`. The scene supplies that alpha per BSP node through
+`RenderScene::vertex_opacities`; [`hp2-compatibility.md`](hp2-compatibility.md)
+describes how it is chosen. Surfaces that start visible use the depth-writing
+`InverseAlphaOccluding` mode. Surfaces with `0x200000` (UE1's `PF_Gouraud`),
+which start invisible, use `InverseAlpha` without depth writes. Retail writes
+depth for a visible-start surface only while its alpha is 0, so once a revealed
+surface fades open, OpenHP1 still writes its depth. Only translucent geometry
+drawn behind it later is affected. Retail fades each node by the nearest
+vertex of its clipped facet; OpenHP1 uses the node's unclipped vertices. HP1's
+`Render.dll` has no such path, and no HP1 map has both bits on a surface.
+
 Masked P8 textures discard palette index zero, invisible surfaces are omitted,
 and only surfaces or textures marked two-sided disable backface culling.
 When a map has fake backdrops, the renderer first draws the same BSP from the

@@ -124,7 +124,10 @@ impl SubmissionGeometry {
             } else if material.masked
                 || matches!(
                     material.mode,
-                    SurfaceMode::Translucent | SurfaceMode::Modulated
+                    SurfaceMode::Translucent
+                        | SurfaceMode::Modulated
+                        | SurfaceMode::InverseAlpha
+                        | SurfaceMode::InverseAlphaOccluding
                 )
             {
                 list2.push(record);
@@ -516,6 +519,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            vertex_opacities: Vec::new(),
         }
     }
 

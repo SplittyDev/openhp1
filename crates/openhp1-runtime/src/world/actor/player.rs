@@ -35,6 +35,17 @@ pub struct HudWarningUiState {
     pub visible: bool,
 }
 
+/// HP2 `PlayerPawn` Lumos fields that `Render.dll` reads natively each frame
+/// to reveal and fade Lumos surfaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlayerLumos {
+    pub location: [f32; 3],
+    /// `PlayerPawn.bLumosOn`.
+    pub on: bool,
+    /// `PlayerPawn.fLumosRadius`.
+    pub radius: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayerUiState {
     pub health: f32,
@@ -214,6 +225,41 @@ impl ScriptRuntime {
             }
         }
         Ok(())
+    }
+
+    /// Reads the player's Lumos fields, or `None` when the player class does
+    /// not declare them (HP1's `PlayerPawn` has neither).
+    pub fn player_lumos(&mut self) -> DispatchResult<Option<PlayerLumos>> {
+        let Some(actor) = self.player_actor else {
+            return Ok(None);
+        };
+        let class = self
+            .actor_classes
+            .get(&actor)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor })?;
+        let class = self.resolved_object(&class)?;
+        let instance = self
+            .instances
+            .get(&actor)
+            .cloned()
+            .ok_or(DispatchError::ActiveActorContext { actor })?;
+        let on = match self.instance_property(&class, &instance, "bLumosOn")? {
+            Some(StoredValue::Value(Value::Bool(on))) => on,
+            _ => return Ok(None),
+        };
+        let radius = match self.instance_property(&class, &instance, "fLumosRadius")? {
+            Some(StoredValue::Value(Value::Float(radius))) => radius,
+            _ => return Ok(None),
+        };
+        let location = self
+            .actor_vector(&class, &instance, "Location")
+            .map_err(|message| DispatchError::UnresolvedObject { message })?;
+        Ok(Some(PlayerLumos {
+            location,
+            on,
+            radius,
+        }))
     }
 
     pub fn player_ui_state(&mut self) -> DispatchResult<PlayerUiState> {

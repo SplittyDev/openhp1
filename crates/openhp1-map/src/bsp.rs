@@ -57,7 +57,16 @@ impl PolyFlags {
     pub const NO_SMOOTH: Self = Self(0x0000_0800);
     pub const HIGH_LEDGE: Self = Self(0x0000_1000);
     pub const SMALL_WAVY: Self = Self(0x0000_2000);
+    /// HP2 `Render.dll` reuses UE1's `PF_DirtyShadows` bit as the permanent
+    /// mark set on a Lumos surface once a lit player comes within range.
+    pub const LUMOS_REVEALED: Self = Self(0x0004_0000);
+    /// HP2 reuses UE1's `PF_Gouraud` bit on Lumos surfaces that are invisible
+    /// until revealed, rather than visible until revealed.
+    pub const LUMOS_APPEARS: Self = Self(0x0020_0000);
     pub const UNLIT: Self = Self(0x0040_0000);
+    /// HP2 reuses UE1's `PF_HighShadowDetail` bit. Together with `MODULATED`
+    /// it marks a Lumos surface that `Render.dll` fades by player distance.
+    pub const LUMOS: Self = Self(0x0080_0000);
     pub const PORTAL: Self = Self(0x0400_0000);
     pub const MIRRORED: Self = Self(0x0800_0000);
     pub const ALPHA_BLEND: Self = Self(0x1000_0000);

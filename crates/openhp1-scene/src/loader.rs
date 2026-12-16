@@ -33,6 +33,7 @@ use crate::{
     render_to_unreal, unreal_to_render,
 };
 
+mod lumos;
 mod runtime_display;
 mod runtime_light;
 
@@ -72,6 +73,7 @@ pub struct LoadedScene {
     changed_lightmaps: Vec<usize>,
     particles: HashMap<usize, ParticleSystem>,
     particle_view_rotation: Mat4,
+    lumos: lumos::LumosSurfaces,
     actor_render: ActorRenderContext,
 }
 
@@ -388,7 +390,7 @@ impl LoadedScene {
                 "map has fake backdrops but no BSP SkyZoneInfo"
             );
         }
-        Ok(Self {
+        let mut scene = Self {
             path,
             levels,
             render: RenderScene {
@@ -403,6 +405,7 @@ impl LoadedScene {
                 transmission_masks,
                 warp_portals,
                 sky_zone,
+                vertex_opacities: Vec::new(),
             },
             points: actor_render.model.points.len(),
             nodes: actor_render.model.nodes.len(),
@@ -433,8 +436,13 @@ impl LoadedScene {
             changed_lightmaps: Vec::new(),
             particles: HashMap::new(),
             particle_view_rotation: Mat4::IDENTITY,
+            lumos: lumos::LumosSurfaces::new(&actor_render.model),
             actor_render,
-        })
+        };
+        // Until the runtime reports a player, Lumos surfaces keep their
+        // unrevealed alpha.
+        scene.update_lumos_surfaces(None, 0);
+        Ok(scene)
     }
 
     pub fn collision(&self) -> Arc<BspCollision> {
@@ -5783,7 +5791,25 @@ fn bsp_surface_material(
     }
     material.volumetric_source = flags.contains(PolyFlags::FAKE_BACKDROP);
     material.small_wavy = flags.contains(PolyFlags::SMALL_WAVY);
+    if is_lumos_surface(flags) && material.mode != SurfaceMode::Hidden {
+        // HP2 `D3DDrv` `SetBlending` checks both bits before translucency and
+        // selects `INVSRCALPHA`/`SRCALPHA`. Only alpha testing still follows
+        // `PF_Masked`. `Render.dll` keeps depth writes only for the surfaces
+        // that start visible; `LUMOS_APPEARS` ones never write depth.
+        material.mode = if flags.contains(PolyFlags::LUMOS_APPEARS) {
+            SurfaceMode::InverseAlpha
+        } else {
+            SurfaceMode::InverseAlphaOccluding
+        };
+        material.masked = flags.contains(PolyFlags::MASKED) || texture_flags.masked;
+    }
     material
+}
+
+/// HP2 `Render.dll` sends world BSP surfaces with both `PF_Modulated` and
+/// HP2's Lumos bit through its distance fade.
+fn is_lumos_surface(flags: PolyFlags) -> bool {
+    flags.contains(PolyFlags::MODULATED) && flags.contains(PolyFlags::LUMOS)
 }
 
 fn bsp_root_portal(
@@ -7410,6 +7436,7 @@ mod tests {
                 transmission_masks: Default::default(),
                 warp_portals: Vec::new(),
                 sky_zone: None,
+                vertex_opacities: Vec::new(),
             },
             points: 0,
             nodes: 0,
@@ -7499,6 +7526,7 @@ mod tests {
             .into_iter()
             .collect(),
             particle_view_rotation: glam::Mat4::IDENTITY,
+            lumos: Default::default(),
             actor_render: super::ActorRenderContext {
                 packages,
                 map,

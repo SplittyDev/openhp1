@@ -819,6 +819,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            vertex_opacities: Vec::new(),
         };
         let texture_colors = source_texture_colors(&scene);
         let fixtures = point_fixtures(&scene, &texture_colors);

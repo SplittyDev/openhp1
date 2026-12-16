@@ -39,7 +39,7 @@ use target::{DepthTarget, SampledTarget};
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MAX_WARP_PORTAL_DEPTH: usize = 3;
 const PIPELINES_PER_MODE: usize = 8;
-const PIPELINE_COUNT: usize = 40;
+const PIPELINE_COUNT: usize = 56;
 const AUTO_UV_PER_SECOND: f32 = 64.0;
 const CHECKERBOARD_MEMORY_BYTES: usize = 2 * 2 * 4;
 #[cfg(test)]
@@ -370,7 +370,7 @@ impl Renderer {
             device.limits().max_texture_dimension_2d,
         );
         let fallback_texture = scene.textures.len();
-        let vertices: Vec<_> = scene
+        let mut vertices: Vec<_> = scene
             .mesh
             .positions
             .iter()
@@ -522,6 +522,7 @@ impl Renderer {
                 }
             })
             .collect();
+        apply_vertex_opacities(&mut vertices, scene);
         let bounds = scene_bounds(&vertices);
         let (material_bindings, surface_bindings) =
             material_bindings(scene, fallback_texture, settings.detail_textures);
@@ -770,6 +771,8 @@ impl Renderer {
                 2 => SurfaceMode::Modulated,
                 3 => SurfaceMode::AlphaBlended,
                 4 => SurfaceMode::DepthOnly,
+                5 => SurfaceMode::InverseAlphaOccluding,
+                6 => SurfaceMode::InverseAlpha,
                 _ => unreachable!(),
             };
             create_pipeline(
@@ -823,6 +826,8 @@ impl Renderer {
                     2 => SurfaceMode::Modulated,
                     3 => SurfaceMode::AlphaBlended,
                     4 => SurfaceMode::DepthOnly,
+                    5 => SurfaceMode::InverseAlphaOccluding,
+                    6 => SurfaceMode::InverseAlpha,
                     _ => unreachable!(),
                 };
                 create_pipeline(
@@ -1074,6 +1079,7 @@ impl Renderer {
                     .to_array();
             vertex.environment_map = f32::from(material.environment_map);
         }
+        apply_vertex_opacities(&mut self.vertices, scene);
         for mirror in &mut self.mirrors {
             let Some(plane) = mirror_plane(scene, &self.vertices, mirror.surface) else {
                 return false;
@@ -2192,6 +2198,20 @@ fn display_gamma(brightness: f32) -> f32 {
     1.0 / (brightness * 2.0).clamp(0.05, 2.99)
 }
 
+/// Replaces the packed alpha of the scene's per-frame opacity ranges.
+fn apply_vertex_opacities(vertices: &mut [Vertex], scene: &RenderScene) {
+    for range in &scene.vertex_opacities {
+        let alpha = pack_vertex_color(Vec3::ZERO, range.opacity)[3];
+        for vertex in vertices
+            .get_mut(range.vertices.clone())
+            .into_iter()
+            .flatten()
+        {
+            vertex.vertex_color[3] = alpha;
+        }
+    }
+}
+
 fn pack_vertex_color(color: Vec3, opacity: f32) -> [u8; 4] {
     let color = color.clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
     let opacity = if opacity.is_finite() {
@@ -2576,6 +2596,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: vec![],
             sky_zone: None,
+            vertex_opacities: Vec::new(),
         };
 
         let (bindings, surfaces) = material_bindings(&scene, 4, true);
@@ -2600,6 +2621,7 @@ mod tests {
                     transmission_masks: Default::default(),
                     warp_portals: vec![],
                     sky_zone: None,
+                    vertex_opacities: Vec::new(),
                 },
                 3,
                 true,
@@ -2707,6 +2729,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: vec![],
             sky_zone: None,
+            vertex_opacities: Vec::new(),
         };
 
         let (_, surfaces) = material_bindings(&scene, 0, false);

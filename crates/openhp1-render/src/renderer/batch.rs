@@ -122,6 +122,8 @@ pub(super) fn pipeline_index(material: SurfaceMaterial) -> usize {
         SurfaceMode::Modulated => 2,
         SurfaceMode::AlphaBlended => 3,
         SurfaceMode::DepthOnly => 4,
+        SurfaceMode::InverseAlphaOccluding => 5,
+        SurfaceMode::InverseAlpha => 6,
     };
     mode * PIPELINES_PER_MODE
         + usize::from(material.unlit) * 4

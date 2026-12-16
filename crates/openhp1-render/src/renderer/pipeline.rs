@@ -270,6 +270,21 @@ pub(super) fn fragment_entry(
             (true, true) => "fragment_modern_unlit_blended_masked",
         };
     }
+    if matches!(
+        mode,
+        SurfaceMode::InverseAlpha | SurfaceMode::InverseAlphaOccluding
+    ) {
+        return match (modern, unlit, masked) {
+            (false, false, false) => "fragment_inverse_alpha",
+            (false, false, true) => "fragment_inverse_alpha_masked",
+            (false, true, false) => "fragment_unlit_inverse_alpha",
+            (false, true, true) => "fragment_unlit_inverse_alpha_masked",
+            (true, false, false) => "fragment_modern_inverse_alpha",
+            (true, false, true) => "fragment_modern_inverse_alpha_masked",
+            (true, true, false) => "fragment_modern_unlit_inverse_alpha",
+            (true, true, true) => "fragment_modern_unlit_inverse_alpha_masked",
+        };
+    }
     if modern {
         return match (mode, masked, unlit) {
             (SurfaceMode::Opaque | SurfaceMode::DepthOnly, false, false) => "fragment_modern",
@@ -288,7 +303,14 @@ pub(super) fn fragment_entry(
                 true,
                 _,
             ) => "fragment_modern_blended_masked",
-            (SurfaceMode::Backdrop | SurfaceMode::Hidden, _, _) => unreachable!(),
+            (
+                SurfaceMode::Backdrop
+                | SurfaceMode::Hidden
+                | SurfaceMode::InverseAlpha
+                | SurfaceMode::InverseAlphaOccluding,
+                _,
+                _,
+            ) => unreachable!(),
         };
     }
     match (mode, masked, unlit) {
@@ -306,7 +328,14 @@ pub(super) fn fragment_entry(
             true,
             _,
         ) => "fragment_blended_masked",
-        (SurfaceMode::Backdrop | SurfaceMode::Hidden, _, _) => unreachable!(),
+        (
+            SurfaceMode::Backdrop
+            | SurfaceMode::Hidden
+            | SurfaceMode::InverseAlpha
+            | SurfaceMode::InverseAlphaOccluding,
+            _,
+            _,
+        ) => unreachable!(),
     }
 }
 
@@ -328,6 +357,11 @@ pub(super) fn blend_state(mode: SurfaceMode) -> Option<wgpu::BlendState> {
             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
             operation: wgpu::BlendOperation::Add,
         },
+        SurfaceMode::InverseAlpha | SurfaceMode::InverseAlphaOccluding => wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            dst_factor: wgpu::BlendFactor::SrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
         SurfaceMode::Backdrop | SurfaceMode::Hidden => unreachable!(),
     };
     Some(wgpu::BlendState {
@@ -337,7 +371,10 @@ pub(super) fn blend_state(mode: SurfaceMode) -> Option<wgpu::BlendState> {
 }
 
 pub(super) fn depth_write_enabled(mode: SurfaceMode) -> bool {
-    matches!(mode, SurfaceMode::Opaque | SurfaceMode::DepthOnly)
+    matches!(
+        mode,
+        SurfaceMode::Opaque | SurfaceMode::DepthOnly | SurfaceMode::InverseAlphaOccluding
+    )
 }
 
 pub(super) fn color_write_mask(mode: SurfaceMode) -> wgpu::ColorWrites {

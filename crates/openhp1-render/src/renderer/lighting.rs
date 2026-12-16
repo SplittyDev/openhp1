@@ -302,6 +302,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            vertex_opacities: Vec::new(),
         };
         let (lightmaps, lights) = gpu_data(
             &scene,

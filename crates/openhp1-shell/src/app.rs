@@ -1737,6 +1737,23 @@ impl Graphics {
             }
             Err(error) => self.last_error = Some(format!("player camera failed: {error}")),
         }
+        self.update_lumos_surfaces();
+    }
+
+    /// HP2's `Render.dll` reads the viewport player's Lumos fields every frame
+    /// to reveal and fade Lumos BSP surfaces in the camera's zone.
+    fn update_lumos_surfaces(&mut self) {
+        let player = match self.runtime.player_lumos() {
+            Ok(player) => player,
+            Err(error) => {
+                self.last_error = Some(format!("could not read the player's Lumos state: {error}"));
+                None
+            }
+        };
+        let view_zone = self.scene.zone_at(self.camera.position);
+        if self.scene.update_lumos_surfaces(player, view_zone) {
+            self.vertices_dirty = true;
+        }
     }
 
     fn dispatch_cutscene_skip(&mut self) -> bool {

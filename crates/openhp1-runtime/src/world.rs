@@ -37,7 +37,7 @@ pub use action::{
 };
 pub use actor::{
     BossHealthUiState, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,
-    PlayerTravelState, PlayerUiState,
+    PlayerLumos, PlayerTravelState, PlayerUiState,
 };
 pub use canvas::CanvasTile;
 pub use error::{DispatchError, DispatchResult};

@@ -183,6 +183,11 @@ pub enum SurfaceMode {
     AlphaBlended,
     /// Writes depth without changing the color target.
     DepthOnly,
+    /// HP2 Lumos surfaces: `INVSRCALPHA`/`SRCALPHA`, so opacity is the
+    /// fraction of the destination that shows through. Writes depth.
+    InverseAlphaOccluding,
+    /// As `InverseAlphaOccluding`, without depth writes.
+    InverseAlpha,
     /// Samples the rendered sky zone in screen space.
     Backdrop,
     /// Not submitted to the GPU.
@@ -277,6 +282,16 @@ pub struct RenderScene {
     pub warp_portals: Vec<WarpPortal>,
     /// A fixed UE1 sky-box viewpoint rendered behind the main scene.
     pub sky_zone: Option<SkyZone>,
+    /// Vertex ranges whose alpha replaces their material opacity.
+    pub vertex_opacities: Vec<VertexOpacity>,
+}
+
+/// A per-frame alpha for a contiguous vertex range, such as one HP2 Lumos
+/// BSP node polygon.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VertexOpacity {
+    pub vertices: std::ops::Range<usize>,
+    pub opacity: f32,
 }
 
 impl RenderScene {
@@ -388,6 +403,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            vertex_opacities: Vec::new(),
         };
 
         assert!(scene.set_light_brightness(7, 128));

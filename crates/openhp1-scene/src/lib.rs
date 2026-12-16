@@ -15,8 +15,8 @@ pub use openhp1_map::{BspNode, LightVisibility, LightmapImage, Rotator, SkyZone,
 pub use openhp1_package::{GameProfile, GameSettings};
 pub use render::{
     ActorSubmission, Corona, CoronaVisibility, RenderLight, RenderLightmap, RenderScene,
-    SurfaceMaterial, SurfaceMode, TextureImage, TextureMipImage, TransmissionMask, WarpCoordinates,
-    WarpPortal,
+    SurfaceMaterial, SurfaceMode, TextureImage, TextureMipImage, TransmissionMask, VertexOpacity,
+    WarpCoordinates, WarpPortal,
 };
 pub use runtime::{
     apply_runtime_actions, apply_runtime_actions_with, initialize_runtime, initialize_runtime_with,

@@ -197,6 +197,34 @@ fn fragment_blended_masked(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 
 @fragment
+fn fragment_inverse_alpha(input: VertexOutput) -> @location(0) vec4<f32> {
+    return inverse_alpha(input, apply_classic_light(input, sample_color(input.texture_coordinates)));
+}
+
+@fragment
+fn fragment_inverse_alpha_masked(input: VertexOutput) -> @location(0) vec4<f32> {
+    let texture_color = sample_color(input.texture_coordinates);
+    if texture_color.a < 0.5 {
+        discard;
+    }
+    return inverse_alpha(input, apply_classic_light(input, texture_color));
+}
+
+@fragment
+fn fragment_unlit_inverse_alpha(input: VertexOutput) -> @location(0) vec4<f32> {
+    return inverse_alpha(input, apply_vertex_light(input, sample_color(input.texture_coordinates)));
+}
+
+@fragment
+fn fragment_unlit_inverse_alpha_masked(input: VertexOutput) -> @location(0) vec4<f32> {
+    let texture_color = sample_color(input.texture_coordinates);
+    if texture_color.a < 0.5 {
+        discard;
+    }
+    return inverse_alpha(input, apply_vertex_light(input, texture_color));
+}
+
+@fragment
 fn fragment_unlit_blended(input: VertexOutput) -> @location(0) vec4<f32> {
     let color = apply_vertex_light(input, sample_color(input.texture_coordinates));
     return apply_opacity(input, color);
@@ -296,6 +324,38 @@ fn fragment_modern_blended_masked(input: VertexOutput) -> @location(0) vec4<f32>
         discard;
     }
     return color;
+}
+
+@fragment
+fn fragment_modern_inverse_alpha(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = apply_modern_light(input, sample_color(input.texture_coordinates));
+    return clamp(inverse_alpha(input, color), vec4(0.0), vec4(1.0));
+}
+
+@fragment
+fn fragment_modern_inverse_alpha_masked(input: VertexOutput) -> @location(0) vec4<f32> {
+    let texture_color = sample_color(input.texture_coordinates);
+    if texture_color.a < 0.5 {
+        discard;
+    }
+    let color = apply_modern_light(input, texture_color);
+    return clamp(inverse_alpha(input, color), vec4(0.0), vec4(1.0));
+}
+
+@fragment
+fn fragment_modern_unlit_inverse_alpha(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = apply_modern_vertex_light(input, sample_color(input.texture_coordinates));
+    return clamp(inverse_alpha(input, color), vec4(0.0), vec4(1.0));
+}
+
+@fragment
+fn fragment_modern_unlit_inverse_alpha_masked(input: VertexOutput) -> @location(0) vec4<f32> {
+    let texture_color = sample_color(input.texture_coordinates);
+    if texture_color.a < 0.5 {
+        discard;
+    }
+    let color = apply_modern_vertex_light(input, texture_color);
+    return clamp(inverse_alpha(input, color), vec4(0.0), vec4(1.0));
 }
 
 @fragment
@@ -576,6 +636,13 @@ fn preserve_environment_coverage(input: VertexOutput, color: vec4<f32>) -> vec4<
     // alpha is otherwise unused. Modern uses target alpha to distinguish
     // geometry from the backdrop, so opaque environment meshes retain coverage.
     return select(color, vec4(color.rgb, 1.0), input.environment_color.r >= 0.0);
+}
+
+fn inverse_alpha(input: VertexOutput, color: vec4<f32>) -> vec4<f32> {
+    // HP2 D3DDrv modulates texture alpha by the diffuse alpha that Render.dll
+    // supplies per Lumos surface; the blend then keeps that fraction of the
+    // destination. RGB is not premultiplied.
+    return vec4(color.rgb, color.a * input.vertex_color.a);
 }
 
 fn masked_alpha(input: VertexOutput, texture_alpha: f32, final_alpha: f32) -> f32 {
