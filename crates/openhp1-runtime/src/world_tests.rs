@@ -4361,6 +4361,90 @@ fn actors_tick_after_their_tick_parents_and_owner() {
 }
 
 #[test]
+fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-interpolating-pawn-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package_for("Pawn")).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .class_defaults
+        .insert(class_id.clone(), InstanceState::default());
+    let fields = [
+        "Physics",
+        "Location",
+        "OldLocation",
+        "Velocity",
+        "Rotation",
+        "DesiredRotation",
+        "RotationRate",
+        "AccelRate",
+        "bRotateToDesired",
+        "bFixedRotationDir",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| (name, runtime_actor_id(100 + index)))
+    .collect::<HashMap<_, _>>();
+    for (name, field) in &fields {
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(field.clone()),
+        );
+    }
+    let actor = 1;
+    runtime.actor_classes.insert(actor, class_id);
+    let velocity = [40.0, -80.0, -20.0];
+    let rotation = [3496, 22790, 0];
+    let mut instance = [
+        // `PHYS_Interpolating`
+        ("Physics", Value::Byte(8)),
+        ("Location", Value::Vector([-304.0, 1847.0, 2752.0])),
+        ("OldLocation", Value::Vector([-305.0, 1848.0, 2752.0])),
+        ("Velocity", Value::Vector(velocity)),
+        ("Rotation", Value::Rotator(rotation)),
+        ("DesiredRotation", Value::Rotator(rotation)),
+        ("RotationRate", Value::Rotator([4096, 50000, 3072])),
+        ("AccelRate", Value::Float(500.0)),
+        ("bRotateToDesired", Value::Bool(true)),
+        ("bFixedRotationDir", Value::Bool(false)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (fields[name].clone(), StoredValue::Value(value)))
+    .collect::<InstanceState>();
+
+    runtime
+        .tick_actor_physics(actor, &class, &mut instance, 0.05, &mut Vec::new())
+        .unwrap();
+    assert_eq!(
+        instance.get(&fields["Velocity"]),
+        Some(&StoredValue::Value(Value::Vector(velocity)))
+    );
+    assert_eq!(
+        instance.get(&fields["Rotation"]),
+        Some(&StoredValue::Value(Value::Rotator(rotation)))
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn positive_lifespans_expire_once_at_zero() {
     let mut lifespan = 0.1;
     assert!(!advance_lifespan(&mut lifespan, 0.04));

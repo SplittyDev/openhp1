@@ -302,6 +302,11 @@ impl ScriptRuntime {
                 PHYS_ROLLING => {
                     self.tick_rolling(actor, class, instance, elapsed, actions)?;
                 }
+                // `APawn::performPhysics` has no interpolating case in either
+                // engine (HP1 `Engine.dll` switch; HP2 jump table `0x103f2da0`
+                // sends mode 8 past every movement routine). An interpolation
+                // manager moves the pawn and sets its `Velocity` instead.
+                PHYS_INTERPOLATING if pawn => {}
                 PHYS_INTERPOLATING => {
                     self.tick_interpolating(actor, class, instance, elapsed, actions)?;
                 }

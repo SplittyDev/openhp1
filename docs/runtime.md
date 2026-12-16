@@ -131,6 +131,14 @@ beside `bInterpolating`'s `0x8`) with its current `Rotation` instead of the
 path rotation (HP2 `Engine.dll` `0x10405148`). `Pawn.FollowSplinePath` sets it
 for cut-script `FollowSpline` without `align`, so `BaseCam` keeps aiming at
 its `CamTarget` while it flies a spline.
+`APawn::performPhysics` has no `PHYS_Interpolating` case in either engine
+(HP1's switch; HP2's jump table at `Engine.dll` `0x103f2da0`), so a pawn
+following a path is moved only by its interpolation manager, which also sets
+its `Velocity`. Running generic interpolation on the pawn as well zeroed that
+velocity each frame, and pawn rotation physics turned the apparent
+acceleration into camera roll during cut-scene flights. HP2 additionally skips
+`physicsRotation` for pawns in modes 8 and 10 (`0x103f2c51`); that branch is
+not modeled yet.
 Actors tick in level order, but `AActor::Tick` first ticks the actor's
 `TickParent` and `TickParent2`, then its `Owner` unless that owner names the
 actor as one of its own tick parents (HP2 `Engine.dll` `0x103c0e3a`; HP1 has
