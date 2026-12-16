@@ -319,7 +319,7 @@ impl ScriptRuntime {
                 _ => return Err(format!("physics mode {mode} is not implemented")),
             }
             if pawn {
-                self.update_saved_pre_pivot_z(class, instance)?;
+                self.update_saved_pre_pivot_z(actor, class, instance, actions)?;
             }
             self.tick_rotating(actor, class, instance, elapsed, old_velocity, actions)?;
         }
@@ -334,11 +334,16 @@ impl ScriptRuntime {
     /// `StepHeight` within one unit down or up resets it to `StepHeight` or
     /// `-StepHeight` less that decay. `BaseCamTarget.UpdateOrientation` adds
     /// it to the followed pawn's height, so the camera glides over steps
-    /// instead of jumping with each one. HP1's `Actor` has no such property.
+    /// instead of jumping with each one, and `USkeletalMesh::GetMeshCoords`
+    /// (`0x10429a00`) adds it to the mesh pivot's Z, so the pawn's skeletal
+    /// mesh eases over the step with the camera. HP1's `Actor` has no such
+    /// property.
     pub(in crate::world) fn update_saved_pre_pivot_z(
         &mut self,
+        actor: usize,
         class: &ResolvedObject,
         instance: &mut InstanceState,
+        actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
         if self
             .instance_property(class, instance, "SavedPrePivotZ")
@@ -347,6 +352,7 @@ impl ScriptRuntime {
         {
             return Ok(());
         }
+        let previous = self.actor_signed_float(class, instance, "SavedPrePivotZ")?;
         let saved = if self.actor_byte(class, instance, "Physics")? == PHYS_WALKING {
             let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
             let old_location =
@@ -355,7 +361,7 @@ impl ScriptRuntime {
             let step_width = self.actor_signed_float(class, instance, "StepWidth")?;
             let moved = (location - old_location).truncate().length();
             let decay = (moved * step_height / step_width).min(step_height);
-            let mut saved = self.actor_signed_float(class, instance, "SavedPrePivotZ")?;
+            let mut saved = previous;
             if saved < 0.0 {
                 saved = (saved + decay).min(0.0);
             } else if saved > 0.0 {
@@ -372,6 +378,9 @@ impl ScriptRuntime {
         } else {
             0.0
         };
+        if saved != previous {
+            actions.push(ActorAction::SetSavedPrePivotZ { actor, z: saved });
+        }
         self.set_actor_value(class, instance, "SavedPrePivotZ", Value::Float(saved))
     }
 

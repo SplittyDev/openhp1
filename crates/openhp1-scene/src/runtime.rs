@@ -367,6 +367,12 @@ pub fn apply_runtime_actions_with(
                 transformed |= scene.set_actor_pre_pivot(actor, Vec3::from_array(pre_pivot))?;
                 bone_positions_changed = true;
             }
+            ActorAction::SetSavedPrePivotZ { actor, z } => {
+                if scene.set_actor_saved_pre_pivot_z(actor, z)? {
+                    transformed = true;
+                    bone_positions_changed = true;
+                }
+            }
             ActorAction::SetHidden { actor, hidden } => {
                 transformed |= scene.set_actor_hidden(actor, hidden)?;
             }

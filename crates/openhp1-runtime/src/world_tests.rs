@@ -13127,7 +13127,7 @@ fn has_anim_answers_from_the_mesh_sequences() {
         (class_id.clone(), "mesh".to_owned()),
         Some(mesh_field.clone()),
     );
-    let mut has_anim = |runtime: &mut ScriptRuntime, mesh: Option<ObjectId>, sequence: &str| {
+    let has_anim = |runtime: &mut ScriptRuntime, mesh: Option<ObjectId>, sequence: &str| {
         let mut instance = [(mesh_field.clone(), StoredValue::Object(mesh))]
             .into_iter()
             .collect::<InstanceState>();
@@ -13377,7 +13377,9 @@ fn saved_pre_pivot_z_eases_walking_pawns_over_steps() {
             fields["Location"].clone(),
             StoredValue::Value(Value::Vector(to)),
         );
-        runtime.update_saved_pre_pivot_z(&class, instance).unwrap();
+        runtime
+            .update_saved_pre_pivot_z(0, &class, instance, &mut Vec::new())
+            .unwrap();
         match &instance[&fields["SavedPrePivotZ"]] {
             StoredValue::Value(Value::Float(value)) => *value,
             value => panic!("SavedPrePivotZ is {value:?}"),

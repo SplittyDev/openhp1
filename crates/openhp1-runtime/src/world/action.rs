@@ -612,6 +612,11 @@ pub enum ActorAction {
         actor: usize,
         pre_pivot: [f32; 3],
     },
+    /// HP2's `SavedPrePivotZ` changed; skeletal meshes draw raised by it.
+    SetSavedPrePivotZ {
+        actor: usize,
+        z: f32,
+    },
     SetHidden {
         actor: usize,
         hidden: bool,
@@ -733,6 +738,7 @@ impl ActorAction {
             | Self::SetLocation { actor, .. }
             | Self::SetRotation { actor, .. }
             | Self::SetPrePivot { actor, .. }
+            | Self::SetSavedPrePivotZ { actor, .. }
             | Self::SetHidden { actor, .. }
             | Self::SetDrawType { actor, .. }
             | Self::SetMesh { actor, .. }

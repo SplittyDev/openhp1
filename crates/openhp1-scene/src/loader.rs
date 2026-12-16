@@ -63,6 +63,9 @@ pub struct LoadedScene {
     sprites: Vec<SpriteActor>,
     root_motions: Vec<(usize, Vec3)>,
     hidden_actor_positions: HashMap<usize, Vec<Vec3>>,
+    /// HP2 `SavedPrePivotZ` of skeletal-mesh actors, already included in
+    /// their displayed `pre_pivot`.
+    saved_pre_pivot_z: HashMap<usize, f32>,
     destroyed_actors: HashSet<usize>,
     attached_weapons: HashMap<usize, SceneObject>,
     water_animations: TextureAnimations,
@@ -423,6 +426,7 @@ impl LoadedScene {
             sprites,
             root_motions: Vec::new(),
             hidden_actor_positions,
+            saved_pre_pivot_z: HashMap::new(),
             destroyed_actors: HashSet::new(),
             attached_weapons: HashMap::new(),
             water_animations,
@@ -1364,6 +1368,39 @@ impl LoadedScene {
 
     pub fn set_actor_pre_pivot(&mut self, actor_index: usize, pre_pivot: Vec3) -> Result<bool> {
         ensure!(pre_pivot.is_finite(), "actor pre-pivot is not finite");
+        let saved = self
+            .saved_pre_pivot_z
+            .get(&actor_index)
+            .copied()
+            .unwrap_or_default();
+        self.apply_actor_pre_pivot(actor_index, pre_pivot + Vec3::Z * saved)
+    }
+
+    /// HP2's `USkeletalMesh::GetMeshCoords` (`Engine.dll` `0x10429a00`) adds
+    /// the actor's `SavedPrePivotZ` to the Z of the mesh pivot, beside
+    /// `PrePivot`, so a pawn's skeletal mesh eases over stair steps instead of
+    /// snapping a full step. Other draw types do not read it.
+    pub fn set_actor_saved_pre_pivot_z(&mut self, actor_index: usize, z: f32) -> Result<bool> {
+        ensure!(z.is_finite(), "actor SavedPrePivotZ is not finite");
+        let skeletal = self.animations.iter().any(|animation| {
+            animation.actor_index == actor_index && animation.skeletal_animation.is_some()
+        });
+        if !skeletal {
+            return Ok(false);
+        }
+        let previous = self
+            .saved_pre_pivot_z
+            .insert(actor_index, z)
+            .unwrap_or_default();
+        let pre_pivot = self
+            .actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?
+            .pre_pivot;
+        self.apply_actor_pre_pivot(actor_index, pre_pivot + Vec3::Z * (z - previous))
+    }
+
+    fn apply_actor_pre_pivot(&mut self, actor_index: usize, pre_pivot: Vec3) -> Result<bool> {
         let actor = self
             .actors
             .get(actor_index)
@@ -7396,6 +7433,7 @@ mod tests {
             sprites: Vec::new(),
             root_motions: Vec::new(),
             hidden_actor_positions: Default::default(),
+            saved_pre_pivot_z: Default::default(),
             destroyed_actors: Default::default(),
             attached_weapons: Default::default(),
             water_animations: super::TextureAnimations::default(),
