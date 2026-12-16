@@ -34,6 +34,7 @@ pub struct ActorProperties {
     pub style: Option<u8>,
     pub ambient_glow: Option<u8>,
     pub scale_glow: Option<f32>,
+    pub sprite_proj_forward: Option<f32>,
     pub opacity: Option<f32>,
     pub light_brightness: Option<u8>,
     pub light_type: Option<u8>,
@@ -152,6 +153,9 @@ impl ActorProperties {
                 }
                 ("ScaleGlow", PropertyKind::Float, _) => {
                     properties.scale_glow = Some(value.read_f32()?);
+                }
+                ("SpriteProjForward", PropertyKind::Float, _) => {
+                    properties.sprite_proj_forward = Some(value.read_f32()?);
                 }
                 ("Opacity", PropertyKind::Float, _) => {
                     properties.opacity = Some(value.read_f32()?);

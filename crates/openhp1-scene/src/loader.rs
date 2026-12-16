@@ -809,8 +809,24 @@ impl LoadedScene {
         Ok(true)
     }
 
-    pub fn update_sprite_billboards(&mut self, view_rotation: Rotator) -> bool {
+    /// Faces every sprite toward the view and pulls it `SpriteProjForward`
+    /// units closer for depth testing.
+    ///
+    /// Both games' `Render.dll` sprite setup (HP1 `0x10b30ec4`, HP2
+    /// `0x10b3155f`) projects the sprite from its real location but stores
+    /// its depth as the view-space distance minus `SpriteProjForward`. Scaling
+    /// the view-facing quad about the eye reproduces that: the quad keeps its
+    /// screen footprint and every corner sits at the reduced depth. A depth at
+    /// or before the near plane stays on the near plane, where the sprite
+    /// passes every depth test as the retail negative depth does.
+    pub fn update_sprite_billboards(
+        &mut self,
+        view_location: Vec3,
+        view_rotation: Rotator,
+        near: f32,
+    ) -> bool {
         let rotation = rotation_matrix(view_rotation);
+        let forward = rotation.transform_vector3(Vec3::X);
         self.particle_view_rotation = rotation;
         let mut changed = false;
         for sprite in &self.sprites {
@@ -829,7 +845,16 @@ impl LoadedScene {
                 continue;
             }
             let center = actor.location + actor.pre_pivot;
-            let positions = sprite_positions(center, sprite.half_size, rotation);
+            let positions = sprite_positions(center, sprite.half_size, rotation).map(|position| {
+                project_sprite_forward(
+                    position,
+                    view_location,
+                    forward,
+                    center,
+                    sprite.proj_forward,
+                    near,
+                )
+            });
             let target = &mut self.render.mesh.positions[render.vertices.clone()];
             if target != positions {
                 target.copy_from_slice(&positions);
@@ -2569,6 +2594,9 @@ fn texture_frame_rate(rate: f32) -> f32 {
 struct SpriteActor {
     actor_index: usize,
     half_size: Vec2,
+    /// `SpriteProjForward`: how far toward the view the sprite's depth is
+    /// tested, without changing where it projects on screen.
+    proj_forward: f32,
     texture: usize,
 }
 
@@ -3122,6 +3150,7 @@ struct ActorState {
     style: u8,
     ambient_glow: u8,
     scale_glow: f32,
+    sprite_proj_forward: f32,
     opacity: f32,
     light_brightness: u8,
     light_type: u8,
@@ -3178,6 +3207,7 @@ impl Default for ActorState {
             style: 1,
             ambient_glow: 0,
             scale_glow: 1.0,
+            sprite_proj_forward: 32.0,
             opacity: 1.0,
             light_brightness: 64,
             light_type: 0,
@@ -3290,6 +3320,9 @@ impl ActorState {
         }
         if let Some(scale_glow) = properties.scale_glow {
             self.scale_glow = scale_glow;
+        }
+        if let Some(sprite_proj_forward) = properties.sprite_proj_forward {
+            self.sprite_proj_forward = sprite_proj_forward;
         }
         if let Some(opacity) = properties.opacity {
             self.opacity = opacity;
@@ -3896,8 +3929,25 @@ fn append_scene_actor_sprite(
     sprites.push(SpriteActor {
         actor_index,
         half_size,
+        proj_forward: state.sprite_proj_forward,
         texture: texture_index,
     });
+}
+
+fn project_sprite_forward(
+    position: Vec3,
+    view_location: Vec3,
+    forward: Vec3,
+    center: Vec3,
+    proj_forward: f32,
+    near: f32,
+) -> Vec3 {
+    let depth = (center - view_location).dot(forward);
+    if proj_forward == 0.0 || depth <= near {
+        return position;
+    }
+    let scale = (depth - proj_forward).max(near) / depth;
+    view_location + (position - view_location) * scale
 }
 
 fn sprite_positions(center: Vec3, half_size: Vec2, view_rotation: Mat4) -> [Vec3; 4] {
@@ -8076,14 +8126,30 @@ mod tests {
         scene.sprites.push(super::SpriteActor {
             actor_index: 0,
             half_size: glam::Vec2::splat(8.0),
+            proj_forward: 0.0,
             texture: 0,
         });
-        assert!(scene.update_sprite_billboards(super::Rotator::default()));
+        assert!(scene.update_sprite_billboards(glam::Vec3::ZERO, super::Rotator::default(), 1.0));
 
         assert!(scene.set_actor_draw_type(0, 0).unwrap());
         let collapsed = scene.render.mesh.positions.clone();
-        assert!(!scene.update_sprite_billboards(super::Rotator::default()));
+        assert!(!scene.update_sprite_billboards(glam::Vec3::ZERO, super::Rotator::default(), 1.0));
         assert_eq!(scene.render.mesh.positions, collapsed);
+    }
+
+    #[test]
+    fn sprite_proj_forward_moves_depth_but_keeps_screen_footprint() {
+        let view = glam::Vec3::new(-100.0, 0.0, 0.0);
+        let center = glam::Vec3::new(100.0, 0.0, 0.0);
+        let corner = center + glam::Vec3::new(0.0, 10.0, 20.0);
+        let moved = super::project_sprite_forward(corner, view, glam::Vec3::X, center, 32.0, 1.0);
+        assert!((moved.x - (center.x - 32.0)).abs() < 1.0e-4);
+        let before = (corner - view).normalize();
+        let after = (moved - view).normalize();
+        assert!(before.abs_diff_eq(after, 1.0e-6));
+
+        let near = super::project_sprite_forward(corner, view, glam::Vec3::X, center, 400.0, 1.0);
+        assert!((near.x - (view.x + 1.0)).abs() < 1.0e-4);
     }
 
     #[test]

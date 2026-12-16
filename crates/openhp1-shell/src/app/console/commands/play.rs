@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use glam::Vec3;
 use openhp1_scene::Rotator;
 use winit::dpi::PhysicalSize;
 
@@ -39,11 +40,15 @@ fn execute(graphics: &mut Graphics, arguments: &str) -> Result<String> {
         PhysicalSize::new(graphics.config.width, graphics.config.height),
         graphics.camera.far,
     );
-    if graphics.scene.update_sprite_billboards(Rotator {
-        pitch: view.rotation[0],
-        yaw: view.rotation[1],
-        roll: view.rotation[2],
-    }) {
+    if graphics.scene.update_sprite_billboards(
+        Vec3::from_array(view.location),
+        Rotator {
+            pitch: view.rotation[0],
+            yaw: view.rotation[1],
+            roll: view.rotation[2],
+        },
+        graphics.camera.near,
+    ) {
         graphics.vertices_dirty = true;
     }
     graphics.fly_camera_active = false;

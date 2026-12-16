@@ -1726,11 +1726,15 @@ impl Graphics {
                         PhysicalSize::new(self.presentation.size()[0], self.presentation.size()[1]),
                         self.camera.far,
                     );
-                    if self.scene.update_sprite_billboards(Rotator {
-                        pitch: view.rotation[0],
-                        yaw: view.rotation[1],
-                        roll: view.rotation[2],
-                    }) {
+                    if self.scene.update_sprite_billboards(
+                        Vec3::from_array(view.location),
+                        Rotator {
+                            pitch: view.rotation[0],
+                            yaw: view.rotation[1],
+                            roll: view.rotation[2],
+                        },
+                        self.camera.near,
+                    ) {
                         self.vertices_dirty = true;
                     }
                 }

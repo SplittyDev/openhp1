@@ -499,7 +499,13 @@ therefore pivots around `Location`. A `MainScale` transform with negative
 determinant also reverses the generated triangle winding so mirrored brushes
 retain their authored front faces and normals. Mesh actors instead pivot around
 their `Location + PrePivot` origin. Sprite actors use texture-sized quads
-aligned to the active UE1 view axes. Engine `S_*` textures and textures from
+aligned to the active UE1 view axes. Both games' `Render.dll` sprite setup
+(HP1 `0x10b30ec4`, HP2 `0x10b3155f`) projects a sprite from its real location
+but depth-tests it at its view distance minus `SpriteProjForward`. That is actor
+`+0x190` in HP1 and `+0x1b4` in HP2, and it defaults to 32 in both games' `Actor`.
+The scene scales each quad toward the eye by that amount. Its screen footprint
+stays the same, and sprites such as HP2's spell gesture glyphs draw in front
+of the target mesh they overlap. Engine `S_*` textures and textures from
 the `HPEdit`
 package are editor viewport icons, not runtime sprites, and are excluded from
 that path. Particle actors use their live `ParticleFX` emitter state. In modern
