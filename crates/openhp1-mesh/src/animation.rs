@@ -116,8 +116,6 @@ impl SkeletalAnimation {
             }
             moves.push(AnimationMove {
                 track_time: movement.track_time,
-                start_bone: movement.start_bone,
-                bone_indices: movement.bone_indices,
                 tracks,
             });
         }
@@ -141,8 +139,6 @@ impl SkeletalAnimation {
 
 struct MoveDescriptor {
     track_time: f32,
-    start_bone: usize,
-    bone_indices: Vec<usize>,
     tracks: Vec<TrackDescriptor>,
 }
 
@@ -263,12 +259,7 @@ fn read_moves(reader: &mut ObjectReader<'_>, bone_count: usize) -> Result<Vec<Mo
                 length: bone_count,
             });
         }
-        Ok(MoveDescriptor {
-            track_time,
-            start_bone,
-            bone_indices,
-            tracks,
-        })
+        Ok(MoveDescriptor { track_time, tracks })
     })
 }
 

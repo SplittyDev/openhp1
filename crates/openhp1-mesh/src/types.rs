@@ -352,8 +352,6 @@ pub(crate) struct AnimationBone {
 #[derive(Clone, Debug)]
 pub(crate) struct AnimationMove {
     pub track_time: f32,
-    pub start_bone: usize,
-    pub bone_indices: Vec<usize>,
     pub tracks: Vec<AnimationTrack>,
 }
 
@@ -445,25 +443,27 @@ impl SkeletalAnimation {
             .map(|bone| (bone.orientation, bone.position))
             .collect::<Vec<_>>();
         let mut root_motion = Vec3::ZERO;
-        for (track_index, track) in movement.tracks.iter().enumerate() {
-            let animation_bone = movement
-                .bone_indices
-                .get(track_index)
-                .copied()
-                .unwrap_or(movement.start_bone + track_index);
-            let animation_bone_index = animation_bone;
-            let Some(animation_bone) = self.bones.get(animation_bone_index) else {
-                return Err(Error::InvalidIndex {
-                    field: "animation bone",
-                    index: animation_bone_index,
-                    length: self.bones.len(),
-                });
-            };
-            let Some(mesh_bone) = mesh
-                .bones
-                .iter()
-                .position(|bone| bone.name.eq_ignore_ascii_case(&animation_bone.name))
-            else {
+        // USkeletalMesh::ApplyAnim links each mesh bone to the first
+        // animation reference bone below AnimTracks.Num with the same name
+        // and samples AnimTracks at that index. Meshes that repeat a bone
+        // name, such as a Biped end bone named after its parent, therefore
+        // drive every copy from the first matching track.
+        for (mesh_bone, bone) in mesh.bones.iter().enumerate() {
+            let mut link = None;
+            for (track_index, track) in movement.tracks.iter().enumerate() {
+                let Some(animation_bone) = self.bones.get(track_index) else {
+                    return Err(Error::InvalidIndex {
+                        field: "animation bone",
+                        index: track_index,
+                        length: self.bones.len(),
+                    });
+                };
+                if animation_bone.name.eq_ignore_ascii_case(&bone.name) {
+                    link = Some(track);
+                    break;
+                }
+            }
+            let Some(track) = link else {
                 continue;
             };
             let fallback = local[mesh_bone];
@@ -655,8 +655,6 @@ mod tests {
             moves: vec![
                 AnimationMove {
                     track_time: 1.0,
-                    start_bone: 0,
-                    bone_indices: vec![0],
                     tracks: vec![AnimationTrack {
                         rotations: Vec::new(),
                         positions: vec![Vec3::ZERO, Vec3::new(4.0, 2.0, 6.0)],
@@ -665,8 +663,6 @@ mod tests {
                 },
                 AnimationMove {
                     track_time: 1.0,
-                    start_bone: 0,
-                    bone_indices: vec![0],
                     tracks: vec![AnimationTrack {
                         rotations: Vec::new(),
                         positions: vec![Vec3::new(4.0, 2.0, 6.0)],
@@ -776,8 +772,6 @@ mod tests {
             ],
             moves: vec![AnimationMove {
                 track_time: 1.0,
-                start_bone: 0,
-                bone_indices: vec![0, 1],
                 tracks: vec![
                     AnimationTrack {
                         rotations: Vec::new(),
@@ -796,5 +790,69 @@ mod tests {
         let positions = animation.sample(&mesh, 0, 0.0).unwrap();
 
         assert_eq!(positions, vec![Vec3::new(1.0, -2.0, 3.0)]);
+    }
+
+    #[test]
+    fn drives_repeated_mesh_bone_names_from_the_first_matching_track() {
+        let bone = |name: &str, position: Vec3, parent: usize| SkeletalBone {
+            name: name.to_owned(),
+            orientation: Quat::IDENTITY,
+            position,
+            parent,
+        };
+        let point_on = |bone: usize| SkeletalInfluence {
+            bone,
+            weight: 1.0,
+            local_position: Vec3::ZERO,
+        };
+        // A Biped head followed by its end bone, which repeats the head's name.
+        let mesh = SkeletalMesh {
+            points: vec![Vec3::ZERO; 2],
+            bones: vec![
+                bone("Root", Vec3::ZERO, 0),
+                bone("Head", Vec3::new(0.0, 0.0, 10.0), 0),
+                bone("head", Vec3::new(0.0, 0.0, 2.0), 1),
+            ],
+            influences: vec![vec![point_on(1)], vec![point_on(2)]],
+            weapon_bone: None,
+            weapon_adjust: Mat4::IDENTITY,
+        };
+        let track = |position: Vec3| AnimationTrack {
+            rotations: Vec::new(),
+            positions: vec![position],
+            times: vec![0.0],
+        };
+        let animation = SkeletalAnimation {
+            sequences: vec![MeshAnimationSequence {
+                name: "Talk".to_owned(),
+                group: "None".to_owned(),
+                start_frame: 0,
+                frame_count: 1,
+                notifications: Vec::new(),
+                rate: 1.0,
+            }],
+            bones: ["Root", "Head", "Head"]
+                .map(|name| AnimationBone {
+                    name: name.to_owned(),
+                })
+                .into(),
+            moves: vec![AnimationMove {
+                track_time: 1.0,
+                tracks: vec![
+                    track(Vec3::ZERO),
+                    track(Vec3::new(0.0, 0.0, 20.0)),
+                    track(Vec3::new(0.0, 0.0, 1.0)),
+                ],
+            }],
+        };
+
+        let positions = animation.sample(&mesh, 0, 0.0).unwrap();
+
+        // Both head bones take the first Head track; the end bone's own track
+        // never replaces the head's.
+        assert_eq!(
+            positions,
+            vec![Vec3::new(0.0, 0.0, 20.0), Vec3::new(0.0, 0.0, 40.0)]
+        );
     }
 }

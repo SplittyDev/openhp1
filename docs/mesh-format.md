@@ -64,6 +64,19 @@ Vertex and skeletal sequences interpolate between adjacent samples and wrap at
 the sequence boundary. Runtime playback treats `AnimLast` as completion rather
 than waiting for the sampler to wrap toward frame zero.
 
+`ApplyAnim` links tracks to mesh bones from the mesh side (HP1
+`0x1041bd2a..0x1041bda7`, HP2 `0x1042a7f0..0x1042a909`). For each mesh
+reference bone it stores the index of the first animation reference bone below
+the motion chunk's `AnimTracks.Num` with the same name, or -1. It then samples
+`AnimTracks` at that index; `StartBone` and `BoneIndices` take no part.
+Every shipped HP1 and HP2 motion chunk has `StartBone` 0, identity or empty
+`BoneIndices`, and one track per animation bone. A mesh can repeat a bone name,
+usually when a Biped end bone carries its parent's name. Then every copy takes
+the first matching track. Linking from the track side instead lets the end
+bone's track overwrite its parent. That shrinks HP2 Dobby's head onto a
+stretched neck and collapses his ears. 25 of HP2's 390 skeletal meshes repeat
+a name, as does HP1's `skHagridNorbertMesh`.
+
 Tweens between sequences blend skeletal meshes per bone, not per vertex.
 `USkeletalMesh::ApplyAnim` (HP1 body `0x1041ba60`, blend at
 `0x1041d422..0x1041d520`; HP2 body `0x1042a520`, `SlerpQuat` at `0x1042be92`)
