@@ -116,7 +116,11 @@ another pawn.
 `FinishInterpolation` resumes the retained frame when mover physics clears
 `bInterpolating`.
 HP1's native `InterpolationManager` advances even though its own physics mode is
-`PHYS_None`. It moves its owner over each `Prev`-to-`Dest` cubic path segment,
+`PHYS_None`. `AInterpolationManager::performPhysics` is a native virtual
+override, so script subclasses such as HP2's `SplineManager` (whose physics
+mode is `PHYS_Interpolating`) take the same path rather than generic
+`Target`-based interpolation. HP2's `Pawn.SplineTick`, called from the
+manager's `Tick`, eases the owner's `IPSpeed` toward `SplineSpeed`. It moves its owner over each `Prev`-to-`Dest` cubic path segment,
 using `IPSpeed` or the points' desired speed and path distance, then lets the
 destination `InterpolationPoint.InterpolateEnd` choose the next point or pause.
 `Pawn.StopWaiting` zeros only a receiving pawn's pending `Sleep` delay, so the

@@ -265,6 +265,17 @@ fn pawn_region_change_and_pain_countdown_match_engine_ordering() {
 
 #[test]
 fn interpolation_manager_moves_its_owner_while_physics_is_none() {
+    interpolation_manager_moves_its_owner(false);
+}
+
+/// `AInterpolationManager::performPhysics` is a native virtual override, so
+/// HP2's script subclass `SplineManager` moves its owner the same way.
+#[test]
+fn interpolation_manager_subclass_inherits_native_physics() {
+    interpolation_manager_moves_its_owner(true);
+}
+
+fn interpolation_manager_moves_its_owner(subclass: bool) {
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-interpolation-manager-{}-{}",
         std::process::id(),
@@ -276,7 +287,11 @@ fn interpolation_manager_moves_its_owner_while_physics_is_none() {
     let package_path = system.join("Test.u");
     fs::write(
         &package_path,
-        synthetic_runtime_package_for("InterpolationManager"),
+        if subclass {
+            synthetic_runtime_package_with_member("SplineManager", "InterpolationManager")
+        } else {
+            synthetic_runtime_package_for("InterpolationManager")
+        },
     )
     .unwrap();
 
@@ -288,9 +303,16 @@ fn interpolation_manager_moves_its_owner_while_physics_is_none() {
         export_index: 0,
     };
     let class_id = object_id(&package, 0);
+    let mut class_script = (*synthetic_class_script(0)).clone();
+    if subclass {
+        class_script.base_field = ObjectReference::Export(1);
+        runtime
+            .scripts
+            .insert(object_id(&package, 1), synthetic_class_script(1));
+    }
     runtime
         .scripts
-        .insert(class_id.clone(), synthetic_class_script(0));
+        .insert(class_id.clone(), Arc::new(class_script));
     runtime
         .class_defaults
         .insert(class_id.clone(), InstanceState::default());
@@ -3791,6 +3813,9 @@ fn looping_timer_catches_up_through_bytecode_and_honors_callback_mutation() {
     runtime
         .class_defaults
         .insert(class_id.clone(), InstanceState::default());
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
     let fields = [
         "TimeSeconds",
         "TimeDilation",

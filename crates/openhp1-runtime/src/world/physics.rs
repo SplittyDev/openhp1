@@ -253,10 +253,11 @@ impl ScriptRuntime {
         delta_time: f32,
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
-        let summary = class.package.summary();
-        let interpolation_manager = summary
-            .name(summary.exports[class.export_index].object_name)
-            .eq_ignore_ascii_case("InterpolationManager");
+        // `AInterpolationManager::performPhysics` is a native virtual override,
+        // so script subclasses such as HP2's `SplineManager` inherit it.
+        let interpolation_manager = self
+            .class_has_name(class, "InterpolationManager")
+            .map_err(|error| error.to_string())?;
         if !interpolation_manager && self.actor_byte(class, instance, "Physics")? == PHYS_NONE {
             return Ok(());
         }
