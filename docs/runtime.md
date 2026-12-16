@@ -937,6 +937,10 @@ parameter as the surface and texture polyflags combined; a miss returns `None`
 and writes zero. `bTraceDecals` falls back to that base texture when no decal is
 attached. The runtime tracks non-transient actor sound channels until their WAV
 or MP2 duration expires; serialized looping sounds remain until `StopSound`.
+HP2's `StopSound(optional sound, optional slot, optional float FadeOutTime)`
+adds the fade-out time. The audio subsystem's fade is not modeled: the sound
+stops immediately. Rejecting the argument aborted state code such as
+`WhompWRController.ThrashingAndSmashing` after its first slam.
 Authored sound volumes use UE1's compressed playback curve rather than
 becoming literal linear gain; for example, `1.0` remains `1.0` while `3.2`
 becomes `1.55`. An explicit zero remains silent. `ModifySound(parameter, value,

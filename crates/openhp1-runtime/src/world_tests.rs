@@ -6506,7 +6506,8 @@ fn modify_sound_dispatches_the_hp1_action() {
                 &class,
                 &package,
                 STOP_SOUND,
-                &[Value::None, Value::Byte(3)],
+                // HP2 passes an optional FadeOutTime after the slot.
+                &[Value::None, Value::Byte(3), Value::Float(0.5)],
                 &mut instance,
                 &mut actions,
                 0,

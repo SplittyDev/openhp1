@@ -130,11 +130,20 @@ impl ScriptRuntime {
         arguments: &[Value],
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
-        if arguments.len() > 2 {
+        // HP2's `StopSound` adds `optional float FadeOutTime`. The fade
+        // itself belongs to the audio subsystem and is not modeled yet: the
+        // sound stops at once.
+        if arguments.len() > 3 {
             return Err(format!(
-                "StopSound expects an optional sound and slot, found {} arguments",
+                "StopSound expects an optional sound, slot, and fade-out time, found {} arguments",
                 arguments.len()
             ));
+        }
+        if let Some(value) = arguments
+            .get(2)
+            .filter(|value| !matches!(value, Value::None | Value::Float(_)))
+        {
+            return Err(format!("StopSound fade-out time is {}", value.kind()));
         }
         let (sound, clip) = match arguments.first() {
             None | Some(Value::None | Value::Object(0)) => (None, None),
