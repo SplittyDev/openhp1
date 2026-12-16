@@ -509,18 +509,22 @@ impl ScriptRuntime {
         }
     }
 
+    /// The class whose defaults `default.X` addresses: the executing frame's
+    /// own class for `receiver == -1` (a class-context call runs against the
+    /// referenced class while keeping the calling actor), otherwise the
+    /// receiver's class.
     fn context_default_class(
         &mut self,
-        current_actor: usize,
+        self_class: &ResolvedObject,
         receiver: i32,
     ) -> DispatchResult<ResolvedObject> {
-        let object = if receiver == -1 {
-            self.actor_classes.get(&current_actor).cloned().ok_or(
-                DispatchError::UnregisteredActor {
-                    actor: current_actor,
-                },
-            )?
-        } else {
+        if receiver == -1 {
+            return Ok(ResolvedObject {
+                package: Arc::clone(&self_class.package),
+                export_index: self_class.export_index,
+            });
+        }
+        let object = {
             let object = self.object_for_handle(receiver)?;
             if let Some(actor) = self.object_actors.get(&object) {
                 self.actor_classes
@@ -541,7 +545,7 @@ impl ScriptRuntime {
 
     pub(in crate::world) fn context_default_field_value(
         &mut self,
-        current_actor: usize,
+        self_class: &ResolvedObject,
         receiver: i32,
         source: &Arc<Package>,
         field: i32,
@@ -549,7 +553,7 @@ impl ScriptRuntime {
         let Some(field) = self.resolve_reference(source, field)? else {
             return Ok(Value::None);
         };
-        let class = self.context_default_class(current_actor, receiver)?;
+        let class = self.context_default_class(self_class, receiver)?;
         match self.load_class_defaults(&class, 0)?.get(&field).cloned() {
             Some(value) => self.frame_value(&value),
             None => {
@@ -562,6 +566,7 @@ impl ScriptRuntime {
     pub(in crate::world) fn set_context_default_field(
         &mut self,
         current_actor: usize,
+        self_class: &ResolvedObject,
         receiver: i32,
         source: &Arc<Package>,
         field: i32,
@@ -570,7 +575,7 @@ impl ScriptRuntime {
         let Some(field) = self.resolve_reference(source, field)? else {
             return Ok(());
         };
-        let class = self.context_default_class(current_actor, receiver)?;
+        let class = self.context_default_class(self_class, receiver)?;
         let class_id = object_id(&class.package, class.export_index);
         self.load_class_defaults(&class, 0)?;
         let self_handle =

@@ -205,7 +205,7 @@ impl ScriptRuntime {
                         .context_field_value(actor, receiver, &state.package, field, instance)
                         .map(FrameResponse::Value),
                     FrameRequest::GetDefault { receiver, field } => self
-                        .context_default_field_value(actor, receiver, &state.package, field)
+                        .context_default_field_value(actor_class, receiver, &state.package, field)
                         .map(FrameResponse::Value),
                     FrameRequest::SetInstance {
                         receiver,
@@ -227,7 +227,14 @@ impl ScriptRuntime {
                         field,
                         value,
                     } => self
-                        .set_context_default_field(actor, receiver, &state.package, field, value)
+                        .set_context_default_field(
+                            actor,
+                            actor_class,
+                            receiver,
+                            &state.package,
+                            field,
+                            value,
+                        )
                         .map(|()| FrameResponse::Value(Value::None)),
                 };
                 result
@@ -551,7 +558,12 @@ impl ScriptRuntime {
                         .context_field_value(actor, receiver, &function.package, field, instance)
                         .map(FrameResponse::Value),
                     FrameRequest::GetDefault { receiver, field } => self
-                        .context_default_field_value(actor, receiver, &function.package, field)
+                        .context_default_field_value(
+                            actor_class,
+                            receiver,
+                            &function.package,
+                            field,
+                        )
                         .map(FrameResponse::Value),
                     FrameRequest::SetInstance {
                         receiver,
@@ -573,7 +585,14 @@ impl ScriptRuntime {
                         field,
                         value,
                     } => self
-                        .set_context_default_field(actor, receiver, &function.package, field, value)
+                        .set_context_default_field(
+                            actor,
+                            actor_class,
+                            receiver,
+                            &function.package,
+                            field,
+                            value,
+                        )
                         .map(|()| FrameResponse::Value(Value::None)),
                 };
                 result.map_err(|error| error.to_string())
