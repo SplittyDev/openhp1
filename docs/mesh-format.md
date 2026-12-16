@@ -40,8 +40,15 @@ per-actor or renderer fixes.
 UE1 pawn weapons use the pawn LOD mesh's first serialized special face when
 present. Its three sampled vertices define the weapon coordinate axes and
 midpoint for the current pose. Skeletal meshes without that face use their
-serialized weapon bone and adjustment; the classic weapon mesh's local `-Z`
-length axis maps to the skeletal weapon bone's local `+X` axis. Native `USkeletalMesh::GetFrame` takes the weapon bone from the same bones
+serialized weapon bone and adjustment. `USkeletalMesh::GetFrame` composes the
+adjustment onto the bone and rebuilds the frame as `X' = X̂`,
+`N = normalize(X' × Z)`, `Y' = -N`, `Z' = X' × N` (HP1 `Engine.dll`
+`0x1041e610`, HP2 `0x1042d040`); `Render.dll` draws `ThirdPersonMesh` with that
+frame and derives `WeaponLoc` and `WeaponRot` from it with
+`FCoords::OrthoRotation`, which measures roll as `atan2(Z · S.Y, Y · S.Y)` with
+`S = UnitCoords / (pitch, yaw, 0)` (HP2 `Core.dll` `0x101504f0`). OpenHP1
+uses that frame directly, in the mirrored mesh space the skin is drawn in.
+`GetFrame` takes the weapon bone from the same bones
 `ApplyAnim` produced for skinning (HP1 `Engine.dll` `0x1041e610`, HP2
 `0x1042d040`), so the attachment is read from the displayed pose: the
 bone-by-bone tween, the root-motion extraction mode, and every layered

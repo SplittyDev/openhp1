@@ -2312,6 +2312,10 @@ fn triangle_attachment_transform(points: [Vec3; 3]) -> Option<Mat4> {
     })
 }
 
+// `FCoords::OrthoRotation` (HP2 `Core.dll` `0x101504f0`): pitch and yaw from
+// the X axis, then roll from the Y and Z axes measured against the Y axis of
+// `GMath.UnitCoords / (pitch, yaw, 0)`. Measuring both axes keeps the roll of a
+// mirrored frame, such as a skeletal weapon frame, exact.
 fn ortho_rotation(transform: Mat4) -> Option<[i32; 3]> {
     let x = transform.x_axis.truncate().normalize_or_zero();
     let y = transform.y_axis.truncate().normalize_or_zero();
@@ -2326,10 +2330,12 @@ fn ortho_rotation(transform: Mat4) -> Option<[i32; 3]> {
         return None;
     }
     let units = 65_536.0 / std::f32::consts::TAU;
+    let yaw = x.y.atan2(x.x);
+    let level_y = Vec3::new(-yaw.sin(), yaw.cos(), 0.0);
     Some([
         (x.z.atan2(x.x.hypot(x.y)) * units) as i32,
-        (x.y.atan2(x.x) * units) as i32,
-        ((-y.z).atan2(z.z) * units) as i32,
+        (yaw * units) as i32,
+        (z.dot(level_y).atan2(y.dot(level_y)) * units) as i32,
     ])
 }
 
@@ -8058,6 +8064,28 @@ mod tests {
             actual
                 .into_iter()
                 .zip([expected.pitch, expected.yaw, expected.roll])
+        {
+            assert!((actual - expected).abs() <= 1, "{actual} != {expected}");
+        }
+    }
+
+    #[test]
+    fn ortho_rotation_measures_roll_from_both_axes_of_a_mirrored_frame() {
+        let expected = openhp1_map::Rotator {
+            pitch: 2_048,
+            yaw: -20_000,
+            roll: 6_000,
+        };
+        let proper = super::rotation_matrix(expected);
+        // A skeletal weapon frame keeps X and Y and negates Z.
+        let mirrored = proper * glam::Mat4::from_scale(glam::Vec3::new(1.0, 1.0, -1.0));
+        let actual = super::ortho_rotation(mirrored).unwrap();
+
+        // UE1 measures roll as atan2(Z.SY, Y.SY), so the mirrored Z reverses it.
+        for (actual, expected) in
+            actual
+                .into_iter()
+                .zip([expected.pitch, expected.yaw, -expected.roll])
         {
             assert!((actual - expected).abs() <= 1, "{actual} != {expected}");
         }

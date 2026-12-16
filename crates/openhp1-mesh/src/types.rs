@@ -312,11 +312,10 @@ impl Mesh {
         }
         let bones = compose_bones(skeletal, pose);
         let bone = checked(&bones, weapon_bone, "weapon bone")?;
+        // The weapon adjustment composed onto the bone in the mirrored mesh
+        // space the skin is drawn in.
         let mirror = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
-        let weapon_basis = Mat4::from_rotation_y(-std::f32::consts::FRAC_PI_2);
-        Ok(Some(
-            mirror * bone * skeletal.weapon_adjust * weapon_basis * mirror,
-        ))
+        Ok(Some(weapon_frame(mirror * bone * skeletal.weapon_adjust)))
     }
 
     pub fn sample_skeletal_bone_positions(
@@ -559,6 +558,21 @@ impl SkeletalAnimation {
 }
 
 /// Composes a local bone pose through the hierarchy and skins the mesh points.
+/// `USkeletalMesh::GetFrame` rebuilds the weapon frame from its X and Z axes:
+/// `X' = X̂`, `N = normalize(X' × Z)`, `Y' = -N`, `Z' = X' × N` (HP1
+/// `Engine.dll` `0x1041e610`, HP2 `0x1042d040`). The renderer draws the
+/// weapon with this frame and derives `WeaponRot` from it.
+fn weapon_frame(frame: Mat4) -> Mat4 {
+    let x = frame.x_axis.truncate().normalize_or_zero();
+    let n = x.cross(frame.z_axis.truncate()).normalize_or_zero();
+    Mat4::from_cols(
+        x.extend(0.0),
+        (-n).extend(0.0),
+        x.cross(n).extend(0.0),
+        frame.w_axis,
+    )
+}
+
 fn compose_bones(mesh: &SkeletalMesh, pose: &SkeletalPose) -> Vec<Mat4> {
     let mut global = Vec::with_capacity(mesh.bones.len());
     for (index, bone) in mesh.bones.iter().enumerate() {
@@ -795,10 +809,21 @@ mod tests {
                 .transform_point3(Vec3::ZERO)
                 .abs_diff_eq(Vec3::ZERO, 0.0001)
         );
+        // GetFrame keeps the bone's X, rebuilds Y from Z x X, and negates Z.
         assert!(
             attached
-                .transform_vector3(-Vec3::Z)
+                .transform_vector3(Vec3::X)
                 .abs_diff_eq(Vec3::X, 0.0001)
+        );
+        assert!(
+            attached
+                .transform_vector3(Vec3::Y)
+                .abs_diff_eq(Vec3::Y, 0.0001)
+        );
+        assert!(
+            attached
+                .transform_vector3(Vec3::Z)
+                .abs_diff_eq(-Vec3::Z, 0.0001)
         );
         let positions = attached_mesh
             .sample_skeletal_bone_positions(&animation, 0, 0.5, false)
