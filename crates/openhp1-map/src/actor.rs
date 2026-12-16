@@ -19,6 +19,8 @@ pub struct ActorProperties {
     pub collide_type: Option<u8>,
     pub collide_world: Option<bool>,
     pub align_bottom: Option<bool>,
+    /// `Mover.bDynamicLightMover`.
+    pub dynamic_light_mover: Option<bool>,
     pub physics: Option<u8>,
     pub draw_scale: Option<f32>,
     pub draw_type: Option<u8>,
@@ -106,6 +108,9 @@ impl ActorProperties {
                 }
                 ("bAlignBottom", PropertyKind::Bool, _) => {
                     properties.align_bottom = property.bool_value;
+                }
+                ("bDynamicLightMover", PropertyKind::Bool, _) => {
+                    properties.dynamic_light_mover = property.bool_value;
                 }
                 ("Physics", PropertyKind::Byte, _) => {
                     properties.physics = Some(value.read_u8()?);

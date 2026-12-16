@@ -91,6 +91,21 @@ struct ActorRenderContext {
     animation_cache: HashMap<SceneObjectId, std::result::Result<Arc<SkeletalAnimation>, String>>,
     decoded_textures: HashMap<SceneObjectId, Option<DecodedTexture>>,
     images: HashMap<(String, usize, bool), usize>,
+    /// Light maps of mover brush polygons, appended after the level model's
+    /// light maps in scene order.
+    brush_lightmaps: Vec<SceneBrushLightmap>,
+}
+
+/// One mover brush polygon lit from its brush model's own light map, as
+/// `Render.dll` does for the dynamic surfaces of `Engine.dll`'s moving-brush
+/// tracker.
+struct SceneBrushLightmap {
+    model: Arc<Model>,
+    lightmap: usize,
+    frame: openhp1_map::SurfaceFrame,
+    center: Vec3,
+    image: openhp1_map::LightmapImage,
+    authored: openhp1_map::AuthoredLightmap,
 }
 
 enum ActorAnimationSource {
@@ -176,7 +191,7 @@ impl LoadedScene {
             BspCollision::from_model(&model).context("failed to build BSP collision model")?,
         );
         let mut mesh = model.triangulate().context("failed to triangulate BSP")?;
-        let lightmaps = model
+        let mut lightmaps = model
             .lightmap_images(&package)
             .context("failed to reconstruct static lightmaps")?;
         let fake_backdrop_surfaces = model
@@ -261,6 +276,7 @@ impl LoadedScene {
             animation_cache: HashMap::new(),
             decoded_textures: HashMap::new(),
             images: HashMap::new(),
+            brush_lightmaps: Vec::new(),
         };
         let (actors, actor_states) = load_actors(
             &mut actor_render,
@@ -280,6 +296,12 @@ impl LoadedScene {
             .filter(|(_, actor)| actor.id.package == package.summary().source.as_ref())
             .map(|(index, actor)| (actor.id.export_index, index))
             .collect::<HashMap<_, _>>();
+        lightmaps.extend(
+            actor_render
+                .brush_lightmaps
+                .iter()
+                .map(|lightmap| lightmap.image.clone()),
+        );
         assign_static_corona_leaves(&actor_render.model, &actor_indices, &mut coronas);
         let warp_portals = load_warp_portals(
             &package,
@@ -298,6 +320,12 @@ impl LoadedScene {
             .authored_lightmaps(&package)
             .context("failed to decode authored real-time lighting")?
             .into_iter()
+            .chain(
+                actor_render
+                    .brush_lightmaps
+                    .iter()
+                    .map(|lightmap| lightmap.authored.clone()),
+            )
             .map(|lightmap| RenderLightmap {
                 ambient: lightmap.ambient,
                 lights: lightmap
@@ -3135,6 +3163,7 @@ struct ActorState {
     collide_type: u8,
     collide_world: bool,
     align_bottom: bool,
+    dynamic_light_mover: bool,
     draw_scale: f32,
     draw_type: u8,
     brush: Option<SceneObject>,
@@ -3192,6 +3221,7 @@ impl Default for ActorState {
             collide_type: 0,
             collide_world: false,
             align_bottom: false,
+            dynamic_light_mover: false,
             draw_scale: 1.0,
             draw_type: 0,
             brush: None,
@@ -3257,6 +3287,9 @@ impl ActorState {
         }
         if let Some(align_bottom) = properties.align_bottom {
             self.align_bottom = align_bottom;
+        }
+        if let Some(dynamic_light_mover) = properties.dynamic_light_mover {
+            self.dynamic_light_mover = dynamic_light_mover;
         }
         if let Some(draw_scale) = properties.draw_scale {
             self.draw_scale = draw_scale;
@@ -4020,13 +4053,15 @@ fn append_scene_actor_brush(
         packages,
         model: world_model,
         vertex_lighting,
+        light_brightnesses,
         brush_cache,
         decoded_textures,
         images,
+        brush_lightmaps,
         ..
     } = actor_render;
     let brush_model = match Model::decode(&brush_object.package, brush_object.export_index) {
-        Ok(model) => model,
+        Ok(model) => Arc::new(model),
         Err(error) => {
             scene_actor
                 .diagnostics
@@ -4062,12 +4097,23 @@ fn append_scene_actor_brush(
     else {
         return;
     };
+    // HP2 `Render.dll` (`0x10b075e2`) lights a `bDynamicLightMover` from the
+    // lights reaching its current leaf instead of the brush's baked light list
+    // and shadow bits. That branch is not modelled, so such movers keep
+    // vertex lighting.
+    let brush_lighting = (!state.dynamic_light_mover).then_some(BrushLighting {
+        package: &brush_object.package,
+        model: &brush_model,
+        brightnesses: light_brightnesses,
+        lightmaps: brush_lightmaps,
+    });
     match append_actor_brush(
         packages,
         &polys,
         state,
         world_model,
         vertex_lighting,
+        brush_lighting,
         render_mesh,
         textures,
         materials,
@@ -4185,6 +4231,14 @@ struct AppendedActorMesh {
     visual_bounds: Option<(Vec3, Vec3)>,
 }
 
+/// The brush model whose light maps light a mover's polygons.
+struct BrushLighting<'a> {
+    package: &'a Arc<Package>,
+    model: &'a Arc<Model>,
+    brightnesses: &'a HashMap<usize, u8>,
+    lightmaps: &'a mut Vec<SceneBrushLightmap>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn append_actor_brush(
     packages: &mut PackageStore,
@@ -4192,6 +4246,7 @@ fn append_actor_brush(
     actor: &ActorState,
     model: &Model,
     vertex_lighting: &VertexLighting,
+    mut brush_lighting: Option<BrushLighting<'_>>,
     render_mesh: &mut openhp1_map::TriangleMesh,
     textures: &mut Vec<TextureImage>,
     materials: &mut Vec<SurfaceMaterial>,
@@ -4223,10 +4278,22 @@ fn append_actor_brush(
     let actor_lighting =
         vertex_lighting.for_actor(model, center, actor.ambient_glow, actor.scale_glow);
     let zone_unlit = model.zone_at(center) == 0;
+    // Light every polygon before touching the mesh so a light map error
+    // leaves no partial brush geometry behind.
+    let polygon_lightmaps = polys
+        .polygons
+        .iter()
+        .map(|polygon| match brush_lighting.as_mut() {
+            Some(lighting) if polygon.vertices.len() >= 3 => {
+                brush_polygon_lightmap(model, lighting, polygon, transform, normal_transform)
+            }
+            _ => Ok(None),
+        })
+        .collect::<Result<Vec<_>>>()?;
     let first_vertex = render_mesh.positions.len();
     let first_index = render_mesh.indices.len();
 
-    for polygon in &polys.polygons {
+    for (polygon, lightmap) in polys.polygons.iter().zip(polygon_lightmaps) {
         if polygon.vertices.len() < 3 {
             continue;
         }
@@ -4262,8 +4329,18 @@ fn append_actor_brush(
                 polygon.texture_u.dot(vertex - polygon.base) + f32::from(polygon.pan_u),
                 polygon.texture_v.dot(vertex - polygon.base) + f32::from(polygon.pan_v),
             ));
-            render_mesh.lightmap_coordinates.push(Vec2::ZERO);
-            render_mesh.vertex_lightmaps.push(None);
+            match &lightmap {
+                Some((index, frame, light_map, brush_index)) => {
+                    render_mesh
+                        .lightmap_coordinates
+                        .push(frame.lightmap_coordinates(light_map, *brush_index, position)?);
+                    render_mesh.vertex_lightmaps.push(Some(*index));
+                }
+                None => {
+                    render_mesh.lightmap_coordinates.push(Vec2::ZERO);
+                    render_mesh.vertex_lightmaps.push(None);
+                }
+            }
             render_mesh
                 .vertex_colors
                 .push(actor_lighting.color(position, normal, unlit));
@@ -4282,6 +4359,82 @@ fn append_actor_brush(
             indices: first_index..render_mesh.indices.len(),
         }),
     )
+}
+
+/// Lights a mover polygon from `Brush.LightMaps[iBrushPoly]`.
+///
+/// HP2 `Engine.dll`'s moving-brush tracker (`0x10395c50`) gives the world
+/// surface it adds for each brush polygon `iLightMap = iBrushPoly` and a
+/// texture frame transformed by the actor; `Render.dll` (`0x10b07526`) then
+/// reads that index from `Actor->Brush` because the surface is dynamic.
+/// Returns the scene light map index, the world frame, the light map, and
+/// its brush index.
+fn brush_polygon_lightmap(
+    world: &Model,
+    lighting: &mut BrushLighting<'_>,
+    polygon: &openhp1_map::BrushPolygon,
+    transform: Mat4,
+    normal_transform: Mat3,
+) -> Result<
+    Option<(
+        usize,
+        openhp1_map::SurfaceFrame,
+        openhp1_map::LightMap,
+        usize,
+    )>,
+> {
+    let Ok(brush_index) = usize::try_from(polygon.brush_poly) else {
+        return Ok(None);
+    };
+    let Some(light_map) = lighting.model.light_maps.get(brush_index).cloned() else {
+        return Ok(None);
+    };
+    let (frame, center) = brush_polygon_frame(polygon, transform, normal_transform);
+    let lit = lighting.model.brush_lightmap(
+        lighting.package,
+        world,
+        brush_index,
+        frame,
+        center,
+        lighting.brightnesses,
+    )?;
+    let index = world.light_maps.len() + lighting.lightmaps.len();
+    lighting.lightmaps.push(SceneBrushLightmap {
+        model: Arc::clone(lighting.model),
+        lightmap: brush_index,
+        frame,
+        center,
+        image: lit.image,
+        authored: lit.authored,
+    });
+    Ok(Some((index, frame, light_map, brush_index)))
+}
+
+/// A brush polygon's texture frame and centre in world space, as the
+/// moving-brush tracker copies them into the level's dynamic surface.
+///
+/// `FPoly::Transform` (HP2 `0x1039f190`) moves `Base` with the point
+/// transform but `TextureU`, `TextureV`, and `Normal` with the vector
+/// (inverse-transpose) transform, so texture and light map coordinates keep
+/// their brush-local values under any `MainScale`.
+fn brush_polygon_frame(
+    polygon: &openhp1_map::BrushPolygon,
+    transform: Mat4,
+    normal_transform: Mat3,
+) -> (openhp1_map::SurfaceFrame, Vec3) {
+    let frame = openhp1_map::SurfaceFrame {
+        base: transform.transform_point3(polygon.base),
+        texture_u: normal_transform * polygon.texture_u,
+        texture_v: normal_transform * polygon.texture_v,
+        normal: (normal_transform * polygon.normal).normalize_or_zero(),
+    };
+    let center = polygon
+        .vertices
+        .iter()
+        .map(|&vertex| transform.transform_point3(vertex))
+        .sum::<Vec3>()
+        / polygon.vertices.len().max(1) as f32;
+    (frame, center)
 }
 
 fn brush_transform(actor: &ActorState) -> Mat4 {
@@ -7591,6 +7744,7 @@ mod tests {
                 animation_cache: Default::default(),
                 decoded_textures: Default::default(),
                 images: Default::default(),
+                brush_lightmaps: Vec::new(),
             },
         }
     }
@@ -8135,6 +8289,70 @@ mod tests {
         let collapsed = scene.render.mesh.positions.clone();
         assert!(!scene.update_sprite_billboards(glam::Vec3::ZERO, super::Rotator::default(), 1.0));
         assert_eq!(scene.render.mesh.positions, collapsed);
+    }
+
+    #[test]
+    fn mover_light_map_coordinates_follow_the_brush_transform() {
+        let polygon = openhp1_map::BrushPolygon {
+            base: glam::Vec3::new(128.0, -16.0, -128.0),
+            normal: glam::Vec3::NEG_Y,
+            texture_u: glam::Vec3::NEG_X,
+            texture_v: glam::Vec3::NEG_Z,
+            vertices: vec![
+                glam::Vec3::new(128.0, -16.0, 128.0),
+                glam::Vec3::new(-128.0, -16.0, 128.0),
+                glam::Vec3::new(-128.0, -16.0, -128.0),
+                glam::Vec3::new(128.0, -16.0, -128.0),
+            ],
+            poly_flags: PolyFlags::from_bits(0),
+            texture: ObjectReference::None,
+            pan_u: 0,
+            pan_v: 0,
+            link: 3,
+            brush_poly: 3,
+        };
+        let light_map = openhp1_map::LightMap {
+            data_offset: 16,
+            pan: glam::Vec3::new(-0.125, -256.125, 0.0),
+            clamp: [8, 8],
+            scale: [36.607_143, 36.607_143],
+            light_actors: 3,
+        };
+        let coordinates = |transform: glam::Mat4| {
+            let (frame, center) = super::brush_polygon_frame(
+                &polygon,
+                transform,
+                glam::Mat3::from_mat4(transform).inverse().transpose(),
+            );
+            let points = polygon
+                .vertices
+                .iter()
+                .map(|&vertex| {
+                    frame
+                        .lightmap_coordinates(&light_map, 3, transform.transform_point3(vertex))
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            (points, center, frame.normal)
+        };
+        let (local, local_center, _) = coordinates(glam::Mat4::IDENTITY);
+        let moved = glam::Mat4::from_translation(glam::Vec3::new(-896.0, 1552.0, -384.0))
+            * glam::Mat4::from_rotation_z(0.5)
+            * glam::Mat4::from_scale(glam::Vec3::new(2.0, 0.5, 1.5));
+        let (world, world_center, normal) = coordinates(moved);
+        for (local, world) in local.iter().zip(&world) {
+            assert!(local.abs_diff_eq(*world, 1.0e-3), "{local} != {world}");
+        }
+        assert!(
+            world_center.abs_diff_eq(moved.transform_point3(local_center), 1.0e-3),
+            "{world_center}"
+        );
+        let expected_normal =
+            (glam::Mat3::from_mat4(moved).inverse().transpose() * glam::Vec3::NEG_Y).normalize();
+        assert!(normal.abs_diff_eq(expected_normal, 1.0e-5), "{normal}");
+        // The light map spans its eight clamped texels across the face.
+        let span = local[0] - local[2];
+        assert!((span.x.abs() - 256.0 / 36.607_143).abs() < 1.0e-3, "{span}");
     }
 
     #[test]

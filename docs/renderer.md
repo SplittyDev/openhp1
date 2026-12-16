@@ -497,7 +497,31 @@ from the brush model's `Polys` export and follows UE1's
 `Location * Rotation * MainScale * -PrePivot` transform; runtime mover rotation
 therefore pivots around `Location`. A `MainScale` transform with negative
 determinant also reverses the generated triangle winding so mirrored brushes
-retain their authored front faces and normals. Mesh actors instead pivot around
+retain their authored front faces and normals. Mover polygons are lit from the
+brush model's own baked light maps, not from actor vertex lighting. The
+`Engine.dll` moving-brush tracker (HP2 `0x10395c50`, HP1 `0x1038d86e`) adds
+each brush polygon to the level BSP as a dynamic surface. That surface's
+`iLightMap` is the polygon's `iBrushPoly`. `FPoly::Transform` (HP2
+`0x1039f190`) moves `Base` with the point transform and `TextureU`, `TextureV`,
+and `Normal` with the vector transform, so texture and light map coordinates
+keep their brush-local values under any `MainScale`. `Render.dll` (HP2
+`0x10b07526`, HP1 `0x10b07996`) asks `SurfIsDynamic` and then reads that light
+map from `Actor->Brush` (HP2 `+0x188`, HP1 `+0x168`) instead of the level
+model. The scene relights each polygon's
+`Brush.LightMaps[iBrushPoly]` through the same reconstruction as BSP light maps,
+using its world-space frame. `Render.dll` takes the ambient from the zone of the
+surface being drawn; the scene approximates that zone with the one in front of
+the polygon's centre. It then
+appends the images after the level model's light maps. A mover that exactly
+covers a BSP face, such as Adv1Willow's Lumos wall `Mover38`, therefore matches
+its lighting. Movers with `bDynamicLightMover` (`Mover+0x38` bit 5, actor
+`+0x340`, set in HP2's Adv7SlythComRoom and Grandstaircase_hub) take another
+`Render.dll` branch. It lights their light maps from the lights reaching the
+actor's current leaf (`+0xb8`), without the baked light list or shadow bits.
+That branch is not modelled yet, so those movers keep vertex lighting. Classic
+mover images are built at the mover's initial placement and are not yet
+rebuilt when it moves.
+Mesh actors instead pivot around
 their `Location + PrePivot` origin. Sprite actors use texture-sized quads
 aligned to the active UE1 view axes. Both games' `Render.dll` sprite setup
 (HP1 `0x10b30ec4`, HP2 `0x10b3155f`) projects a sprite from its real location

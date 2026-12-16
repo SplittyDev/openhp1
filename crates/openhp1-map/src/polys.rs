@@ -17,6 +17,12 @@ pub struct BrushPolygon {
     pub texture: ObjectReference,
     pub pan_u: i16,
     pub pan_v: i16,
+    /// `iLink`: for a mover brush, the world model surface that `Engine.dll`'s
+    /// moving-brush tracker updates and renders for this polygon.
+    pub link: i32,
+    /// `iBrushPoly`: for a mover brush, `Engine.dll`'s moving-brush tracker
+    /// stores it as the light map index of the world surface it creates.
+    pub brush_poly: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -47,8 +53,8 @@ impl BrushPolys {
             let _actor = reader.read_object_reference()?;
             let texture = reader.read_object_reference()?;
             let _item_name = reader.read_name_index("brush polygon item name")?;
-            let _link_index = reader.read_compact_index()?;
-            let _brush_poly_index = reader.read_compact_index()?;
+            let link = reader.read_compact_index()?;
+            let brush_poly = reader.read_compact_index()?;
             let pan_u = reader.read_i16()?;
             let pan_v = reader.read_i16()?;
             polygons.push(BrushPolygon {
@@ -61,6 +67,8 @@ impl BrushPolys {
                 texture,
                 pan_u,
                 pan_v,
+                link,
+                brush_poly,
             });
         }
         Ok(Self { polygons })

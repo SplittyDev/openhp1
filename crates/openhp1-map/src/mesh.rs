@@ -151,7 +151,7 @@ impl Model {
     }
 }
 
-fn surface_lightmap_coordinates(
+pub(crate) fn surface_lightmap_coordinates(
     point: Vec3,
     base: Vec3,
     texture_u: Vec3,

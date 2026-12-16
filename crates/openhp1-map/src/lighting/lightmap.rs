@@ -44,6 +44,41 @@ pub struct AuthoredLight {
     pub visibility: LightVisibility,
 }
 
+/// A surface's world-space texture frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceFrame {
+    pub base: Vec3,
+    pub texture_u: Vec3,
+    pub texture_v: Vec3,
+    pub normal: Vec3,
+}
+
+impl SurfaceFrame {
+    /// Raw light map texel coordinates of `point`, matching the BSP mesh.
+    pub fn lightmap_coordinates(
+        &self,
+        lightmap: &crate::LightMap,
+        lightmap_index: usize,
+        point: Vec3,
+    ) -> Result<glam::Vec2> {
+        crate::mesh::surface_lightmap_coordinates(
+            point,
+            self.base,
+            self.texture_u,
+            self.texture_v,
+            lightmap,
+            lightmap_index,
+        )
+    }
+}
+
+/// A mover brush light map lit at one world-space surface frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrushLightmap {
+    pub image: LightmapImage,
+    pub authored: AuthoredLightmap,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuthoredLightmap {
     pub ambient: Vec3,
@@ -70,47 +105,13 @@ impl Model {
                 context.level_ambient,
                 &mut ambient_cache,
             )?;
-            let mut lights = Vec::new();
-            if context.surfaces[lightmap_index].is_some() {
-                let (width, height) =
-                    lightmap_dimensions(lightmap_index, self.light_maps[lightmap_index].clamp)?;
-                for (export_index, light, shadow) in self.lightmap_lights(
-                    package,
-                    lightmap_index,
-                    (width, height),
-                    &HashMap::new(),
-                    &mut light_cache,
-                    true,
-                )? {
-                    lights.push(AuthoredLight {
-                        export_index,
-                        location: light.location,
-                        rotation: light.rotation,
-                        effect: light.effect,
-                        brightness: light.brightness,
-                        hue: light.hue,
-                        saturation: light.saturation,
-                        radius: light.radius,
-                        cone: light.cone,
-                        dark: light.dark,
-                        volume_brightness: light.volume_brightness,
-                        volume_fog: light.volume_fog,
-                        volume_radius: light.volume_radius,
-                        visibility: LightVisibility {
-                            width: width as u32,
-                            height: height as u32,
-                            values: shadow
-                                .into_iter()
-                                .map(|value| (value.clamp(0.0, 2.0) * 127.5 + 0.5) as u8)
-                                .collect(),
-                        },
-                    });
-                }
-            }
-            result.push(AuthoredLightmap {
-                ambient: hsb_to_rgb(ambient.hue, ambient.saturation, ambient.brightness),
-                lights,
-            });
+            result.push(self.authored_lightmap(
+                package,
+                lightmap_index,
+                context.surfaces[lightmap_index].is_some(),
+                ambient,
+                &mut light_cache,
+            )?);
         }
         Ok(result)
     }
@@ -228,7 +229,107 @@ impl Model {
         }
     }
 
-    fn lightmap_uses_light(&self, lightmap_index: usize, light_export: usize) -> Result<bool> {
+    fn authored_lightmap(
+        &self,
+        package: &Package,
+        lightmap_index: usize,
+        has_surface: bool,
+        ambient: AmbientLight,
+        light_cache: &mut HashMap<usize, LightActor>,
+    ) -> Result<AuthoredLightmap> {
+        let mut lights = Vec::new();
+        if has_surface {
+            let (width, height) =
+                lightmap_dimensions(lightmap_index, self.light_maps[lightmap_index].clamp)?;
+            for (export_index, light, shadow) in self.lightmap_lights(
+                package,
+                lightmap_index,
+                (width, height),
+                &HashMap::new(),
+                light_cache,
+                true,
+            )? {
+                lights.push(AuthoredLight {
+                    export_index,
+                    location: light.location,
+                    rotation: light.rotation,
+                    effect: light.effect,
+                    brightness: light.brightness,
+                    hue: light.hue,
+                    saturation: light.saturation,
+                    radius: light.radius,
+                    cone: light.cone,
+                    dark: light.dark,
+                    volume_brightness: light.volume_brightness,
+                    volume_fog: light.volume_fog,
+                    volume_radius: light.volume_radius,
+                    visibility: LightVisibility {
+                        width: width as u32,
+                        height: height as u32,
+                        values: shadow
+                            .into_iter()
+                            .map(|value| (value.clamp(0.0, 2.0) * 127.5 + 0.5) as u8)
+                            .collect(),
+                    },
+                });
+            }
+        }
+        Ok(AuthoredLightmap {
+            ambient: hsb_to_rgb(ambient.hue, ambient.saturation, ambient.brightness),
+            lights,
+        })
+    }
+
+    /// Lights one light map of a mover's brush model.
+    ///
+    /// `Engine.dll`'s moving-brush tracker (`0x10395c50` in HP2) adds each
+    /// brush polygon to the level BSP as a new surface whose `iLightMap` is
+    /// the polygon's `iBrushPoly`, and `Render.dll` (`0x10b07526`) reads the
+    /// light map of such a dynamic surface from `Actor->Brush` instead of the
+    /// level model. `frame` is the polygon's world-space texture frame, and
+    /// `world` supplies the ambient light of the zone in front of `center`.
+    pub fn brush_lightmap(
+        &self,
+        package: &Package,
+        world: &Model,
+        lightmap_index: usize,
+        frame: SurfaceFrame,
+        center: Vec3,
+        brightnesses: &HashMap<usize, u8>,
+    ) -> Result<BrushLightmap> {
+        index(
+            i32::try_from(lightmap_index).unwrap_or(i32::MAX),
+            self.light_maps.len(),
+            "brush polygon lightmap",
+        )?;
+        let zone = world.zone_at(center + frame.normal.normalize_or_zero());
+        let ambient = match world.zones.get(zone).map(|zone| zone.actor) {
+            Some(ObjectReference::Export(export_index)) => decode_ambient(package, export_index)?,
+            _ => decode_level_ambient(package)?,
+        };
+        let mut light_cache = HashMap::new();
+        Ok(BrushLightmap {
+            image: self.light_surface(
+                package,
+                lightmap_index,
+                Some(frame),
+                ambient,
+                brightnesses,
+                &mut light_cache,
+            )?,
+            authored: self.authored_lightmap(
+                package,
+                lightmap_index,
+                true,
+                ambient,
+                &mut light_cache,
+            )?,
+        })
+    }
+
+    /// Whether the serialized light list of `lightmap_index` names
+    /// `light_export`.
+    pub fn lightmap_uses_light(&self, lightmap_index: usize, light_export: usize) -> Result<bool> {
         let lightmap = &self.light_maps[lightmap_index];
         let Ok(mut list_index) = usize::try_from(lightmap.light_actors) else {
             return if lightmap.light_actors == -1 {
@@ -267,6 +368,40 @@ impl Model {
         brightnesses: &HashMap<usize, u8>,
         light_cache: &mut HashMap<usize, LightActor>,
     ) -> Result<LightmapImage> {
+        let frame = surface_index
+            .map(|surface_index| -> Result<SurfaceFrame> {
+                let surface = &self.surfaces[surface_index];
+                Ok(SurfaceFrame {
+                    base: self.points
+                        [index(surface.base_point, self.points.len(), "surface base point")?],
+                    texture_u: self.vectors
+                        [index(surface.texture_u, self.vectors.len(), "surface texture U")?],
+                    texture_v: self.vectors
+                        [index(surface.texture_v, self.vectors.len(), "surface texture V")?],
+                    normal: self.vectors
+                        [index(surface.normal, self.vectors.len(), "surface normal")?],
+                })
+            })
+            .transpose()?;
+        self.light_surface(
+            package,
+            lightmap_index,
+            frame,
+            ambient,
+            brightnesses,
+            light_cache,
+        )
+    }
+
+    fn light_surface(
+        &self,
+        package: &Package,
+        lightmap_index: usize,
+        frame: Option<SurfaceFrame>,
+        ambient: AmbientLight,
+        brightnesses: &HashMap<usize, u8>,
+        light_cache: &mut HashMap<usize, LightActor>,
+    ) -> Result<LightmapImage> {
         let lightmap = &self.light_maps[lightmap_index];
         let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
         if !lightmap.scale[0].is_finite()
@@ -280,20 +415,18 @@ impl Model {
                 v: lightmap.scale[1],
             });
         }
-
         let mut pixels =
             vec![hsb_to_rgb(ambient.hue, ambient.saturation, ambient.brightness); width * height];
-        let Some(surface_index) = surface_index else {
+        let Some(SurfaceFrame {
+            base,
+            texture_u,
+            texture_v,
+            normal,
+        }) = frame
+        else {
             return Ok(lightmap_image(width, height, &pixels));
         };
-        let surface = &self.surfaces[surface_index];
-        let base = self.points[index(surface.base_point, self.points.len(), "surface base point")?];
-        let texture_u =
-            self.vectors[index(surface.texture_u, self.vectors.len(), "surface texture U")?];
-        let texture_v =
-            self.vectors[index(surface.texture_v, self.vectors.len(), "surface texture V")?];
-        let normal = self.vectors[index(surface.normal, self.vectors.len(), "surface normal")?]
-            .normalize_or_zero();
+        let normal = normal.normalize_or_zero();
         let locations = lightmap_locations(
             lightmap_index,
             lightmap,

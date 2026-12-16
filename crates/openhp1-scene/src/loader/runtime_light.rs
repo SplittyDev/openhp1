@@ -52,6 +52,40 @@ impl LoadedScene {
             }
             lightmaps_changed = true;
         }
+        let world_lightmaps = self.actor_render.model.light_maps.len();
+        for (offset, lightmap) in self.actor_render.brush_lightmaps.iter().enumerate() {
+            if !lightmap
+                .model
+                .lightmap_uses_light(lightmap.lightmap, light_export)?
+            {
+                continue;
+            }
+            let image = lightmap
+                .model
+                .brush_lightmap(
+                    &self.actor_render.map,
+                    &self.actor_render.model,
+                    lightmap.lightmap,
+                    lightmap.frame,
+                    lightmap.center,
+                    &self.actor_render.light_brightnesses,
+                )?
+                .image;
+            let index = world_lightmaps + offset;
+            let destination = self
+                .render
+                .lightmaps
+                .get_mut(index)
+                .context("relit mover image refers to a missing scene lightmap")?;
+            if *destination == image {
+                continue;
+            }
+            *destination = image;
+            if !self.changed_lightmaps.contains(&index) {
+                self.changed_lightmaps.push(index);
+            }
+            lightmaps_changed = true;
+        }
         let actors_changed = vertex_lighting_changed && self.relight_actor_vertices()?;
         Ok(realtime_changed || lightmaps_changed || actors_changed)
     }
