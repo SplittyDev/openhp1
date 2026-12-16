@@ -695,7 +695,13 @@ map. Before the game host opens that map, it captures the player's compiled
 the destination player before the automatic slot save. As in retail
 `ULevel::SpawnPlayActor`, which imports them after `SetPlayer` fires `Possess`
 (HP2 `Engine.dll` `0x103b210c`), they are restored after the destination
-player's `Possess` and before GameState screening and HUD setup. This preserves HP1's
+player's `Possess` and before GameState screening and HUD setup. Around the
+import the same function sends the player's `TravelPreAccept`, then
+`GameInfo.AcceptInventory`, the player's `TravelPostAccept`, and
+`GameInfo.PostLogin` (HP2 `0x103b215c`, `0x103b2996`, `0x103b29eb`,
+`0x103b2a7c`; HP1's `SpawnPlayActor` has the same sequence). Every map start
+runs them, travel or not: HP2's `harry.TravelPostAccept` spawns his
+`baseWand` when his inventory is empty. This preserves HP1's
 beans, house points, wizard-card array, health, and quest flags. Actor-valued
 travel properties are omitted until the runtime can remap the complete travel
 object graph; stale source-map object identities are never copied.

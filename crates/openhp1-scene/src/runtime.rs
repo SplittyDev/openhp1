@@ -159,8 +159,9 @@ fn initialize_runtime_after_creation(
 }
 
 /// Finishes retail's player login after `Possess`: `ULevel::SpawnPlayActor`
-/// imports the previous map's travel properties after `SetPlayer` (HP2
-/// `Engine.dll` `0x103b210c`), and the map loader then runs HP2's
+/// runs `TravelPreAccept`, imports the previous map's travel properties,
+/// then sends `AcceptInventory`, `TravelPostAccept`, and `PostLogin` after
+/// `SetPlayer` (HP2 `Engine.dll` `0x103b210c`), and the map loader then runs HP2's
 /// `ScreenActorsByGameState` (`0x103a764f`) with the player's restored
 /// `CurrentGameState`. Returns the number of deferred script calls.
 pub fn resolve_player_game_state(
@@ -169,12 +170,10 @@ pub fn resolve_player_game_state(
     travel: Option<&PlayerTravelState>,
     external: impl FnMut(ActorAction) -> Result<()>,
 ) -> Result<usize> {
-    if let Some(travel) = travel {
-        runtime
-            .restore_player_travel_state(travel)
-            .context("could not restore player travel properties")?;
-    }
-    let actions = runtime.screen_actors_by_game_state()?;
+    let mut actions = runtime
+        .finish_player_login(travel)
+        .context("could not finish the player login")?;
+    actions.extend(runtime.screen_actors_by_game_state()?);
     Ok(apply_runtime_actions_with(scene, runtime, actions, external)?.1)
 }
 

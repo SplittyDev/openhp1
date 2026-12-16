@@ -108,6 +108,86 @@ impl ScriptRuntime {
         Ok(PlayerTravelState { properties })
     }
 
+    /// Runs the part of `ULevel::SpawnPlayActor` that follows `SetPlayer`
+    /// (HP1 and HP2 `Engine.dll`; HP2 `0x103b215c`-`0x103b2a95`): the
+    /// player's `TravelPreAccept`, the travel import, `GameInfo`'s
+    /// `AcceptInventory`, the player's `TravelPostAccept`, and `GameInfo`'s
+    /// `PostLogin`. Travelled inventory, whose own `TravelPreAccept` and
+    /// `TravelPostAccept` retail sends around `AcceptInventory`, does not
+    /// cross maps yet.
+    pub fn finish_player_login(
+        &mut self,
+        travel: Option<&PlayerTravelState>,
+    ) -> DispatchResult<Vec<ActorAction>> {
+        let player = self.player_actor.ok_or(DispatchError::MissingPlayer)?;
+        let mut actions = self.dispatch_player_event("TravelPreAccept", &[])?;
+        if let Some(travel) = travel {
+            self.restore_player_travel_state(travel)?;
+        }
+        let player_handle = self.object_handle(
+            self.actor_objects
+                .get(&player)
+                .cloned()
+                .ok_or(DispatchError::UnregisteredActor { actor: player })?,
+        )?;
+        let game = self.game_info_actor()?;
+        if let Some(game) = game {
+            actions.extend(self.dispatch_actor_event(
+                game,
+                "AcceptInventory",
+                &[Value::Object(player_handle)],
+            )?);
+        }
+        actions.extend(self.dispatch_player_event("TravelPostAccept", &[])?);
+        if let Some(game) = game {
+            actions.extend(self.dispatch_actor_event(
+                game,
+                "PostLogin",
+                &[Value::Object(player_handle)],
+            )?);
+        }
+        Ok(actions)
+    }
+
+    fn game_info_actor(&mut self) -> DispatchResult<Option<usize>> {
+        let level = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
+        let class = self
+            .actor_classes
+            .get(&level)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor: level })?;
+        let class = self.resolved_object(&class)?;
+        let instance = self
+            .instances
+            .get(&level)
+            .cloned()
+            .ok_or(DispatchError::ActiveActorContext { actor: level })?;
+        let game = self
+            .actor_object(&class, &instance, "Game")
+            .map_err(|message| DispatchError::UnresolvedObject { message })?;
+        Ok(game.and_then(|game| self.object_actors.get(&game).copied()))
+    }
+
+    fn dispatch_actor_event(
+        &mut self,
+        actor: usize,
+        event: &str,
+        arguments: &[Value],
+    ) -> DispatchResult<Vec<ActorAction>> {
+        let class = self
+            .actor_classes
+            .get(&actor)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor })?;
+        self.dispatch_event_with_arguments(
+            actor,
+            Path::new(class.package.as_ref()),
+            class.export_index,
+            event,
+            arguments,
+        )
+    }
+
     pub fn restore_player_travel_state(
         &mut self,
         travel: &PlayerTravelState,
