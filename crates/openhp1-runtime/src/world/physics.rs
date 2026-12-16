@@ -318,9 +318,61 @@ impl ScriptRuntime {
                 }
                 _ => return Err(format!("physics mode {mode} is not implemented")),
             }
+            if pawn {
+                self.update_saved_pre_pivot_z(class, instance)?;
+            }
             self.tick_rotating(actor, class, instance, elapsed, old_velocity, actions)?;
         }
         Ok(())
+    }
+
+    /// HP2's `APawn::performPhysics` ends every movement mode with
+    /// `Engine.dll` `0x103f29a0`, which keeps `SavedPrePivotZ` ("helps to step
+    /// up / down stairs"). Off `PHYS_Walking` it is zero. Otherwise it moves
+    /// toward zero by the horizontal distance since `OldLocation` scaled by
+    /// `StepHeight / StepWidth` (at most `StepHeight`), then a move of
+    /// `StepHeight` within one unit down or up resets it to `StepHeight` or
+    /// `-StepHeight` less that decay. `BaseCamTarget.UpdateOrientation` adds
+    /// it to the followed pawn's height, so the camera glides over steps
+    /// instead of jumping with each one. HP1's `Actor` has no such property.
+    pub(in crate::world) fn update_saved_pre_pivot_z(
+        &mut self,
+        class: &ResolvedObject,
+        instance: &mut InstanceState,
+    ) -> std::result::Result<(), String> {
+        if self
+            .instance_property(class, instance, "SavedPrePivotZ")
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
+            return Ok(());
+        }
+        let saved = if self.actor_byte(class, instance, "Physics")? == PHYS_WALKING {
+            let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
+            let old_location =
+                Vec3::from_array(self.actor_vector(class, instance, "OldLocation")?);
+            let step_height = self.actor_signed_float(class, instance, "StepHeight")?;
+            let step_width = self.actor_signed_float(class, instance, "StepWidth")?;
+            let moved = (location - old_location).truncate().length();
+            let decay = (moved * step_height / step_width).min(step_height);
+            let mut saved = self.actor_signed_float(class, instance, "SavedPrePivotZ")?;
+            if saved < 0.0 {
+                saved = (saved + decay).min(0.0);
+            } else if saved > 0.0 {
+                saved = (saved - decay).max(0.0);
+            }
+            let step = |rise: f32| rise > step_height - 1.0 && rise < step_height + 1.0;
+            if step(old_location.z - location.z) {
+                saved = step_height - decay;
+            }
+            if step(location.z - old_location.z) {
+                saved = decay - step_height;
+            }
+            saved
+        } else {
+            0.0
+        };
+        self.set_actor_value(class, instance, "SavedPrePivotZ", Value::Float(saved))
     }
 
     fn tick_walking(

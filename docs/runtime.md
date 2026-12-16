@@ -578,6 +578,18 @@ the `APawn::Mount` body at image RVA `0xEBFB0` makes all three virtual
 `ULevel::SingleLineCheck` calls with flags `0x6` and adds the `2.0f` constant
 at RVA `0x1770EC` to the diagonal hit height. `APawn::stepUp` at RVA `0xEC690`
 calls `Mount` before its own step movement.
+HP2's `APawn::performPhysics` (`Engine.dll` `0x103f2b80`) ends every
+movement mode, after the mode's routine, with a call to `0x103f29a0` that keeps
+the HP2-only `Actor.SavedPrePivotZ` ("helps to step up / down stairs"). Off
+`PHYS_Walking` it is zero. When walking, it first moves toward zero by the
+horizontal distance from `OldLocation` times `StepHeight / StepWidth`, at most
+`StepHeight`. A drop of `StepHeight` (within one unit) then sets it to
+`StepHeight` less that decay, and a rise of `StepHeight` sets the negation. The
+pawn still snaps up each step; the value is read only by script, where
+`BaseCamTarget.UpdateOrientation` adds it to the followed actor's height, so the
+standard camera glides over stairs instead of jumping 16 units per step.
+`Render.dll` only prints it in actor stats. HP1's `Actor` has no such property
+or routine.
 The diagonal probe starts at the raised location plus normalized horizontal
 inward direction times `2 * CollisionRadius + MaxMountHeight * Hit.Normal.Z`.
 It ends after subtracting `MaxMountHeight * (Up + Inward * Hit.Normal.Z)`, not

@@ -4409,6 +4409,9 @@ fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
             Some(field.clone()),
         );
     }
+    runtime
+        .fields
+        .insert((class_id.clone(), "savedprepivotz".to_owned()), None);
     let actor = 1;
     runtime.actor_classes.insert(actor, class_id);
     let velocity = [40.0, -80.0, -20.0];
@@ -9533,6 +9536,9 @@ fn latent_movement_matches_retail_acceleration_direction_and_cleanup() {
     runtime
         .fields
         .insert((class_id.clone(), "lifespan".to_owned()), None);
+    runtime
+        .fields
+        .insert((class_id.clone(), "savedprepivotz".to_owned()), None);
 
     let mut observe_receiver = vec![0x0f, 0x01];
     observe_receiver.extend(9_i32.to_le_bytes());
@@ -13310,5 +13316,134 @@ fn replacing_animations_clear_the_owners_replaceable_channels() {
     ));
     assert_eq!(sequence_of(&runtime, 2), cast_aim);
     assert!(runtime.animating.contains(&2));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn saved_pre_pivot_z_eases_walking_pawns_over_steps() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-saved-pre-pivot-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, class.export_index);
+    let fields = [
+        ("Physics", runtime_actor_id(820)),
+        ("Location", runtime_actor_id(821)),
+        ("OldLocation", runtime_actor_id(822)),
+        ("StepHeight", runtime_actor_id(823)),
+        ("StepWidth", runtime_actor_id(824)),
+        ("SavedPrePivotZ", runtime_actor_id(825)),
+    ]
+    .into_iter()
+    .collect::<HashMap<_, _>>();
+    for (name, field) in &fields {
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(field.clone()),
+        );
+    }
+    let mut instance = [
+        ("Physics", Value::Byte(1)),
+        ("StepHeight", Value::Float(16.0)),
+        ("StepWidth", Value::Float(32.0)),
+        ("SavedPrePivotZ", Value::Float(0.0)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (fields[name].clone(), StoredValue::Value(value)))
+    .collect::<InstanceState>();
+    let step = |runtime: &mut ScriptRuntime,
+                instance: &mut InstanceState,
+                from: [f32; 3],
+                to: [f32; 3]| {
+        instance.insert(
+            fields["OldLocation"].clone(),
+            StoredValue::Value(Value::Vector(from)),
+        );
+        instance.insert(
+            fields["Location"].clone(),
+            StoredValue::Value(Value::Vector(to)),
+        );
+        runtime.update_saved_pre_pivot_z(&class, instance).unwrap();
+        match &instance[&fields["SavedPrePivotZ"]] {
+            StoredValue::Value(Value::Float(value)) => *value,
+            value => panic!("SavedPrePivotZ is {value:?}"),
+        }
+    };
+
+    // Stepping up 16 units while moving 4 sets -(16 - 4 * 16 / 32).
+    assert_eq!(
+        step(
+            &mut runtime,
+            &mut instance,
+            [0.0, 0.0, 0.0],
+            [4.0, 0.0, 16.0]
+        ),
+        -14.0
+    );
+    // Level movement then eases it back toward zero at the stair slope.
+    assert_eq!(
+        step(
+            &mut runtime,
+            &mut instance,
+            [4.0, 0.0, 16.0],
+            [12.0, 0.0, 16.0]
+        ),
+        -10.0
+    );
+    assert_eq!(
+        step(
+            &mut runtime,
+            &mut instance,
+            [12.0, 0.0, 16.0],
+            [52.0, 0.0, 16.0]
+        ),
+        0.0
+    );
+    // Stepping down raises it; a rise outside StepHeight +/- 1 does not.
+    assert_eq!(
+        step(
+            &mut runtime,
+            &mut instance,
+            [0.0, 0.0, 16.0],
+            [0.0, 0.0, 0.0]
+        ),
+        16.0
+    );
+    assert_eq!(
+        step(
+            &mut runtime,
+            &mut instance,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 10.0]
+        ),
+        16.0
+    );
+    instance.insert(
+        fields["Physics"].clone(),
+        StoredValue::Value(Value::Byte(2)),
+    );
+    assert_eq!(
+        step(
+            &mut runtime,
+            &mut instance,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0]
+        ),
+        0.0
+    );
     fs::remove_dir_all(root).unwrap();
 }
