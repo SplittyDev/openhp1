@@ -2143,7 +2143,18 @@ impl ScriptRuntime {
         let candidate_count = self.collision_actors_by_min_x.partition_point(|&actor| {
             collision_actor_min_x(&self.collision_actors, actor) <= query_maximum.x
         });
-        let actors = self.collision_actors_by_min_x[..candidate_count].to_vec();
+        // An actor starting more than the widest indexed actor's width left
+        // of the query ends left of it too, so the x test below would reject
+        // it; start past those. The unit margin absorbs rounding.
+        let skip_below = query_minimum.x - self.collision_actor_max_width - 1.0;
+        let first = if skip_below.is_finite() {
+            self.collision_actors_by_min_x[..candidate_count].partition_point(|&actor| {
+                collision_actor_min_x(&self.collision_actors, actor) < skip_below
+            })
+        } else {
+            0
+        };
+        let actors = self.collision_actors_by_min_x[first..candidate_count].to_vec();
         let mut hits = Vec::new();
         for actor in actors {
             if actor == current.actor || self.destroyed.contains(&actor) {
@@ -2804,6 +2815,12 @@ impl ScriptRuntime {
                     .total_cmp(&collision_actor_min_x(&self.collision_actors, right))
                     .then_with(|| left.cmp(&right))
             });
+        self.collision_actor_max_width = self
+            .collision_actors_by_min_x
+            .iter()
+            .filter_map(|&actor| self.collision_actors[actor].as_ref()?.world_bounds)
+            .map(|(_, extents)| 2.0 * extents.x)
+            .fold(0.0, f32::max);
         Ok(())
     }
 
@@ -2879,6 +2896,7 @@ impl ScriptRuntime {
             return;
         };
         let minimum = location.x - extents.x;
+        self.collision_actor_max_width = self.collision_actor_max_width.max(2.0 * extents.x);
         let index = self
             .collision_actors_by_min_x
             .binary_search_by(|&candidate| {

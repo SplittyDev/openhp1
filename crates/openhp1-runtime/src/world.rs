@@ -355,6 +355,9 @@ pub struct ScriptRuntime {
     brush_collisions: HashMap<ObjectId, Arc<BspCollision>>,
     collision_actors: Vec<Option<movement::CachedCollisionActor>>,
     collision_actors_by_min_x: Vec<usize>,
+    /// At least the widest x extent of any actor in
+    /// `collision_actors_by_min_x`; it only grows until the index is rebuilt.
+    collision_actor_max_width: f32,
     actor_bases: HashMap<usize, Option<ObjectId>>,
     base_children: HashMap<ObjectId, Vec<usize>>,
     touching: HashSet<(usize, usize)>,

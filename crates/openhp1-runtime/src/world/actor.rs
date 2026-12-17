@@ -113,6 +113,7 @@ impl ScriptRuntime {
             brush_collisions: HashMap::default(),
             collision_actors: Vec::new(),
             collision_actors_by_min_x: Vec::new(),
+            collision_actor_max_width: 0.0,
             actor_bases: HashMap::default(),
             base_children: HashMap::default(),
             touching: HashSet::default(),
