@@ -169,6 +169,8 @@ pub struct Renderer {
     sky_zone: Option<openhp1_scene::SkyZone>,
     target_format: wgpu::TextureFormat,
     texture_layout: wgpu::BindGroupLayout,
+    camera_layout: wgpu::BindGroupLayout,
+    lighting_layout: Option<wgpu::BindGroupLayout>,
     texture_samplers: [wgpu::Sampler; 2],
     sky_samplers: [wgpu::Sampler; 2],
     lightmap_texture: wgpu::Texture,
@@ -368,9 +370,11 @@ impl Renderer {
         )
     }
 
-    /// Builds the renderer. `reuse_textures` carries the previous renderer's
-    /// GPU textures, already current for `scene`, so a geometry-only rebuild
-    /// skips re-uploading every texture.
+    /// Builds the renderer. `reuse` carries the previous renderer's GPU
+    /// textures, already current for `scene`, and its scene pipelines and
+    /// their layouts, which depend only on the mode and target format, so a
+    /// geometry-only rebuild skips re-uploading textures and recompiling
+    /// shaders.
     fn build(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -378,7 +382,7 @@ impl Renderer {
         scene: &RenderScene,
         viewport_size: [u32; 2],
         settings: RendererSettings,
-        reuse_textures: Option<Vec<wgpu::Texture>>,
+        reuse: Option<ReusedGpu>,
     ) -> Self {
         let modern_enabled = settings.mode == RendererMode::Modern;
         let scene_format = if modern_enabled {
@@ -602,19 +606,24 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         });
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("OpenHP1 camera layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+        let camera_layout = reuse
+            .as_ref()
+            .map(|reuse| reuse.camera_layout.clone())
+            .unwrap_or_else(|| {
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("OpenHP1 camera layout"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    }],
+                })
+            });
         let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("OpenHP1 camera bind group"),
             layout: &camera_layout,
@@ -633,75 +642,80 @@ impl Renderer {
                 }],
             })
         });
-        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("OpenHP1 texture layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
+        let texture_layout = reuse
+            .as_ref()
+            .map(|reuse| reuse.texture_layout.clone())
+            .unwrap_or_else(|| {
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("OpenHP1 texture layout"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 4,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 5,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 6,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 7,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                    ],
+                })
+            });
         let texture_samplers = [false, true].map(|no_smooth| {
             texture_sampler(
                 device,
@@ -746,7 +760,9 @@ impl Renderer {
                 + CHECKERBOARD_MEMORY_BYTES,
             lightmap_memory_bytes: lightmap_atlas.image.rgba.len(),
         };
-        let textures = reuse_textures
+        let textures = reuse
+            .as_ref()
+            .map(|reuse| reuse.textures.clone())
             .filter(|textures| textures.len() == scene.textures.len() + 1)
             .unwrap_or_else(|| {
                 scene
@@ -783,7 +799,10 @@ impl Renderer {
             &material_bindings,
         );
         let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/scene.wgsl"));
-        let lighting_layout = modern_enabled.then(|| ModernLighting::layout(device));
+        let lighting_layout = match reuse.as_ref() {
+            Some(reuse) => reuse.lighting_layout.clone(),
+            None => modern_enabled.then(|| ModernLighting::layout(device)),
+        };
         let mut bind_group_layouts = vec![Some(&camera_layout), Some(&texture_layout)];
         if let Some(layout) = &lighting_layout {
             bind_group_layouts.push(Some(layout));
@@ -793,33 +812,38 @@ impl Renderer {
             bind_group_layouts: &bind_group_layouts,
             immediate_size: 0,
         });
-        let pipelines = std::array::from_fn(|index| {
-            let mode = match index / PIPELINES_PER_MODE {
-                0 => SurfaceMode::Opaque,
-                1 => SurfaceMode::Translucent,
-                2 => SurfaceMode::Modulated,
-                3 => SurfaceMode::AlphaBlended,
-                4 => SurfaceMode::DepthOnly,
-                5 => SurfaceMode::InverseAlphaOccluding,
-                6 => SurfaceMode::InverseAlpha,
-                _ => unreachable!(),
-            };
-            create_pipeline(
-                device,
-                scene_format,
-                &pipeline_layout,
-                &shader,
-                SurfaceMaterial {
-                    mode,
-                    masked: index % 4 >= 2,
-                    two_sided: index % 2 != 0,
-                    unlit: index % PIPELINES_PER_MODE >= 4,
-                    ..Default::default()
-                },
-                modern_enabled,
-                false,
-            )
-        });
+        let pipelines = reuse
+            .as_ref()
+            .map(|reuse| reuse.pipelines.clone())
+            .unwrap_or_else(|| {
+                std::array::from_fn(|index| {
+                    let mode = match index / PIPELINES_PER_MODE {
+                        0 => SurfaceMode::Opaque,
+                        1 => SurfaceMode::Translucent,
+                        2 => SurfaceMode::Modulated,
+                        3 => SurfaceMode::AlphaBlended,
+                        4 => SurfaceMode::DepthOnly,
+                        5 => SurfaceMode::InverseAlphaOccluding,
+                        6 => SurfaceMode::InverseAlpha,
+                        _ => unreachable!(),
+                    };
+                    create_pipeline(
+                        device,
+                        scene_format,
+                        &pipeline_layout,
+                        &shader,
+                        SurfaceMaterial {
+                            mode,
+                            masked: index % 4 >= 2,
+                            two_sided: index % 2 != 0,
+                            unlit: index % PIPELINES_PER_MODE >= 4,
+                            ..Default::default()
+                        },
+                        modern_enabled,
+                        false,
+                    )
+                })
+            });
         let attachment_entries = [
             if modern_enabled {
                 "fragment_modern_macro"
@@ -835,46 +859,56 @@ impl Renderer {
             "fragment_detail_1",
             "fragment_detail_2",
         ];
-        let attachment_pipelines = std::array::from_fn(|index| {
-            create_attachment_pipeline(
-                device,
-                scene_format,
-                &pipeline_layout,
-                &shader,
-                attachment_entries[index % 5],
-                index / 5 % 2 != 0,
-                index >= 10,
-                modern_enabled,
-            )
-        });
+        let attachment_pipelines = reuse
+            .as_ref()
+            .map(|reuse| reuse.attachment_pipelines.clone())
+            .unwrap_or_else(|| {
+                std::array::from_fn(|index| {
+                    create_attachment_pipeline(
+                        device,
+                        scene_format,
+                        &pipeline_layout,
+                        &shader,
+                        attachment_entries[index % 5],
+                        index / 5 % 2 != 0,
+                        index >= 10,
+                        modern_enabled,
+                    )
+                })
+            });
         let reflected_pipelines = (!mirror_geometries.is_empty()).then(|| {
-            std::array::from_fn(|index| {
-                let mode = match index / PIPELINES_PER_MODE {
-                    0 => SurfaceMode::Opaque,
-                    1 => SurfaceMode::Translucent,
-                    2 => SurfaceMode::Modulated,
-                    3 => SurfaceMode::AlphaBlended,
-                    4 => SurfaceMode::DepthOnly,
-                    5 => SurfaceMode::InverseAlphaOccluding,
-                    6 => SurfaceMode::InverseAlpha,
-                    _ => unreachable!(),
-                };
-                create_pipeline(
-                    device,
-                    scene_format,
-                    &pipeline_layout,
-                    &shader,
-                    SurfaceMaterial {
-                        mode,
-                        masked: index % 4 >= 2,
-                        two_sided: index % 2 != 0,
-                        unlit: index % PIPELINES_PER_MODE >= 4,
-                        ..Default::default()
-                    },
-                    modern_enabled,
-                    true,
-                )
-            })
+            reuse
+                .as_ref()
+                .and_then(|reuse| reuse.reflected_pipelines.clone())
+                .unwrap_or_else(|| {
+                    std::array::from_fn(|index| {
+                        let mode = match index / PIPELINES_PER_MODE {
+                            0 => SurfaceMode::Opaque,
+                            1 => SurfaceMode::Translucent,
+                            2 => SurfaceMode::Modulated,
+                            3 => SurfaceMode::AlphaBlended,
+                            4 => SurfaceMode::DepthOnly,
+                            5 => SurfaceMode::InverseAlphaOccluding,
+                            6 => SurfaceMode::InverseAlpha,
+                            _ => unreachable!(),
+                        };
+                        create_pipeline(
+                            device,
+                            scene_format,
+                            &pipeline_layout,
+                            &shader,
+                            SurfaceMaterial {
+                                mode,
+                                masked: index % 4 >= 2,
+                                two_sided: index % 2 != 0,
+                                unlit: index % PIPELINES_PER_MODE >= 4,
+                                ..Default::default()
+                            },
+                            modern_enabled,
+                            true,
+                        )
+                    })
+                })
         });
         let backdrop_pipelines = std::array::from_fn(|index| {
             create_screen_pipeline(
@@ -1068,6 +1102,8 @@ impl Renderer {
             sky_zone: scene.sky_zone,
             target_format,
             texture_layout,
+            camera_layout,
+            lighting_layout,
             texture_samplers,
             sky_samplers,
             lightmap_texture,
@@ -1194,8 +1230,16 @@ impl Renderer {
         queue: &wgpu::Queue,
         scene: &RenderScene,
     ) {
-        let textures = self.textures.clone();
-        self.rebuild(device, queue, scene, Some(textures));
+        let reuse = ReusedGpu {
+            textures: self.textures.clone(),
+            camera_layout: self.camera_layout.clone(),
+            texture_layout: self.texture_layout.clone(),
+            lighting_layout: self.lighting_layout.clone(),
+            pipelines: self.pipelines.clone(),
+            reflected_pipelines: self.reflected_pipelines.clone(),
+            attachment_pipelines: self.attachment_pipelines.clone(),
+        };
+        self.rebuild(device, queue, scene, Some(reuse));
     }
 
     fn rebuild(
@@ -1203,7 +1247,7 @@ impl Renderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &RenderScene,
-        reuse_textures: Option<Vec<wgpu::Texture>>,
+        reuse: Option<ReusedGpu>,
     ) {
         let auto_uv = self.auto_uv;
         let mut renderer = Self::build(
@@ -1213,7 +1257,7 @@ impl Renderer {
             scene,
             self.depth.size,
             self.settings,
-            reuse_textures,
+            reuse,
         );
         renderer.auto_uv = auto_uv;
         renderer.set_window_shafts(scene, self.window_shafts);
@@ -2323,6 +2367,18 @@ fn apply_vertex_opacities(
             }
         }
     }
+}
+
+/// GPU resources a geometry-only rebuild carries over from the previous
+/// renderer.
+struct ReusedGpu {
+    textures: Vec<wgpu::Texture>,
+    camera_layout: wgpu::BindGroupLayout,
+    texture_layout: wgpu::BindGroupLayout,
+    lighting_layout: Option<wgpu::BindGroupLayout>,
+    pipelines: [wgpu::RenderPipeline; PIPELINE_COUNT],
+    reflected_pipelines: Option<[wgpu::RenderPipeline; PIPELINE_COUNT]>,
+    attachment_pipelines: [wgpu::RenderPipeline; 20],
 }
 
 /// Vertex index spans changed this frame. Spans closer than
