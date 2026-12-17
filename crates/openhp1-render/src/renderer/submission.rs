@@ -249,6 +249,12 @@ impl SubmissionGeometry {
         plan
     }
 
+    /// The surface bindings of the last refresh, when its surface materials
+    /// equal `materials`.
+    pub(super) fn surface_bindings_for(&self, materials: &[SurfaceMaterial]) -> Option<&[usize]> {
+        (self.materials == materials).then_some(&self.surface_bindings)
+    }
+
     pub(super) fn refresh(&mut self, scene: &RenderScene, surface_bindings: Vec<usize>) -> bool {
         if scene.mesh.indices.len() != self.indices.len()
             || scene.mesh.triangle_surfaces.len() != self.triangle_surfaces.len()

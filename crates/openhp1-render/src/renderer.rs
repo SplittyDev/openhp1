@@ -245,6 +245,9 @@ pub struct Renderer {
     texture_bind_groups: [Vec<wgpu::BindGroup>; 2],
     material_bind_groups: Vec<wgpu::BindGroup>,
     material_bindings: Vec<MaterialBinding>,
+    /// The fallback texture and detail setting the current material
+    /// bindings were built with, once `update_scene` has built them.
+    material_binding_inputs: Option<(usize, bool)>,
     vertices: Vec<Vertex>,
     vertex_buffer: wgpu::Buffer,
     dynamic_vertex_buffer: wgpu::Buffer,
@@ -1195,6 +1198,7 @@ impl Renderer {
             texture_bind_groups,
             material_bind_groups,
             material_bindings,
+            material_binding_inputs: None,
             vertices,
             vertex_buffer,
             dynamic_vertex_buffer,
@@ -1318,11 +1322,19 @@ impl Renderer {
         {
             return false;
         }
-        let (bindings, surface_bindings) = material_bindings(
-            scene,
-            self.textures.len() - 1,
-            self.settings.detail_textures,
-        );
+        // Material bindings depend only on the surface materials and these
+        // inputs, which rarely change between frames.
+        let inputs = (self.textures.len() - 1, self.settings.detail_textures);
+        let unchanged = (self.material_binding_inputs == Some(inputs))
+            .then(|| {
+                self.submission
+                    .surface_bindings_for(&scene.surface_materials)
+            })
+            .flatten();
+        let (bindings, surface_bindings) = match unchanged {
+            Some(surface_bindings) => (self.material_bindings.clone(), surface_bindings.to_vec()),
+            None => material_bindings(scene, inputs.0, inputs.1),
+        };
         if bindings != self.material_bindings {
             // Mirror batches keep binding indices from construction.
             let Some(device) = device.filter(|_| self.mirrors.is_empty()) else {
@@ -1343,6 +1355,7 @@ impl Renderer {
         if !self.submission.refresh(scene, surface_bindings) {
             return false;
         }
+        self.material_binding_inputs = Some(inputs);
         for portal in &mut self.warp_portals {
             let Some(scene_portal) = scene
                 .warp_portals
