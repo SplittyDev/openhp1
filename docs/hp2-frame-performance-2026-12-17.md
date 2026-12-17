@@ -71,6 +71,46 @@ motion and attachments would still update every tick.
 Loading a save rewrites that save slot during play. Profile from a copy
 in a spare slot so test runs never overwrite a player's save.
 
+## Culling and tick round
+
+Timed per stage in the profiling build (release with line tables), from
+a spare save slot of Grandstaircase_hub. Every pair was measured back to
+back, because other processes on the machine shift absolute numbers.
+
+- `8088d8b` culls main-pass actors whose vertex bounds lie outside the
+  view frustum, with a one-unit margin. Classic and modern offscreen
+  shots are byte-identical with and without it. The HP1 `Render.dll`
+  decides actor visibility with `OccludeBsp`, which OpenHP1 does not
+  model yet, so this conservative test only drops actors that cannot
+  cover a pixel. Sky, portal, mirror and reflection passes stay
+  unculled. CPU frame time does not change; the saving is GPU work.
+- `3e62dab` caches each collision actor's world bounds in the collision
+  index entry and borrows the query state in `single_line_check_actor`
+  instead of copying it. Script tick: 11.1 to 10.2 ms.
+- `5112beb`, `caafcad` and `7d59864` reuse config values while their
+  files' size and modification time are unchanged, share host-object
+  package names, and resolve a context property's field once. Script
+  tick: 10.2 to 9.3 ms.
+- `43e3d69` looks up `TickParent`, `TickParent2` and `Owner` once per
+  class.
+- `77aea42` hashes struct value members with Fx instead of SipHash.
+  Script tick: 9.25 to 8.7 ms.
+- `be1e223` fixes a leak: when the surface reports `Occluded`,
+  `Timeout`, `Lost` or `Outdated`, the shell skipped the frame after
+  queueing its vertex uploads, and wgpu kept them until the next
+  submit. With the display asleep, the process grew about 350 MB/s. The
+  shell now submits the queued writes on those paths.
+
+Stage medians after this round: script tick 8.7 ms, animation 1.6 ms,
+scene vertex update 3.1 ms, render encoding about 1.6 ms, submit about
+0.5 ms. That is about 15.5 ms of CPU work per frame.
+
+The tick profile is now flat. Its largest self-time entries are
+`instance_property` (6%), movement hits, point-region updates, tick
+dependencies and `find_property` (3% each), and allocation (5%).
+Further gains need structural changes, such as slot-indexed actor
+properties instead of hash maps, or skipping skinning for culled actors.
+
 ## Remaining profile
 
 Shares of the main thread in the dev build after these changes:
