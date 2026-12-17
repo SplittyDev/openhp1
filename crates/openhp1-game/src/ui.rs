@@ -247,9 +247,6 @@ pub(crate) enum Action {
     SetInvertBroom(bool),
 }
 
-/// The map a new game starts on.
-const NEW_GAME_MAP: &str = "Lev_Tut1.unr";
-
 impl Action {
     /// Translates an HP1 menu request into the shell's vocabulary, naming the
     /// HP1 player-script functions that implement it.
@@ -265,7 +262,7 @@ impl Action {
             Self::LoadLevel(level) => FrontendAction::LoadLevel(level),
             Self::NewGame(slot) => FrontendAction::NewGame {
                 slot,
-                map: NEW_GAME_MAP.to_owned(),
+                map: <GameUi as Frontend>::NEW_GAME_MAP.to_owned(),
             },
             Self::PlayUiSound(clip) => FrontendAction::PlayUiSound(clip),
             Self::AddCard(id) => call("addcard", vec![Value::Int(id)], false),
@@ -292,6 +289,8 @@ impl Action {
 }
 
 impl Frontend for GameUi {
+    const NEW_GAME_MAP: &'static str = "Lev_Tut1.unr";
+
     type Session = QuidditchLeague;
 
     fn load(context: &egui::Context, load: FrontendLoad<'_>) -> Result<Self> {

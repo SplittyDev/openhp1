@@ -18,7 +18,11 @@ use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 use winit::event_loop::EventLoop;
 
-use crate::{Frontend, app::GameApp, frontend::frontend_loader};
+use crate::{
+    Frontend,
+    app::{GameApp, StartSlot},
+    frontend::frontend_loader,
+};
 
 /// Runs `game` with the frontend `F` until the player exits. Executables call
 /// this from `main` with the profile of the original game they run.
@@ -43,10 +47,22 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
         }
         None => None,
     };
-    let level = match (&options.level, &save) {
-        (Some(level), _) => level.clone(),
-        (None, Some((_, map, _))) => saved_map_path(installation()?.root(), map)?,
-        (None, None) => installation()?.startup_map().to_path_buf(),
+    let level = match (&options.level, &save, options.new_game) {
+        (Some(level), _, _) => level.clone(),
+        (None, Some((_, map, _)), _) => saved_map_path(installation()?.root(), map)?,
+        // A new game opens its map from the startup map's directory, as the
+        // in-game New Game does from the current map's.
+        (None, None, Some(_)) => installation()?
+            .startup_map()
+            .parent()
+            .context("the startup map has no directory")?
+            .join(F::NEW_GAME_MAP),
+        (None, None, None) => installation()?.startup_map().to_path_buf(),
+    };
+    let start = match (save, options.new_game) {
+        (Some((slot, _, bytes)), _) => Some(StartSlot::Load { slot, bytes }),
+        (None, Some(slot)) => Some(StartSlot::New { slot }),
+        (None, None) => None,
     };
     let scene = LoadedScene::load(level, &settings)?;
     let diagnostics = scene
@@ -77,7 +93,7 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
     event_loop.run_app(&mut GameApp::new(
         scene,
         options.renderer,
-        save.map(|(slot, _, bytes)| (slot, bytes)),
+        start,
         frontend_loader::<F>(),
     ))?;
     Ok(())
@@ -129,6 +145,7 @@ struct Options {
     level: Option<PathBuf>,
     game_dir: Option<PathBuf>,
     save: Option<u32>,
+    new_game: Option<u32>,
     renderer: Option<RendererSettings>,
 }
 
@@ -141,6 +158,7 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
         level: None,
         game_dir: None,
         save: None,
+        new_game: None,
         renderer: None,
     };
     let mut arguments = arguments.into_iter();
@@ -174,6 +192,16 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
             options.save = Some(slot);
             continue;
         }
+        if argument == "--new-game" {
+            let slot = arguments
+                .next()
+                .context("--new-game requires a save slot")?
+                .to_str()
+                .and_then(|slot| slot.parse().ok())
+                .context("--new-game requires a numeric save slot")?;
+            options.new_game = Some(slot);
+            continue;
+        }
         let argument = argument
             .to_str()
             .context("renderer arguments must be valid UTF-8")?;
@@ -189,11 +217,15 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
         } else {
             bail!(
                 "usage: [--game-dir <game folder>] [--level <map path>] [--save <slot>] \
+                 [--new-game <slot>] \
                  [--renderer=classic|modern] \
                  [--tone-mapper=agx|reinhard|aces] [--ambient-occlusion=off|ssao|xegtao] \
                  [--anti-aliasing=off|fxaa|smaa]"
             );
         }
+    }
+    if options.new_game.is_some() && (options.save.is_some() || options.level.is_some()) {
+        bail!("--new-game cannot be combined with --save or --level");
     }
     Ok(options)
 }
@@ -243,6 +275,20 @@ mod tests {
         assert_eq!(options.renderer, None);
         assert!(options_from([OsString::from("--save"), OsString::from("x")]).is_err());
         assert!(options_from([OsString::from("--game-dir")]).is_err());
+
+        let options = options_from([OsString::from("--new-game"), OsString::from("0")]).unwrap();
+        assert_eq!(options.new_game, Some(0));
+        assert_eq!(options.save, None);
+        assert!(options_from([OsString::from("--new-game"), OsString::from("x")]).is_err());
+        assert!(
+            options_from([
+                OsString::from("--new-game"),
+                OsString::from("0"),
+                OsString::from("--save"),
+                OsString::from("0"),
+            ])
+            .is_err()
+        );
     }
 
     #[test]

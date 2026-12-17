@@ -10,6 +10,10 @@ pub(crate) struct GameUi;
 impl Frontend for GameUi {
     type Session = ();
 
+    // Retail's launcher (`Game.exe`) names `PrivetDr.unr` as its new-game map,
+    // beside `-LOADGAME=` for a saved game.
+    const NEW_GAME_MAP: &'static str = "PrivetDr.unr";
+
     fn load(_context: &egui::Context, _load: FrontendLoad<'_>) -> Result<Self> {
         Ok(Self)
     }

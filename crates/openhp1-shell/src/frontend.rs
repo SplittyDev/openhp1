@@ -14,6 +14,10 @@ pub trait Frontend: Sized + 'static {
     /// UI state that survives level changes, such as a league in progress.
     type Session: 'static;
 
+    /// The map a new game starts on, named relative to the startup map's
+    /// directory.
+    const NEW_GAME_MAP: &'static str;
+
     fn load(context: &egui::Context, load: FrontendLoad<'_>) -> Result<Self>;
 
     /// Whether a menu or other full-screen UI currently owns input.

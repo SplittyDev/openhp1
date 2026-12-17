@@ -62,13 +62,21 @@ const ROTATOR_RADIANS: f32 = TAU / 65_536.0;
 const DEBUG_FAST_FORWARD_TICKS: usize = 16;
 const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 
+/// How the first scene uses a save slot.
+pub(crate) enum StartSlot {
+    /// Restore the slot's saved game.
+    Load { slot: u32, bytes: Vec<u8> },
+    /// Start a new game in the slot, as the frontend's New Game does.
+    New { slot: u32 },
+}
+
 pub(crate) struct GameApp {
     scene: Option<LoadedScene>,
     graphics: Option<Graphics>,
     load_frontend: FrontendLoader,
     renderer_override: Option<RendererSettings>,
-    /// A save slot and its bytes to restore into the first scene.
-    initial_save: Option<(u32, Vec<u8>)>,
+    /// The save slot the first scene loads from or starts a new game in.
+    start: Option<StartSlot>,
     next_redraw: Option<Instant>,
 }
 
@@ -76,7 +84,7 @@ impl GameApp {
     pub(crate) fn new(
         scene: LoadedScene,
         renderer_override: Option<RendererSettings>,
-        initial_save: Option<(u32, Vec<u8>)>,
+        start: Option<StartSlot>,
         load_frontend: FrontendLoader,
     ) -> Self {
         Self {
@@ -84,7 +92,7 @@ impl GameApp {
             graphics: None,
             load_frontend,
             renderer_override,
-            initial_save,
+            start,
             next_redraw: None,
         }
     }
@@ -125,8 +133,15 @@ impl ApplicationHandler for GameApp {
         let result = event_loop
             .create_window(attributes)
             .context("failed to create the game window")
-            .and_then(|window| match self.initial_save.take() {
-                Some((slot, bytes)) => Graphics::new_from_save(
+            .and_then(|window| match self.start.take() {
+                Some(StartSlot::New { slot }) => Graphics::new_game(
+                    Arc::new(window),
+                    scene,
+                    slot,
+                    self.renderer_override.take(),
+                    self.load_frontend,
+                ),
+                Some(StartSlot::Load { slot, bytes }) => Graphics::new_from_save(
                     Arc::new(window),
                     scene,
                     &bytes,
@@ -703,6 +718,34 @@ impl Graphics {
             PersistentObjects::new(None),
             load_frontend,
         )
+    }
+
+    /// Starts a new game in `slot` on `scene`, as the frontend's New Game
+    /// does: the level starts in the hub flow, is saved to the slot at once,
+    /// and later levels save there.
+    fn new_game(
+        window: Arc<Window>,
+        scene: LoadedScene,
+        slot: u32,
+        renderer_override: Option<RendererSettings>,
+        load_frontend: FrontendLoader,
+    ) -> Result<Self> {
+        let mut graphics = Self::new_inner(
+            window,
+            scene,
+            None,
+            None,
+            renderer_override,
+            true,
+            None,
+            PersistentObjects::new(None),
+            load_frontend,
+        )?;
+        graphics.last_save_slot = Some(slot);
+        if let Err(error) = graphics.save_game(slot) {
+            graphics.last_error = Some(format!("could not save new level: {error:#}"));
+        }
+        Ok(graphics)
     }
 
     /// Starts the game in a saved game's scene, restoring `bytes` as the

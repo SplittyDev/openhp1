@@ -122,12 +122,16 @@ The game executables accept these startup options:
   changing the configured one.
 - `--save <slot>` starts in the saved game `Saves/save<slot>.usa` from the
   game's settings folder.
+- `--new-game <slot>` starts a new game on the game's first map and saves it
+  to `Saves/save<slot>.usa` at once, replacing any save in that slot. Later
+  level changes save to the same slot.
 - `--level <map path>` starts in a specific map.
 - `--renderer=classic|modern`, `--tone-mapper=agx|reinhard|aces`,
   `--ambient-occlusion=off|ssao|xegtao`, and `--anti-aliasing=off|fxaa|smaa`
   override the renderer settings.
 
 ```sh
+cargo run -p openhp2-game --release -- --game-dir ~/Games/HP2 --new-game 0
 cargo run -p openhp2-game --release -- --game-dir ~/Games/HP2 --save 0
 ```
 
