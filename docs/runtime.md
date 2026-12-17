@@ -793,6 +793,25 @@ travel properties are omitted until the runtime can remap the complete travel
 object graph; stale source-map object identities are never copied.
 `LevelInfo.ServerTravel` uses the same host action.
 
+Before travelling, the player receives `PreClientTravel` once. Native
+`APlayerPawn::execClientTravel` (HP2 `Engine.dll` `0x10414890`) sends it when
+the pawn has a `Player`. A standalone `GameInfo.ProcessServerTravel` sends it to
+the local player instead of calling `ClientTravel`. The host console's
+`ChangeLevel` stands in for `HPConsole.ChangeLevel` → `Level.ServerTravel`, so
+it sends `PreClientTravel` before its host action. HP2's
+`harry.PreClientTravel` stores `Level.LevelEnterText` up to its first `.` as
+the travel property `PreviousLevelName`. `UGameEngine::LoadMap` (HP2
+`0x103a5c56`-`0x103a5cf4`, HP1 `0x1039cc04`) fills an empty
+`LevelInfo0.LevelEnterText` with the travel URL's map. The runtime uses the map's file name for it, the form the
+original's own level changes pass. On arrival, `harry.TravelPostAccept` moves
+Harry to the `SmartStart` whose `PreviousLevelName` matches
+case-insensitively, and saves if that start sets `bDoLevelSave`. This is how
+leaving `Adv1Willow` starts Harry at Grounds_Night's `SmartStart1` by the
+Whomping Willow. There, under `GSTATE010`, `CutScene4` brings Ron to
+`ronstart1`. With no matching start, Harry keeps the map's `PlayerStart`, which
+in Grounds_Night is the castle door. The shipped `CutScene4` releases `BaseCam`
+before sending it `FadeIn`, so the original logs the same `CutError`.
+
 HP2's map loader (`Engine.dll` `0x103a5430`) calls
 `ULevel::ScreenActorsByGameState` (`0x103b86d0`) for every level package but
 `Entry`, after `SetInitialState`, the base pass, and `SpawnPlayActor`, before

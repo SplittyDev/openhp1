@@ -146,7 +146,7 @@ impl ScriptRuntime {
         self.resolved_object(&class)
     }
 
-    fn optional_actor_string(
+    pub(super) fn optional_actor_string(
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,

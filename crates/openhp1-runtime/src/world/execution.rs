@@ -482,6 +482,12 @@ impl ScriptRuntime {
                     self.detach_decal_native(actor);
                     return Ok(Value::None);
                 }
+                if class.eq_ignore_ascii_case("PlayerPawn")
+                    && function_name.eq_ignore_ascii_case("ClientTravel")
+                    && self.player_actor == Some(actor)
+                {
+                    self.send_pre_client_travel(actor, instance, actions, depth)?;
+                }
                 if let Some(value) = named_native(
                     &mut self.state_frames,
                     actor,
@@ -636,6 +642,60 @@ fn is_unsupported_scene_property(name: &str) -> bool {
     ]
     .iter()
     .any(|property| name.eq_ignore_ascii_case(property))
+}
+
+impl ScriptRuntime {
+    /// Sends the player `PreClientTravel` ahead of a travel. HP2's native
+    /// `APlayerPawn::execClientTravel` (`Engine.dll` `0x10414890`) calls it
+    /// when the pawn has a `Player`, and `GameInfo.ProcessServerTravel` calls
+    /// it on the local player before a `ServerTravel`. `current_actor` and
+    /// `current_instance` are the frame that asked for the travel.
+    pub(super) fn send_pre_client_travel(
+        &mut self,
+        current_actor: usize,
+        current_instance: &mut InstanceState,
+        actions: &mut Vec<ActorAction>,
+        depth: usize,
+    ) -> DispatchResult<()> {
+        let Some(player) = self.player_actor else {
+            return Ok(());
+        };
+        let Some(class) = self.actor_classes.get(&player).cloned() else {
+            return Ok(());
+        };
+        let lookup = self.resolved_object(&class)?;
+        let Some(function) = self.find_function(lookup, "PreClientTravel", 0)? else {
+            return Ok(());
+        };
+        let class = self.resolved_object(&class)?;
+        if player == current_actor {
+            self.execute_function(
+                player,
+                &class,
+                &function,
+                &[],
+                current_instance,
+                actions,
+                depth + 1,
+            )?;
+            return Ok(());
+        }
+        let mut instance = self
+            .instances
+            .remove(&player)
+            .ok_or(DispatchError::ActiveActorContext { actor: player })?;
+        let result = self.execute_function(
+            player,
+            &class,
+            &function,
+            &[],
+            &mut instance,
+            actions,
+            depth + 1,
+        );
+        self.instances.insert(player, instance);
+        result.map(|_| ())
+    }
 }
 
 pub(super) fn named_native(

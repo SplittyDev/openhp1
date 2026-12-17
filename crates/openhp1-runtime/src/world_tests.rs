@@ -7167,6 +7167,121 @@ fn client_travel_named_native_dispatches_through_function_execution() {
 }
 
 #[test]
+fn travel_sends_the_player_pre_client_travel_first() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-pre-client-travel-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(
+        &package_path,
+        synthetic_runtime_package_with_member("harry", "PreClientTravel"),
+    )
+    .unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime.scripts.insert(
+        object_id(&package, 1),
+        log_event_script(1, "pre client travel"),
+    );
+    for actor in [1, 2] {
+        let object = runtime_actor_id(actor);
+        runtime.actor_classes.insert(actor, class_id.clone());
+        runtime.actor_objects.insert(actor, object.clone());
+        runtime.object_actors.insert(object, actor);
+        runtime.instances.insert(actor, InstanceState::default());
+    }
+    runtime.player_actor = Some(2);
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "PreClientTravel", 0),
+        Some(object_id(&package, 1)),
+    );
+
+    // Another actor's frame asks for the travel: the player runs it from the
+    // runtime's stored instance.
+    let mut caller = runtime.instances.remove(&1).unwrap();
+    let mut actions = Vec::new();
+    runtime
+        .send_pre_client_travel(1, &mut caller, &mut actions, 0)
+        .unwrap();
+    runtime.instances.insert(1, caller);
+    assert!(matches!(
+        actions.as_slice(),
+        [ActorAction::Log { actor: 2, message, .. }] if message == "pre client travel"
+    ));
+
+    // The player's own frame asks: it runs against the checked-out instance.
+    let mut player = runtime.instances.remove(&2).unwrap();
+    actions.clear();
+    runtime
+        .send_pre_client_travel(2, &mut player, &mut actions, 0)
+        .unwrap();
+    assert!(matches!(
+        actions.as_slice(),
+        [ActorAction::Log { actor: 2, message, .. }] if message == "pre client travel"
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn level_url_map_fills_only_an_empty_level_enter_text() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-level-url-map-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    let field = runtime_actor_id(100);
+    runtime.fields.insert(
+        (class_id.clone(), "levelentertext".to_owned()),
+        Some(field.clone()),
+    );
+    runtime.actor_classes.insert(0, class_id);
+    runtime.level_info = Some(0);
+    let level_enter_text = |runtime: &ScriptRuntime| runtime.instances[&0].get(&field).cloned();
+
+    for (authored, expected) in [("", "Grounds_Night.unr"), ("Custom", "Custom")] {
+        runtime.instances.insert(
+            0,
+            [(
+                field.clone(),
+                StoredValue::Value(Value::String(authored.to_owned())),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        runtime.set_level_url_map("Grounds_Night.unr").unwrap();
+        assert_eq!(
+            level_enter_text(&runtime),
+            Some(StoredValue::Value(Value::String(expected.to_owned())))
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn scripted_level_server_travel_emits_a_host_travel_action() {
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-server-travel-{}-{}",

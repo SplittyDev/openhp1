@@ -465,6 +465,42 @@ impl ScriptRuntime {
         Ok(actions)
     }
 
+    /// `UGameEngine::LoadMap` (HP2 `Engine.dll` `0x103a5c56`-`0x103a5cf4`,
+    /// HP1 `0x1039cc04`)
+    /// copies the travel URL's map into the new level's `LevelInfo0`
+    /// `LevelEnterText` when the map leaves it empty. HP2's
+    /// `harry.PreClientTravel` keeps it as `PreviousLevelName`, which
+    /// `TravelPostAccept` matches against each `SmartStart`.
+    pub fn set_level_url_map(&mut self, map: &str) -> DispatchResult<()> {
+        let actor = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
+        let class = self
+            .actor_classes
+            .get(&actor)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor })?;
+        let class = self.resolved_object(&class)?;
+        let mut instance = self
+            .instances
+            .remove(&actor)
+            .ok_or(DispatchError::ActiveActorContext { actor })?;
+        let result = (|| {
+            if self
+                .optional_actor_string(&class, &instance, "LevelEnterText")?
+                .is_none_or(|text| text.is_empty())
+            {
+                self.set_actor_value(
+                    &class,
+                    &mut instance,
+                    "LevelEnterText",
+                    Value::String(map.to_owned()),
+                )?;
+            }
+            Ok(())
+        })();
+        self.instances.insert(actor, instance);
+        result.map_err(|message| DispatchError::UnresolvedObject { message })
+    }
+
     pub(super) fn set_level_startup(&mut self, starting: bool) -> DispatchResult<()> {
         let actor = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
         let class = self

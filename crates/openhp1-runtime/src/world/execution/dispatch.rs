@@ -488,6 +488,10 @@ impl ScriptRuntime {
                 (Some(name), [Value::String(url), Value::Bool(transfer_items)])
                     if object == host_console_id() && name.eq_ignore_ascii_case("ChangeLevel") =>
                 {
+                    // `HPConsole.ChangeLevel` calls `Level.ServerTravel`, whose
+                    // `GameInfo.ProcessServerTravel` sends the local player
+                    // `PreClientTravel` before the travel.
+                    self.send_pre_client_travel(current_actor, current_instance, actions, depth)?;
                     actions.push(ActorAction::ClientTravel {
                         actor: current_actor,
                         url: url.clone(),

@@ -121,6 +121,9 @@ fn initialize_runtime_after_creation(
     if !start {
         return Ok(());
     }
+    if let Some(map) = scene.path.file_name().and_then(|name| name.to_str()) {
+        runtime.set_level_url_map(map)?;
+    }
     let game_actions = runtime.initialize_game()?;
     apply_runtime_actions_with(scene, runtime, game_actions, &mut external)?;
     let mut events = 0;

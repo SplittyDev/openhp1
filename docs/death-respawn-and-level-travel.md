@@ -252,4 +252,6 @@ host consumes that action, preserves URL options while resolving the map
 component case-insensitively inside the installed Maps directory, and queues
 the existing fresh-level loader. No filename sorting or hard-coded next-level
 table is involved; each authored trigger remains the source of its
-destination.
+destination. Like the standalone `ProcessServerTravel`, the bridge first sends
+the local player `PreClientTravel`, which HP2 uses to pick the arrival
+`SmartStart`; see [`runtime.md`](runtime.md).
