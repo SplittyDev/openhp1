@@ -208,8 +208,9 @@ OpenHP1 gives each constructed object an execution slot, starting at
 - The slots are not registered as actors. Nothing ticks them, they never
   collide, no actor iterator yields them, and their field writes never
   project onto the scene.
-- Their identities are runtime objects, which saves leave out like spawned
-  actors. The outer and the requested name are not kept.
+- Their identities are runtime objects that belong to the game session, so
+  saves leave them and references to them out. The outer and the requested
+  name are not kept.
 
 ## Native randomness
 

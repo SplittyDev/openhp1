@@ -250,8 +250,10 @@ impl ScriptRuntime {
         Ok(writer.bytes)
     }
 
-    /// Restores authored snapshot state over a registered map and any freshly
-    /// reconstructed runtime actors.
+    /// Restores a snapshot over a registered map. A save that keeps spawned
+    /// actors recreates them in their saved slots and needs a map that has not
+    /// begun play; an older save is laid over a started map and keeps the
+    /// spawned actors the host rebuilt.
     pub fn restore_game(&mut self, map: &str, bytes: &[u8]) -> DispatchResult<Vec<ActorAction>> {
         let snapshot = read_runtime(bytes)?;
         if !snapshot.map.eq_ignore_ascii_case(map) {

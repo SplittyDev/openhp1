@@ -10,8 +10,8 @@
 //! like an actor's index, so its `Self`, instance, state, and re-entrant calls
 //! use the same paths as actors. Slots start at [`SCRIPT_OBJECT_SLOT_BASE`],
 //! are never registered as actors (so nothing ticks, collides, or iterates
-//! them as actors), and their identities are runtime objects, which saves
-//! leave out like spawned actors.
+//! them as actors), and their identities are runtime objects that belong to
+//! the game session, which saves leave out.
 
 use super::*;
 
