@@ -10,8 +10,8 @@ fn main() -> Result<()> {
         profile: GameProfile::HP2,
         game_executable: "openhp2-game",
         style: LauncherStyle::MainMenu(MainMenu {
-            background: None,
-            logo: None,
+            background: Some(include_bytes!("../../../openhp2_background.png")),
+            logo: Some(include_bytes!("../../../openhp2.png")),
             help: "To play OpenHP2 click on New Game or Load Game. Click on Options for the \
                    game files and graphics settings.",
         }),
