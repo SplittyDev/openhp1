@@ -1651,9 +1651,14 @@ impl Renderer {
                 self.auto_uv / AUTO_UV_PER_SECOND,
             );
         }
-        let main_plan = self
-            .submission
-            .plan(camera.position, &self.material_bindings);
+        self.submission.update_actor_bounds(&self.vertices);
+        let main_frustum =
+            submission::ViewFrustum::from_view_projection(camera.view_projection(aspect));
+        let main_plan = self.submission.plan(
+            camera.position,
+            Some(&main_frustum),
+            &self.material_bindings,
+        );
         if !main_plan.indices.is_empty() {
             queue.write_buffer(
                 &self.blended_index_buffer,
@@ -1689,7 +1694,7 @@ impl Renderer {
             );
             let sky_plan = self
                 .submission
-                .plan(sky_camera.position, &self.material_bindings);
+                .plan(sky_camera.position, None, &self.material_bindings);
             if !sky_plan.indices.is_empty() {
                 queue.write_buffer(
                     sky_blended_index_buffer,
@@ -1850,7 +1855,7 @@ impl Renderer {
                     );
                     let plan = self
                         .submission
-                        .plan(nested_position, &self.material_bindings);
+                        .plan(nested_position, None, &self.material_bindings);
                     if !plan.indices.is_empty() {
                         queue.write_buffer(
                             &view.blended_index_buffer,
@@ -1914,7 +1919,7 @@ impl Renderer {
                 );
                 let plan = self
                     .submission
-                    .plan(reflected_position, &self.material_bindings);
+                    .plan(reflected_position, None, &self.material_bindings);
                 if !plan.indices.is_empty() {
                     queue.write_buffer(
                         &view.blended_index_buffer,
@@ -1975,7 +1980,9 @@ impl Renderer {
                     clip_plane: clip_plane.to_array(),
                 }),
             );
-            let plan = self.submission.plan(position, &self.material_bindings);
+            let plan = self
+                .submission
+                .plan(position, None, &self.material_bindings);
             if !plan.indices.is_empty() {
                 queue.write_buffer(
                     &view.blended_index_buffer,
@@ -2042,7 +2049,7 @@ impl Renderer {
             );
             let plan = self
                 .submission
-                .plan(mirror_camera_position, &self.material_bindings);
+                .plan(mirror_camera_position, None, &self.material_bindings);
             if !plan.indices.is_empty() {
                 queue.write_buffer(
                     &mirror.blended_index_buffer,

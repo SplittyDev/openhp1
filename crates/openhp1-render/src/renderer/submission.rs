@@ -1,12 +1,49 @@
 use std::ops::Range;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3, Vec4};
 
 use crate::{
     ActorSubmission, BspNode, RenderScene, SurfaceMaterial, SurfaceMode, render_to_unreal,
 };
 
+use super::Vertex;
 use super::batch::{DrawBatch, MaterialBinding, pipeline_index};
+
+/// World units an actor's bounds may lie outside a frustum plane and still
+/// be submitted, so culling never removes a sliver the GPU would draw.
+const CULL_MARGIN: f32 = 1.0;
+
+/// The six clip planes of a view-projection matrix, in render space, with
+/// unit-length normals pointing into the view.
+pub(super) struct ViewFrustum {
+    planes: [Vec4; 6],
+}
+
+impl ViewFrustum {
+    /// Planes for wgpu's 0..1 clip depth.
+    pub(super) fn from_view_projection(view_projection: Mat4) -> Self {
+        let [x, y, z, w] = [0, 1, 2, 3].map(|row| view_projection.row(row));
+        let planes = [w + x, w - x, w + y, w - y, z, w - z].map(|plane| {
+            let length = plane.truncate().length();
+            if length > 0.0 {
+                plane / length
+            } else {
+                Vec4::ZERO
+            }
+        });
+        Self { planes }
+    }
+
+    /// Whether the box lies wholly outside one plane, so no pixel of it can
+    /// be drawn.
+    fn excludes(&self, minimum: Vec3, maximum: Vec3) -> bool {
+        self.planes.iter().any(|plane| {
+            let normal = plane.truncate();
+            let farthest = Vec3::select(normal.cmpge(Vec3::ZERO), maximum, minimum);
+            normal.dot(farthest) + plane.w < -CULL_MARGIN
+        })
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SubmissionCommand {
@@ -49,6 +86,10 @@ pub(super) struct SubmissionGeometry {
     bsp_nodes: Vec<BspNode>,
     node_geometry: Vec<NodeGeometry>,
     actor_submissions: Vec<ActorSubmission>,
+    /// Vertex range each actor submission's indices reference.
+    actor_vertices: Vec<Range<usize>>,
+    /// Render-space bounds of each actor's current vertices.
+    actor_bounds: Vec<Option<(Vec3, Vec3)>>,
     materials: Vec<SurfaceMaterial>,
     surface_bindings: Vec<usize>,
     resolved_portals: Vec<usize>,
@@ -70,6 +111,8 @@ impl SubmissionGeometry {
             bsp_nodes: scene.mesh.bsp_nodes.clone(),
             node_geometry,
             actor_submissions: scene.actor_submissions.clone(),
+            actor_vertices: actor_vertex_ranges(&scene.mesh.indices, &scene.actor_submissions),
+            actor_bounds: Vec::new(),
             materials: scene.surface_materials.clone(),
             surface_bindings,
             resolved_portals: scene
@@ -82,9 +125,32 @@ impl SubmissionGeometry {
         }
     }
 
+    /// Recomputes each actor's bounds from the current vertices.
+    pub(super) fn update_actor_bounds(&mut self, vertices: &[Vertex]) {
+        use rayon::prelude::*;
+        self.actor_vertices
+            .par_iter()
+            .map(|range| {
+                let positions = vertices.get(range.clone())?;
+                let first = Vec3::from_array(positions.first()?.position);
+                Some(
+                    positions
+                        .iter()
+                        .fold((first, first), |(minimum, maximum), vertex| {
+                            let position = Vec3::from_array(vertex.position);
+                            (minimum.min(position), maximum.max(position))
+                        }),
+                )
+            })
+            .collect_into_vec(&mut self.actor_bounds);
+    }
+
+    /// Plans one pass. With a frustum, actors whose current bounds lie wholly
+    /// outside it are left out; that changes no pixels.
     pub(super) fn plan(
         &self,
         camera_position: Vec3,
+        frustum: Option<&ViewFrustum>,
         bindings: &[MaterialBinding],
     ) -> SubmissionPlan {
         let fallback = uses_fallback(&self.bsp_nodes, &self.triangle_nodes);
@@ -168,7 +234,7 @@ impl SubmissionGeometry {
                 bindings,
             );
         }
-        self.push_actors(false, &mut plan, bindings);
+        self.push_actors(false, &mut plan, bindings, frustum);
         for (node, surface, indices) in list2.into_iter().rev() {
             plan.push_geometry(
                 surface,
@@ -179,7 +245,7 @@ impl SubmissionGeometry {
                 bindings,
             );
         }
-        self.push_actors(true, &mut plan, bindings);
+        self.push_actors(true, &mut plan, bindings, frustum);
         plan
     }
 
@@ -210,7 +276,12 @@ impl SubmissionGeometry {
             .clone_from(&scene.mesh.triangle_surfaces);
         self.triangle_nodes.clone_from(&scene.mesh.triangle_nodes);
         self.bsp_nodes.clone_from(&scene.mesh.bsp_nodes);
-        self.actor_submissions.clone_from(&scene.actor_submissions);
+        if self.actor_submissions != scene.actor_submissions || geometry_changed {
+            self.actor_submissions.clone_from(&scene.actor_submissions);
+            self.actor_vertices =
+                actor_vertex_ranges(&scene.mesh.indices, &scene.actor_submissions);
+            self.actor_bounds.clear();
+        }
         self.materials.clone_from(&scene.surface_materials);
         self.surface_bindings = surface_bindings;
         self.resolved_portals = scene
@@ -228,12 +299,20 @@ impl SubmissionGeometry {
         translucent_pass: bool,
         plan: &mut SubmissionPlan,
         bindings: &[MaterialBinding],
+        frustum: Option<&ViewFrustum>,
     ) {
-        for actor in self
+        for (index, actor) in self
             .actor_submissions
             .iter()
-            .filter(|actor| actor.translucent_pass == translucent_pass)
+            .enumerate()
+            .filter(|(_, actor)| actor.translucent_pass == translucent_pass)
         {
+            if let Some(frustum) = frustum
+                && let Some(Some((minimum, maximum))) = self.actor_bounds.get(index)
+                && frustum.excludes(*minimum, *maximum)
+            {
+                continue;
+            }
             let start_triangle = actor.indices.start / 3;
             let triangles = self
                 .indices
@@ -267,6 +346,18 @@ impl SubmissionGeometry {
             }
         }
     }
+}
+
+fn actor_vertex_ranges(indices: &[u32], submissions: &[ActorSubmission]) -> Vec<Range<usize>> {
+    submissions
+        .iter()
+        .map(|actor| {
+            let indices = indices.get(actor.indices.clone()).unwrap_or_default();
+            let minimum = indices.iter().min().map_or(0, |&index| index as usize);
+            let maximum = indices.iter().max().map_or(0, |&index| index as usize + 1);
+            minimum..maximum
+        })
+        .collect()
 }
 
 fn node_geometry(scene: &RenderScene) -> Vec<NodeGeometry> {
@@ -573,7 +664,7 @@ mod tests {
             vec![0, 1, 2, 3, 4],
         );
         let bindings = (0..5).map(binding).collect::<Vec<_>>();
-        let plan = geometry.plan(-Vec3::Z, &bindings);
+        let plan = geometry.plan(-Vec3::Z, None, &bindings);
         let trace = plan
             .commands
             .iter()
@@ -628,7 +719,7 @@ mod tests {
         );
         geometry.resolved_portals = vec![1];
         geometry.has_sky_zone = true;
-        let plan = geometry.plan(Vec3::ZERO, &[binding(0), binding(1), binding(2)]);
+        let plan = geometry.plan(Vec3::ZERO, None, &[binding(0), binding(1), binding(2)]);
 
         assert!(matches!(
             plan.commands.as_slice(),
@@ -660,7 +751,7 @@ mod tests {
             ),
             vec![0],
         );
-        let plan = geometry.plan(Vec3::ZERO, &[binding(0)]);
+        let plan = geometry.plan(Vec3::ZERO, None, &[binding(0)]);
 
         assert!(matches!(
             plan.commands.as_slice(),
@@ -691,7 +782,7 @@ mod tests {
             ),
             vec![0, 1],
         );
-        let plan = geometry.plan(Vec3::ZERO, &[binding(0), binding(1)]);
+        let plan = geometry.plan(Vec3::ZERO, None, &[binding(0), binding(1)]);
 
         assert!(plan.commands.iter().all(|command| matches!(
             command,
@@ -701,6 +792,37 @@ mod tests {
             }
         )));
         assert_eq!(plan.indices.len(), 6);
+    }
+
+    #[test]
+    fn frustum_excludes_only_boxes_wholly_outside_the_view() {
+        let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, -Vec3::Z, Vec3::Y);
+        let projection = glam::camera::rh::proj::directx::perspective(
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+            1.0,
+            1000.0,
+        );
+        let frustum = ViewFrustum::from_view_projection(projection * view);
+        let unit = Vec3::splat(1.0);
+        assert!(!frustum.excludes(
+            Vec3::new(0.0, 0.0, -10.0) - unit,
+            Vec3::new(0.0, 0.0, -10.0) + unit
+        ));
+        assert!(frustum.excludes(
+            Vec3::new(0.0, 0.0, 10.0) - unit,
+            Vec3::new(0.0, 0.0, 10.0) + unit
+        ));
+        assert!(frustum.excludes(
+            Vec3::new(50.0, 0.0, -10.0) - unit,
+            Vec3::new(50.0, 0.0, -10.0) + unit
+        ));
+        assert!(frustum.excludes(
+            Vec3::new(0.0, 0.0, -2000.0) - unit,
+            Vec3::new(0.0, 0.0, -2000.0) + unit
+        ));
+        // A box straddling the left plane and the camera stays.
+        assert!(!frustum.excludes(Vec3::new(-20.0, -1.0, -11.0), Vec3::new(-9.5, 1.0, 5.0)));
     }
 
     #[test]
@@ -737,7 +859,7 @@ mod tests {
             ),
             vec![0, 1, 2],
         );
-        let plan = geometry.plan(Vec3::ZERO, &[binding(0), binding(1), binding(2)]);
+        let plan = geometry.plan(Vec3::ZERO, None, &[binding(0), binding(1), binding(2)]);
 
         assert_eq!(plan.indices, [3, 4, 5, 6, 7, 8]);
         assert_eq!(
@@ -790,7 +912,7 @@ mod tests {
         assert!(geometry.refresh(&scene, vec![0, 0]));
         assert_eq!(geometry.node_geometry.as_ptr(), node_geometry);
         assert_eq!(geometry.node_geometry[0].indices.as_ptr(), node_indices);
-        let plan = geometry.plan(Vec3::ZERO, &[binding(0)]);
+        let plan = geometry.plan(Vec3::ZERO, None, &[binding(0)]);
         assert!(matches!(
             plan.commands.last(),
             Some(SubmissionCommand::Geometry {
@@ -833,7 +955,7 @@ mod tests {
         );
 
         assert!(geometry.refresh(&scene, vec![0; 3]));
-        let plan = geometry.plan(Vec3::ZERO, &[binding(0)]);
+        let plan = geometry.plan(Vec3::ZERO, None, &[binding(0)]);
         assert_eq!(plan.indices, (0..9).collect::<Vec<_>>());
         assert!(matches!(
             plan.commands.as_slice(),
