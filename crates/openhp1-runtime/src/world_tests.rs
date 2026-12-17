@@ -5798,6 +5798,7 @@ fn line_of_sight_to_dispatches_numeric_native() {
         "bCollideActors",
         "bBlockActors",
         "bBlockPlayers",
+        "bCollideWorld",
         "Brush",
         "PrePivot",
         "BaseEyeHeight",
@@ -6251,6 +6252,7 @@ fn actor_reachable_dispatches_check_location_and_rejects_pruned_or_blocked_route
         (fields["CollisionHeight"].clone(), Value::Float(20.0)),
         (fields["CollisionRadius"].clone(), Value::Float(10.0)),
         (fields["bCollideActors"].clone(), Value::Bool(true)),
+        (fields["bBlockActors"].clone(), Value::Bool(true)),
         (fields["bBlockPlayers"].clone(), Value::Bool(true)),
         (fields["bCollideWorld"].clone(), Value::Bool(false)),
         (fields["bCollideWhenPlacing"].clone(), Value::Bool(true)),
@@ -6323,6 +6325,11 @@ fn actor_reachable_dispatches_check_location_and_rejects_pruned_or_blocked_route
             ),
             (
                 fields["bCollideActors"].clone(),
+                StoredValue::Value(Value::Bool(true)),
+            ),
+            // Engine.Pawn's shipped defaults block both actors and players.
+            (
+                fields["bBlockActors"].clone(),
                 StoredValue::Value(Value::Bool(true)),
             ),
             (
@@ -8878,6 +8885,7 @@ fn pick_any_target_rejects_beyond_sight_radius_without_changing_outputs() {
         "bCollideActors",
         "bBlockActors",
         "bBlockPlayers",
+        "bCollideWorld",
         "Brush",
         "PrePivot",
         "BaseEyeHeight",

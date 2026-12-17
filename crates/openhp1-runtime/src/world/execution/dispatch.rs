@@ -2641,6 +2641,7 @@ mod iterator_tests {
             "bCollideActors",
             "bBlockActors",
             "bBlockPlayers",
+            "bCollideWorld",
             "Brush",
             "PrePivot",
             "bHidden",

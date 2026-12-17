@@ -23,6 +23,7 @@ pub(super) fn collision_actor_from_fields(
     fields: &CollisionFields,
     brush: Option<Arc<BspCollision>>,
     shape_bounds: Option<(Vec3, Vec3)>,
+    player_controlled: bool,
 ) -> std::result::Result<CollisionActor, String> {
     let vector = |field: &ObjectId, name| match instance.get(field) {
         Some(StoredValue::Value(Value::Vector(value)))
@@ -96,7 +97,10 @@ pub(super) fn collision_actor_from_fields(
         collide_actors,
         block_actors: boolean(&fields.block_actors, "bBlockActors")?,
         block_players: boolean(&fields.block_players, "bBlockPlayers")?,
-        player_collision: fields.player_collision,
+        collide_world: boolean(&fields.collide_world, "bCollideWorld")?,
+        brush_class: fields.brush_class,
+        projectile: fields.projectile,
+        player_controlled,
         brush,
         pre_pivot: vector(&fields.pre_pivot, "PrePivot")?,
         main_scale,
@@ -356,28 +360,51 @@ pub(super) fn collision_actor_min_x(actors: &[Option<CachedCollisionActor>], act
     location.x - extents.x
 }
 
-/// Whether `mover` is blocked by `other` by their block flags alone: a
-/// PlayerPawn or projectile checks `other.bBlockPlayers`, anything else
-/// `other.bBlockActors`.
-pub(super) fn blocked_by(mover: &CollisionActor, other: &CollisionActor) -> bool {
-    if mover.player_collision {
-        other.block_players
+/// `AActor::IsBlockedBy(Other)` (`Engine.dll` HP1 `0x10352140`, HP2
+/// `0x103580c0`), which `ULevel::MoveActor`'s hit loop (HP1
+/// `0x103aa606..0x103aa7a8`, HP2 `0x103b443d..0x103b45eb`) and
+/// `ULevel::CheckEncroachment` (HP1 `0x103ab433..0x103ab5c6`) inline.
+/// The `Other == Level` case returns `bCollideWorld`; the level is never a
+/// collision actor here, because world geometry is swept as BSP.
+///
+/// A brush on either side blocks only an actor that collides with the world,
+/// by the brush's `bBlockPlayers` for a player-controlled `PlayerPawn` and its
+/// `bBlockActors` otherwise. Between other actors each side tests the other's
+/// `bBlockPlayers` when it is a player-controlled `PlayerPawn` or a
+/// `Projectile`, and its `bBlockActors` when it is not.
+pub(super) fn is_blocked_by(actor: &CollisionActor, other: &CollisionActor) -> bool {
+    let brush_blocks = |brush: &CollisionActor, actor: &CollisionActor| {
+        actor.collide_world
+            && if actor.player_controlled {
+                brush.block_players
+            } else {
+                brush.block_actors
+            }
+    };
+    let flags_block = |blocker: &CollisionActor, actor: &CollisionActor| {
+        if actor.player_controlled || actor.projectile {
+            blocker.block_players
+        } else {
+            blocker.block_actors
+        }
+    };
+    if is_brush(other) {
+        brush_blocks(other, actor)
+    } else if is_brush(actor) {
+        brush_blocks(actor, other)
     } else {
-        other.block_actors
+        flags_block(other, actor) && flags_block(actor, other)
     }
 }
 
-pub(super) fn actors_block(first: &CollisionActor, second: &CollisionActor) -> bool {
-    if first.player_collision || second.player_collision {
-        first.block_players && second.block_players
-    } else {
-        first.block_actors && second.block_actors
-    }
+/// `Brush != None && IsA(ABrush)`, the brush test of `AActor::IsBlockedBy`.
+fn is_brush(actor: &CollisionActor) -> bool {
+    actor.brush.is_some() && actor.brush_class
 }
 
 #[cfg(test)]
 pub(super) fn placement_blocked(first: &CollisionActor, second: &CollisionActor) -> bool {
-    actors_block(first, second) && collision_actors_overlap(first, second)
+    is_blocked_by(first, second) && collision_actors_overlap(first, second)
 }
 
 pub(super) fn actor_pair(first: usize, second: usize) -> (usize, usize) {
@@ -443,9 +470,12 @@ mod tests {
             collide_type: 0,
             b_static: false,
             collide_actors: true,
-            block_actors: false,
+            block_actors: block_players,
             block_players,
-            player_collision: actor == 0,
+            collide_world: false,
+            brush_class: false,
+            projectile: false,
+            player_controlled: actor == 0,
             brush: None,
             pre_pivot: Vec3::ZERO,
             main_scale: Vec3::ONE,
@@ -467,10 +497,13 @@ mod tests {
             collide_actors: field(7),
             block_actors: field(8),
             block_players: field(9),
+            collide_world: field(12),
             brush: field(10),
             pre_pivot: field(11),
             main_scale: None,
-            player_collision: false,
+            brush_class: false,
+            projectile: false,
+            player_pawn: false,
         };
         let mut instance = InstanceState::default();
         instance.insert(
@@ -481,7 +514,7 @@ mod tests {
             fields.collide_actors.clone(),
             StoredValue::Value(Value::Bool(false)),
         );
-        let actor = collision_actor_from_fields(1, &instance, &fields, None, None).unwrap();
+        let actor = collision_actor_from_fields(1, &instance, &fields, None, None, false).unwrap();
         assert!(!actor.collide_actors);
         assert_eq!(actor.width, -553_295_800_000.0);
 
@@ -489,7 +522,7 @@ mod tests {
             fields.collide_actors.clone(),
             StoredValue::Value(Value::Bool(true)),
         );
-        assert!(collision_actor_from_fields(1, &instance, &fields, None, None).is_err());
+        assert!(collision_actor_from_fields(1, &instance, &fields, None, None, false).is_err());
     }
 
     #[test]
@@ -498,7 +531,7 @@ mod tests {
         let trigger = collision_actor(1, Vec3::X * 5.0, false);
         let wall = collision_actor(2, Vec3::X * 5.0, true);
 
-        assert!(!actors_block(&player, &trigger));
+        assert!(!is_blocked_by(&player, &trigger));
         assert!(cylinders_overlap(
             player.location,
             player.height,
@@ -507,9 +540,77 @@ mod tests {
             trigger.height,
             trigger.radius,
         ));
-        assert!(actors_block(&player, &wall));
+        assert!(is_blocked_by(&player, &wall));
         assert!(!placement_blocked(&player, &trigger));
         assert!(placement_blocked(&player, &wall));
+    }
+
+    #[test]
+    fn blocking_follows_engine_is_blocked_by() {
+        let actor = |player_controlled: bool, projectile: bool, block_actors, block_players| {
+            CollisionActor {
+                block_actors,
+                block_players,
+                collide_world: true,
+                projectile,
+                player_controlled,
+                ..collision_actor(1, Vec3::ZERO, false)
+            }
+        };
+        let brush = |block_actors, block_players| CollisionActor {
+            brush_class: true,
+            brush: Some(crate::world::tests::solid_box_collision()),
+            ..actor(false, false, block_actors, block_players)
+        };
+
+        // Each non-brush side tests the other's bBlockPlayers when it is a
+        // player-controlled PlayerPawn or a Projectile, and its bBlockActors
+        // otherwise, so both directions must agree.
+        let player = actor(true, false, true, true);
+        let pawn = actor(false, false, true, false);
+        let projectile = actor(false, true, false, false);
+        let player_blocker = actor(false, false, false, true);
+        assert!(!is_blocked_by(&player, &pawn));
+        assert!(!is_blocked_by(&pawn, &player));
+        assert!(is_blocked_by(&player, &player_blocker));
+        assert!(is_blocked_by(&player_blocker, &player));
+        let player_without_block_actors = actor(true, false, false, true);
+        assert!(!is_blocked_by(
+            &player_without_block_actors,
+            &player_blocker
+        ));
+        assert!(!is_blocked_by(&projectile, &pawn));
+        assert!(!is_blocked_by(&projectile, &player_blocker));
+        assert!(is_blocked_by(
+            &actor(false, true, true, false),
+            &player_blocker
+        ));
+        // A PlayerPawn without a Player is an ordinary actor.
+        let unpossessed = actor(false, false, true, true);
+        assert!(is_blocked_by(&unpossessed, &pawn));
+
+        // A brush blocks an actor that collides with the world by its own
+        // flag alone, with no projectile case, in either argument order.
+        let solid_to_actors = brush(true, false);
+        let solid_to_players = brush(false, true);
+        assert!(is_blocked_by(&projectile, &solid_to_actors));
+        assert!(is_blocked_by(&solid_to_actors, &projectile));
+        assert!(!is_blocked_by(&projectile, &solid_to_players));
+        assert!(is_blocked_by(&player, &solid_to_players));
+        assert!(!is_blocked_by(&player, &solid_to_actors));
+        assert!(is_blocked_by(&solid_to_players, &player));
+        let no_world = CollisionActor {
+            collide_world: false,
+            ..pawn.clone()
+        };
+        assert!(!is_blocked_by(&no_world, &solid_to_actors));
+        assert!(!is_blocked_by(&solid_to_actors, &no_world));
+        // The brush test needs both a Brush model and the Brush class.
+        let model_only = CollisionActor {
+            brush_class: false,
+            ..solid_to_actors.clone()
+        };
+        assert!(!is_blocked_by(&projectile, &model_only));
     }
 
     #[test]

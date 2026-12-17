@@ -9,6 +9,7 @@ impl ScriptRuntime {
         if let Some(fields) = self.collision_fields.get(&class_id) {
             return Ok(fields.clone());
         }
+        let kind = self.blocking_class(class)?;
         let mut field = |name| {
             self.find_property(class, name, 0)
                 .map_err(|error| error.to_string())?
@@ -25,20 +26,49 @@ impl ScriptRuntime {
             collide_actors: field("bCollideActors")?,
             block_actors: field("bBlockActors")?,
             block_players: field("bBlockPlayers")?,
+            collide_world: field("bCollideWorld")?,
             brush: field("Brush")?,
             pre_pivot: field("PrePivot")?,
             main_scale: self
                 .find_property(class, "MainScale", 0)
                 .map_err(|error| error.to_string())?,
-            player_collision: self
-                .class_has_name(class, "PlayerPawn")
-                .map_err(|error| error.to_string())?
-                || self
-                    .class_has_name(class, "Projectile")
-                    .map_err(|error| error.to_string())?,
+            brush_class: kind == Some(BlockingClass::Brush),
+            projectile: kind == Some(BlockingClass::Projectile),
+            player_pawn: kind == Some(BlockingClass::PlayerPawn),
         };
         self.collision_fields.insert(class_id, fields.clone());
         Ok(fields)
+    }
+
+    /// Which of the classes `AActor::IsBlockedBy` tests with `IsA` the class
+    /// descends from. `Brush`, `Projectile` and `PlayerPawn` are disjoint
+    /// subtrees of `Actor`, so the nearest match settles all three.
+    fn blocking_class(
+        &mut self,
+        class: &ResolvedObject,
+    ) -> std::result::Result<Option<BlockingClass>, String> {
+        let mut class = ResolvedObject {
+            package: Arc::clone(&class.package),
+            export_index: class.export_index,
+        };
+        for _ in 0..MAX_CALL_DEPTH {
+            let summary = class.package.summary();
+            let name = summary.name(summary.exports[class.export_index].object_name);
+            for (class_name, kind) in [
+                ("Brush", BlockingClass::Brush),
+                ("Projectile", BlockingClass::Projectile),
+                ("PlayerPawn", BlockingClass::PlayerPawn),
+            ] {
+                if name.eq_ignore_ascii_case(class_name) {
+                    return Ok(Some(kind));
+                }
+            }
+            let Some(base) = self.base_class(&class).map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            class = base;
+        }
+        Err(DispatchError::CallDepth.to_string())
     }
 
     pub(super) fn collision_actor_from_fields(
@@ -50,12 +80,17 @@ impl ScriptRuntime {
         let brush = collision_actor_brush(instance, fields)?
             .map(|object| self.brush_collision(object))
             .transpose()?;
+        // `AActor::GetPlayerPawn` (HP1 `Engine.dll` `0x103520a0`) and HP2's
+        // inlined `IsA(APlayerPawn)` tests require a `PlayerPawn` whose
+        // `Player` is set; only the possessed player pawn has one.
+        let player_controlled = fields.player_pawn && self.player_actor == Some(actor);
         collision_actor_from_fields(
             actor,
             instance,
             fields,
             brush,
             self.actor_visual_bounds.get(&actor).copied(),
+            player_controlled,
         )
     }
 
@@ -218,6 +253,13 @@ impl ScriptRuntime {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlockingClass {
+    Brush,
+    Projectile,
+    PlayerPawn,
+}
+
 impl CollisionFields {
     pub(super) fn contains(&self, field: &ObjectId) -> bool {
         [
@@ -231,6 +273,7 @@ impl CollisionFields {
             &self.collide_actors,
             &self.block_actors,
             &self.block_players,
+            &self.collide_world,
             &self.brush,
             &self.pre_pivot,
         ]

@@ -625,10 +625,9 @@ failure to find a clear point returns false without a location action.
 (HP1 `0x103a9fa4`, HP2 `0x103b3a04`). For an actor that is not a moving brush
 and has `bCollideActors`, `bBlockActors`, or `bBlockPlayers`, it walks the
 collidable actors overlapping the destination (HP1 `0x103ab5f0`, HP2
-`0x103b55c0`). A moving brush counts when the actor has `bCollideWorld` and the
-brush blocks it. Any other actor counts when each blocks the other: a
-PlayerPawn or projectile tests the other's `bBlockPlayers`, anything else
-`bBlockActors`. For each, it calls the placed actor's `EncroachingOn(Other)` and
+`0x103b55c0`). An actor counts when the inlined `Actor.IsBlockedBy(Other)`
+accepts it (HP1 `0x103ab433..0x103ab5c6`), using the blocking rule below. For
+each, it calls the placed actor's `EncroachingOn(Other)` and
 refuses the placement at the first true result. `Pawn.EncroachingOn` is true
 for brushes and, unless the pawn is a non-warping player, for other pawns. HP2
 props such as `harrybed` descend from `HPawn`, so a cutscene `Teleport`'s
@@ -688,11 +687,10 @@ cylinder extent and `TraceFlags` 7, and calls `SetBase(Hit.Actor, 1)` when the
 hit differs from `Base`; a BSP hit is the `LevelInfo`. `ULevel::SingleLineCheck`
 (HP2 `0x103b6300`) walks the time-sorted `MultiLineCheck` hits, skips the
 source and its `Owner` chain, and with these flags stops at the BSP, at any
-`Mover` whatever its block flags, or at another actor that blocks the source
-and is blocked by it (`bBlockPlayers` for a `PlayerPawn` or `Projectile`
-partner, otherwise `bBlockActors`). `ZoneInfo` hits need `TRACE_ZoneChanges`
-and are skipped. A non-mover brush stops the trace only for a source with
-`bCollideWorld`, by the brush's own block flag.
+`Mover` whatever its block flags, or at another actor that blocks the source.
+That test is `Source->IsBlockedBy(Hit)` inlined at HP2
+`0x103b64d6..0x103b661b`, following the blocking rule described with mover
+collision below. `ZoneInfo` hits need `TRACE_ZoneChanges` and are skipped.
 
 `ULevel::SpawnActor` (HP2 `0x103b0749`-`0x103b07d3`, HP1
 `0x103a6ce6`-`0x103a6d70`) makes the same `FindBase` call after the spawned
@@ -707,14 +705,42 @@ Movers participate in world collision through their transformed brush-model
 hulls, including `PrePivot`, rotation, and non-uniform `MainScale`.
 Normal movement continues to collide with an actor's own base so walking floor
 probes stay supported; only movement imparted by that base ignores it.
-Mover solidity comes only from the mutual `bBlockActors` or `bBlockPlayers`
-flags. A real mover contact separately evaluates the mover's virtual
-`IsRelevant` callback to decide whether to send `Bump`. This preserves the
-authored `bProjTarget` path: `spellFlip` can pass through and activate a
-GridMover once, while the same mover remains solid to Harry through its block
-flags. Ordinary `BumpType` behavior remains in `Mover.IsRelevant` for
-non-projectiles. Callback instance mutations and emitted actions are retained
-in call order. A relevant non-blocking mover receives `Bump` at the swept
+Whether one actor blocks another follows `AActor::IsBlockedBy(Other)`
+(`Engine.dll` HP1 `0x10352140`, HP2 `0x103580c0`). The same test is inlined in
+`ULevel::MoveActor`'s hit loop (HP1 `0x103aa606..0x103aa7a8`, HP2
+`0x103b443d..0x103b45eb`) and in `CheckEncroachment`; both games are identical:
+- Other is the level: the result is `bCollideWorld`. World geometry is swept
+  as BSP, so the level never appears as a collision actor.
+- Other is a brush (`Brush` set and the class is a `Brush`): the actor needs
+  `bCollideWorld`. Then the brush's `bBlockPlayers` applies if the actor is a
+  player-controlled `PlayerPawn`, and its `bBlockActors` otherwise.
+- The actor is a brush: the same test with the roles swapped. Projectiles get
+  no special case in either brush branch.
+- Otherwise each side tests the other: its `bBlockPlayers` if the side is a
+  player-controlled `PlayerPawn` or a `Projectile`, and its `bBlockActors` if
+  not. Both tests must pass.
+
+A player-controlled `PlayerPawn` has a `Player` (`AActor::GetPlayerPawn`, HP1
+`0x103520a0`). Only the pawn the host possesses has one, so other
+`PlayerPawn`s are ordinary actors.
+
+Movement tests the moving actor against each hit actor, encroachment tests
+the moving brush or placed actor against each overlap, and the player touch
+probe treats an overlap as a touch only when the player is not blocked by it.
+Shipped `GridMover`s keep the class defaults: `bCollideWorld` from
+`GridMover`, both block flags from `Mover`, and `bProjTarget` set in the map.
+Shipped spells inherit `Projectile.bCollideWorld`, and no `HPBase` script
+writes it. So a spell is blocked by a GridMover rather than passing through
+it. The shipped `Mover.IsRelevant` lets a `bProjTarget` mover accept only a
+projectile whose `IsRelevantToMover()` is true, which is spellFlipendo, and
+`GridMover.Bump` calls `IsRelevant` itself.
+
+A real mover contact also evaluates the mover's virtual `IsRelevant` callback
+to decide whether to send `Bump`. This gate has no counterpart in
+`Engine.dll`: HP1's `Engine.dll` never calls `IsRelevant`, and `MoveActor`
+bumps blocking hits directly. Callback instance mutations and emitted actions
+are retained in call order. A relevant non-blocking mover receives `Bump` at
+the swept
 contact location before the other actor finishes crossing it, so scripts such
 as `GridMover.Bump` observe the actual impact side. Collision-only probes such
 as `test_move_actor` and `actorReachable` use only the physical blocking

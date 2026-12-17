@@ -37,20 +37,17 @@ enum TraceHitKind {
 
 /// Whether `ULevel::SingleLineCheck` (HP2 `0x103b6437`-`0x103b661b`) stops at
 /// an actor hit for `TraceFlags` 7 (`TRACE_Pawns | TRACE_Movers |
-/// TRACE_Level`) from a non-brush source. A non-mover brush blocks a source
-/// with `bCollideWorld` by its own block flag; any other actor must block the
-/// source and be blocked by it.
+/// TRACE_Level`) from a non-brush source. Past the class checks it inlines
+/// `Source->IsBlockedBy(Hit)` and keeps a blocked hit under `TRACE_Level`.
 fn find_base_trace_accepts(
     kind: TraceHitKind,
     source: &CollisionActor,
-    source_collides_world: bool,
     other: &CollisionActor,
 ) -> bool {
     match kind {
         TraceHitKind::Level | TraceHitKind::Mover => true,
         TraceHitKind::Zone => false,
-        TraceHitKind::Brush => source_collides_world && blocked_by(source, other),
-        TraceHitKind::Actor => blocked_by(source, other) && blocked_by(other, source),
+        TraceHitKind::Brush | TraceHitKind::Actor => is_blocked_by(source, other),
     }
 }
 
@@ -67,7 +64,13 @@ struct CollisionActor {
     collide_actors: bool,
     block_actors: bool,
     block_players: bool,
-    player_collision: bool,
+    collide_world: bool,
+    /// The class is a `Brush`; with a non-`None` `Brush` model this is what
+    /// `AActor::IsBlockedBy` treats as a brush.
+    brush_class: bool,
+    projectile: bool,
+    /// A `PlayerPawn` with a `Player`, as `AActor::GetPlayerPawn` tests it.
+    player_controlled: bool,
     brush: Option<Arc<BspCollision>>,
     pre_pivot: Vec3,
     main_scale: Vec3,
@@ -108,10 +111,13 @@ pub(super) struct CollisionFields {
     collide_actors: ObjectId,
     block_actors: ObjectId,
     block_players: ObjectId,
+    collide_world: ObjectId,
     brush: ObjectId,
     pre_pivot: ObjectId,
     main_scale: Option<ObjectId>,
-    player_collision: bool,
+    brush_class: bool,
+    projectile: bool,
+    player_pawn: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -166,7 +172,10 @@ impl ScriptRuntime {
             collide_actors: true,
             block_actors: false,
             block_players: false,
-            player_collision: false,
+            collide_world: false,
+            brush_class: false,
+            projectile: false,
+            player_controlled: false,
             brush: None,
             pre_pivot: Vec3::ZERO,
             main_scale: Vec3::ONE,
@@ -437,7 +446,7 @@ impl ScriptRuntime {
                     || other_location.y - other_extents.y > query_maximum.y
                     || other_location.z + other_extents.z < query_minimum.z
                     || other_location.z - other_extents.z > query_maximum.z
-                    || actors_block(&current, other)
+                    || is_blocked_by(&current, other)
                 {
                     continue;
                 }
@@ -1039,7 +1048,6 @@ impl ScriptRuntime {
         let owners = self.actor_owner_chain(class, instance)?;
         let mut trace = source.clone();
         trace.location = start;
-        let collide_world = self.actor_bool(class, instance, "bCollideWorld")?;
         self.ensure_collision_actors(actor, instance)?;
         for other_actor in 0..self.collision_actors.len() {
             if other_actor == actor
@@ -1062,7 +1070,7 @@ impl ScriptRuntime {
                 continue;
             }
             let kind = self.trace_hit_kind(other_actor, &other)?;
-            if !find_base_trace_accepts(kind, &source, collide_world, &other) {
+            if !find_base_trace_accepts(kind, &source, &other) {
                 continue;
             }
             nearest = hit.fraction;
@@ -1489,7 +1497,7 @@ impl ScriptRuntime {
             {
                 continue;
             }
-            if actors_block(mover, other) {
+            if is_blocked_by(mover, other) {
                 blocking_overlaps.push(candidate);
             } else {
                 touch_overlaps.push(candidate);
@@ -1542,8 +1550,9 @@ impl ScriptRuntime {
     /// `0x103b3a04`) and refuses the move when it reports one. For an actor
     /// that is not a moving brush, `CheckEncroachment` (HP1 `0x103ab5f0`, HP2
     /// `0x103b55c0`) walks the actors overlapping the destination. For each one
-    /// that blocks the mover and is blocked by it, it calls the mover's
-    /// `EncroachingOn(Other)` event and stops at the first true result.
+    /// that `Actor.IsBlockedBy(Other)` accepts, inlined at HP1
+    /// `0x103ab433..0x103ab5c6`, it calls the mover's `EncroachingOn(Other)`
+    /// event and stops at the first true result.
     fn placement_encroaches(
         &mut self,
         actor: usize,
@@ -1557,7 +1566,6 @@ impl ScriptRuntime {
         {
             return Ok(false);
         }
-        let collide_world = self.actor_bool(actor_class, instance, "bCollideWorld")?;
         self.ensure_collision_actors(actor, instance)?;
         let extents = collision_actor_world_extents(candidate);
         let center = collision_actor_center(candidate);
@@ -1589,16 +1597,7 @@ impl ScriptRuntime {
             {
                 continue;
             }
-            // A moving brush blocks only an actor that collides with the
-            // world; between other actors each must block the other, by
-            // bBlockPlayers for PlayerPawns and projectiles and bBlockActors
-            // otherwise.
-            let blocks = if other_collision.brush.is_some() {
-                collide_world && blocked_by(candidate, other_collision)
-            } else {
-                blocked_by(candidate, other_collision) && blocked_by(other_collision, candidate)
-            };
-            if blocks {
+            if is_blocked_by(candidate, other_collision) {
                 blocking.push(other);
             }
         }
@@ -2207,7 +2206,7 @@ impl ScriptRuntime {
         current_instance: &mut InstanceState,
         evaluation: &mut MovementEvaluation<'_>,
     ) -> std::result::Result<(bool, bool), String> {
-        let blocking = actors_block(first, second);
+        let blocking = is_blocked_by(first, second);
         let second_is_mover = self.actor_is_mover(second.actor)?;
         let first_is_mover = self.actor_is_mover(first.actor)?;
         let mover = if second_is_mover {
@@ -2928,7 +2927,10 @@ mod world_collision_tests {
             collide_actors: true,
             block_actors,
             block_players,
-            player_collision: player,
+            collide_world: true,
+            brush_class: false,
+            projectile: false,
+            player_controlled: player,
             brush: None,
             pre_pivot: Vec3::ZERO,
             main_scale: Vec3::ONE,
@@ -2943,42 +2945,12 @@ mod world_collision_tests {
     fn find_base_trace_filters_hits_like_single_line_check() {
         let lamp = trace_actor(false, true, false);
         let inert = trace_actor(false, false, false);
-        assert!(find_base_trace_accepts(
-            TraceHitKind::Mover,
-            &lamp,
-            true,
-            &inert
-        ));
-        assert!(find_base_trace_accepts(
-            TraceHitKind::Level,
-            &lamp,
-            true,
-            &inert
-        ));
-        assert!(!find_base_trace_accepts(
-            TraceHitKind::Zone,
-            &lamp,
-            true,
-            &lamp
-        ));
-        assert!(find_base_trace_accepts(
-            TraceHitKind::Actor,
-            &lamp,
-            true,
-            &lamp
-        ));
-        assert!(!find_base_trace_accepts(
-            TraceHitKind::Actor,
-            &lamp,
-            true,
-            &inert
-        ));
-        assert!(!find_base_trace_accepts(
-            TraceHitKind::Actor,
-            &inert,
-            true,
-            &lamp
-        ));
+        assert!(find_base_trace_accepts(TraceHitKind::Mover, &lamp, &inert));
+        assert!(find_base_trace_accepts(TraceHitKind::Level, &lamp, &inert));
+        assert!(!find_base_trace_accepts(TraceHitKind::Zone, &lamp, &lamp));
+        assert!(find_base_trace_accepts(TraceHitKind::Actor, &lamp, &lamp));
+        assert!(!find_base_trace_accepts(TraceHitKind::Actor, &lamp, &inert));
+        assert!(!find_base_trace_accepts(TraceHitKind::Actor, &inert, &lamp));
 
         // A player source tests the other's bBlockPlayers, and the other, not
         // being a player, tests the source's bBlockActors.
@@ -2987,34 +2959,40 @@ mod world_collision_tests {
         assert!(find_base_trace_accepts(
             TraceHitKind::Actor,
             &player,
-            true,
             &player_blocker
         ));
         let player_without_block_actors = trace_actor(true, false, true);
         assert!(!find_base_trace_accepts(
             TraceHitKind::Actor,
             &player_without_block_actors,
-            true,
             &player_blocker,
         ));
 
+        // A brush blocks a source that collides with the world by its own
+        // bBlockActors, whatever the source's block flags.
+        let brush = |block_actors| CollisionActor {
+            brush_class: true,
+            brush: Some(solid_box_collision()),
+            ..trace_actor(false, block_actors, false)
+        };
         assert!(find_base_trace_accepts(
             TraceHitKind::Brush,
-            &lamp,
-            true,
-            &lamp
+            &inert,
+            &brush(true)
+        ));
+        let no_world = CollisionActor {
+            collide_world: false,
+            ..lamp.clone()
+        };
+        assert!(!find_base_trace_accepts(
+            TraceHitKind::Brush,
+            &no_world,
+            &brush(true)
         ));
         assert!(!find_base_trace_accepts(
             TraceHitKind::Brush,
             &lamp,
-            false,
-            &lamp
-        ));
-        assert!(!find_base_trace_accepts(
-            TraceHitKind::Brush,
-            &lamp,
-            true,
-            &inert
+            &brush(false)
         ));
     }
 
@@ -3043,7 +3021,10 @@ mod world_collision_tests {
             collide_actors: false,
             block_actors: false,
             block_players: false,
-            player_collision: false,
+            collide_world: false,
+            brush_class: false,
+            projectile: false,
+            player_controlled: false,
             brush: None,
             pre_pivot: Vec3::ZERO,
             main_scale: Vec3::ONE,
@@ -3109,7 +3090,10 @@ mod world_collision_tests {
             collide_actors: false,
             block_actors: false,
             block_players: false,
-            player_collision: false,
+            collide_world: false,
+            brush_class: false,
+            projectile: false,
+            player_controlled: false,
             brush: None,
             pre_pivot: Vec3::ZERO,
             main_scale: Vec3::ONE,
