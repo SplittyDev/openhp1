@@ -26,7 +26,7 @@ use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize, Size},
-    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{Key, KeyCode, PhysicalKey},
     window::{CursorGrabMode, Window, WindowAttributes, WindowId},
@@ -311,6 +311,19 @@ impl ApplicationHandler for GameApp {
         }
         if let WindowEvent::KeyboardInput { event, .. } = &event
             && let PhysicalKey::Code(code) = event.physical_key
+            && !egui_response.consumed
+            && graphics.console_key(code, event)
+        {
+            return;
+        }
+        if let WindowEvent::MouseWheel { delta, .. } = &event
+            && graphics.input.captured
+        {
+            graphics.console_wheel(*delta);
+            return;
+        }
+        if let WindowEvent::KeyboardInput { event, .. } = &event
+            && let PhysicalKey::Code(code) = event.physical_key
             && is_fast_forward_key(code)
         {
             graphics.input.set_key(code, event.state);
@@ -367,8 +380,7 @@ impl ApplicationHandler for GameApp {
         if let DeviceEvent::MouseMotion { delta } = event
             && graphics.input.captured
         {
-            graphics.input.mouse_delta.0 += delta.0;
-            graphics.input.mouse_delta.1 += delta.1;
+            graphics.mouse_motion(delta);
         }
     }
 }
@@ -553,6 +565,14 @@ fn mouse_axis(delta: f64, delta_time: f32, speed: f32) -> f32 {
     }
     const DESKTOP_MOUSE_SCALE: f32 = 2.5;
     delta as f32 * 16.0 * speed * DESKTOP_MOUSE_SCALE / (delta_time * 150.0)
+}
+
+fn input_action(pressed: bool) -> u8 {
+    if pressed {
+        input_key::INPUT_PRESS
+    } else {
+        input_key::INPUT_RELEASE
+    }
 }
 
 fn is_console_toggle_key(physical: PhysicalKey, logical: &Key) -> bool {
@@ -961,7 +981,100 @@ impl Graphics {
         if !self.input.captured && state == ElementState::Pressed {
             self.capture_input();
         }
+        let pressed = state == ElementState::Pressed;
+        if let Some(key) = input_key::mouse_input_key(button)
+            && self.console_input(key, input_action(pressed), 0.0)
+            && pressed
+        {
+            return;
+        }
         self.input.set_mouse_button(button, state);
+    }
+
+    /// Offers a key event to the script console, as `UEngine::InputEvent`
+    /// (HP2 `Engine.dll` `0x1039c2f0`) does before the key bindings, followed
+    /// by the characters it types, which `WinDrv`'s `WM_CHAR` handler
+    /// (`0x1110bbeb`) sends to `UEngine::Key` except for Enter. Returns whether
+    /// the console took a press; a release still reaches the bindings, which
+    /// track held keys.
+    fn console_key(&mut self, code: KeyCode, event: &winit::event::KeyEvent) -> bool {
+        if !self.runtime.has_script_console() {
+            return false;
+        }
+        let Some(key) = input_key::keyboard_input_key(code) else {
+            return false;
+        };
+        let pressed = event.state == ElementState::Pressed;
+        let handled = self.console_input(key, input_action(pressed), 0.0);
+        if pressed && let Some(text) = &event.text {
+            for character in text.chars().filter(|character| *character != '\r') {
+                let Ok(character) = u8::try_from(u32::from(character)) else {
+                    continue;
+                };
+                match self.runtime.console_key_type(character) {
+                    Ok((_, actions)) => self.apply_actions(actions),
+                    Err(error) => {
+                        self.last_error = Some(format!("console KeyType failed: {error}"))
+                    }
+                }
+            }
+        }
+        handled && pressed
+    }
+
+    /// Sends one input event to the script console and reports whether it
+    /// handled it.
+    fn console_input(&mut self, key: u8, action: u8, delta: f32) -> bool {
+        if !self.runtime.has_script_console() {
+            return false;
+        }
+        match self.runtime.console_key_event(key, action, delta) {
+            Ok((handled, actions)) => {
+                self.apply_actions(actions);
+                handled
+            }
+            Err(error) => {
+                self.last_error = Some(format!("console KeyEvent failed: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Captured mouse motion. `WinDrv` reports it as `IK_MouseX` and
+    /// `IK_MouseY` axis events with upward motion positive (`0x1110c926`);
+    /// motion the console does not take turns the player.
+    fn mouse_motion(&mut self, delta: (f64, f64)) {
+        if delta.0 != 0.0
+            && !self.console_input(input_key::MOUSE_X, input_key::INPUT_AXIS, delta.0 as f32)
+        {
+            self.input.mouse_delta.0 += delta.0;
+        }
+        if delta.1 != 0.0
+            && !self.console_input(input_key::MOUSE_Y, input_key::INPUT_AXIS, -delta.1 as f32)
+        {
+            self.input.mouse_delta.1 += delta.1;
+        }
+    }
+
+    /// A wheel message, which `WinDrv` (`0x1110c616`) sends as an
+    /// `IK_MouseW` axis event carrying `WM_MOUSEWHEEL`'s delta (120 a notch),
+    /// then one press and release of `IK_MouseWheelUp` or `IK_MouseWheelDown`.
+    fn console_wheel(&mut self, delta: MouseScrollDelta) {
+        let up = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y * 120.0,
+            MouseScrollDelta::PixelDelta(position) => position.y as f32,
+        };
+        if up == 0.0 {
+            return;
+        }
+        self.console_input(input_key::MOUSE_W, input_key::INPUT_AXIS, up);
+        let key = if up > 0.0 {
+            input_key::MOUSE_WHEEL_UP
+        } else {
+            input_key::MOUSE_WHEEL_DOWN
+        };
+        self.console_input(key, input_key::INPUT_PRESS, 0.0);
+        self.console_input(key, input_key::INPUT_RELEASE, 0.0);
     }
 
     /// Re-reads the movement and button key bindings, which menus may have

@@ -307,9 +307,11 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
   managers. Known gaps:
   - `HPConsole` runs as a script object (see the console notes in
     `docs/runtime.md`): its `Tick` and `PostRender` build the UWindow root
-    and the `FEBook` menus, and the console survives travel. The shell does
-    not route keys or the mouse to `HPConsole.KeyEvent` yet, so the menus
-    cannot be opened in a game build; its own pause menu still answers Esc.
+    and the `FEBook` menus, and the console survives travel. Keys, typed
+    characters, and the mouse reach `HPConsole.KeyEvent` first, so Esc opens
+    the in-game book and the mouse drives it. The level is not paused behind
+    an open menu: `LaunchUWindow` calls `SetPause`, but the runtime does not
+    yet model `Level.Pauser` in its tick.
     What shows the main menu when the original first boots `Startup.unr` is
     not established.
 - Enter skips cutscenes through HP2's own script (see the console notes in

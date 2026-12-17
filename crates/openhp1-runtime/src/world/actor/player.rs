@@ -1486,19 +1486,28 @@ impl ScriptRuntime {
         self.instances.insert(actor, instance);
         result?;
         self.player_alt_fire_pressed |= input.alt_fire_pressed;
-        if input.alt_fire_pressed {
-            self.set_console_flag("bSpaceReleased", false)?;
-        }
-        if input.alt_fire_released {
-            self.set_console_flag("bSpaceReleased", true)?;
-        }
         if input.space_pressed {
             self.player_space_pressed = true;
-            self.set_console_flag("bSpacePressed", true)?;
         }
         if input.space_released {
             self.player_space_pressed = false;
-            self.set_console_flag("bSpacePressed", false)?;
+        }
+        // A script console receives the key events and keeps these fields
+        // itself (HP2's `HPConsole.KeyEvent`); the host console needs them
+        // written for it.
+        if self.script_console.is_none() {
+            if input.alt_fire_pressed {
+                self.set_console_flag("bSpaceReleased", false)?;
+            }
+            if input.alt_fire_released {
+                self.set_console_flag("bSpaceReleased", true)?;
+            }
+            if input.space_pressed {
+                self.set_console_flag("bSpacePressed", true)?;
+            }
+            if input.space_released {
+                self.set_console_flag("bSpacePressed", false)?;
+            }
         }
         Ok(())
     }

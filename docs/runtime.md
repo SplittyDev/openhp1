@@ -105,7 +105,26 @@ script:
 - `KeyEvent(Key, Action, Delta)` and `KeyType(Key)` through
   `ScriptRuntime::console_key_event` and `console_key_type`, which
   `UEngine::InputEvent` (`0x1039c2f0`) offers the console before the key
-  bindings. The shell does not route its input there yet.
+  bindings. The shell sends them as HP2's `WinDrv.dll` does:
+  - every `WM_KEYDOWN`, auto-repeats included, as `IST_Press` of the message's
+    virtual-key code, which is the key's `EInputKey` (`0x1110ba40`), and
+    `WM_KEYUP` as `IST_Release` (`0x1110baec`);
+  - each typed character but Enter to `KeyType` (`WM_CHAR`, `0x1110bbeb`);
+  - mouse buttons as presses and releases of `IK_LeftMouse`, `IK_RightMouse`,
+    and `IK_MiddleMouse`;
+  - captured mouse motion as `IST_Axis` events of `IK_MouseX` and
+    `IK_MouseY`, upward positive (`0x1110c926`);
+  - a wheel message as an `IK_MouseW` axis event with the wheel delta (120 a
+    notch), then a press and release of `IK_MouseWheelUp` or
+    `IK_MouseWheelDown` (`0x1110c616`).
+
+  A press, or motion, the console handles does not reach the shell's
+  bindings; a release always does, as the engine still lets the input system
+  see a handled release. `WinDrv` never sets `Viewport.bWindowsMouseAvailable`,
+  so UWindow follows the captured mouse through those axis events, scaled by
+  the console's `MouseScale`, and draws its own cursor. With a script console,
+  `HPConsole.KeyEvent` keeps `bSpacePressed` and `bSpaceReleased` itself and
+  the host no longer writes them.
 
 Each event runs in the console's current state, so `WindowConsole`'s
 `UWindow` state handles them while a menu is up. HP2's `RenderUWindow` builds
