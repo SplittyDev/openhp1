@@ -52,6 +52,9 @@ pub enum Error {
         actual: usize,
     },
 
+    #[error("scripted texture source index {index} is outside its {actual} source texels")]
+    InvalidScriptedSource { index: i32, actual: usize },
+
     #[error("mip dimensions {width}x{height} overflow the host address space")]
     InvalidMipDimensions { width: u32, height: u32 },
 

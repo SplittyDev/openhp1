@@ -110,6 +110,39 @@ The only shipped Wave export is `Detail.WaterDE2`. It is referenced as
 finds no map or class import of those owners. This removes a shipped live test
 case, not the engine-compatibility requirement.
 
+## ScriptedTexture
+
+HP2's house-points plaques in `Entryhall_hub` are `ScriptedTexture` exports
+from `HP_Scripted.Ceremony` (`Grifpnt`, `SlythPnt`, `HuffPnt`, `RavePnt`). An
+export stores only tagged properties (`SourceTexture`, `Palette`, `USize`,
+`VSize`, ...) and no mips; `UTexture::Init` allocates the declared size.
+
+`UScriptedTexture::PostLoad` (HP2 `Engine.dll` `0x10426570`) builds a
+`USize` x `VSize` image from `SourceTexture`'s first mip: destination texel
+`(x, y)` reads source texel `(x >> dU, y >> dV)`, where `dU` and `dV` are the
+destination's `UBits`/`VBits` minus the source's, and it replaces the
+texture's own `Palette` with the source's. `UScriptedTexture::Tick`
+(`0x10426780`) copies that image over the texture and then calls
+`NotifyActor.RenderTexture(self)`, so script draws on a fresh copy every tick.
+`UTexture::Update` (`0x1042f9d0`) ticks a texture only when it is locked for
+drawing at a new time.
+
+The script natives draw in palette indices. `DrawColoredText` (native 474,
+`0x10427a90`) resolves `FontColor` once with `UPalette::BestMatch`
+(`0x10432730`: the nearest index by `4*dR^2 + 8*dG^2 + dB^2`, skipping a
+candidate whose `dG^2` reaches an eighth of the best distance so far) and
+draws each glyph through `DrawTile` (`0x10426950`) with `bMasked` and
+`bUseColor`: every non-zero font texel writes that index. `DrawTile` steps
+source texels in 2^19 fixed point, wraps them by the source's power-of-two
+size, and clamps the destination span to `[0, size - 1)`, so the last row and
+column are never written. `TextSize` (native 476, `0x10427fb0`) sums glyph
+widths and takes the tallest glyph height.
+
+OpenHP1 decodes `ScriptedTexture`, builds the `PostLoad` image with the
+source palette, and ports `BestMatch` and the masked-colour `DrawTile` branch.
+The other `DrawTile` branches, `DrawText` (native 472), the script `DrawTile`
+(473), and `ReplaceTexture` (475) are not ported.
+
 ## Macro and detail attachments
 
 Regular texture exports may carry independent `MacroTexture` and

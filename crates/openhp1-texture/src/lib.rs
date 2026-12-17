@@ -5,12 +5,14 @@ mod error;
 mod fire;
 mod font;
 mod palette;
+mod scripted;
 mod texture;
 
 pub use error::{Error, Result};
 pub use fire::{FireAnimation, FireRng, FireSpark, FireTexture};
 pub use font::{Font, FontCharacter, FontPage};
 pub use palette::{Color, Palette};
+pub use scripted::{ScriptedTexture, ScriptedTile, draw_masked_color_tile};
 pub use texture::{
     IceAnimation, IcePanningStyle, IceTexture, IceTimeMethod, MipLevel, Texture,
     TextureRenderFlags, WaterAnimation, WaterDrop, WetTexture, texture_poly_flags,

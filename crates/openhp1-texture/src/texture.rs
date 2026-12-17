@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use openhp1_package::{ObjectReader, ObjectReference, Package, PropertyKind};
 
-use crate::{Error, FireSpark, FireTexture, Palette, Result, decode::nonnegative};
+use crate::{Error, FireSpark, FireTexture, Palette, Result, ScriptedTexture, decode::nonnegative};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MipLevel {
@@ -34,6 +34,7 @@ pub struct Texture {
     pub wet: Option<WetTexture>,
     pub ice: Option<IceTexture>,
     pub fire: Option<FireTexture>,
+    pub scripted: Option<ScriptedTexture>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -405,7 +406,7 @@ impl Texture {
                     destination.indices.clone_from(&source.indices);
                 }
             }
-            TextureClass::Ice => {}
+            TextureClass::Ice | TextureClass::Scripted => {}
             TextureClass::Fire => {
                 let count_offset = reader.absolute_position();
                 let spark_count =
@@ -429,6 +430,8 @@ impl Texture {
                 source_texture,
                 drops,
             });
+        let scripted =
+            (class == TextureClass::Scripted).then_some(ScriptedTexture { source_texture });
         let ice = (class == TextureClass::Ice).then_some(IceTexture {
             glass_texture,
             source_texture,
@@ -483,6 +486,7 @@ impl Texture {
             wet,
             ice,
             fire,
+            scripted,
         })
     }
 
@@ -1066,6 +1070,7 @@ enum TextureClass {
     Wet,
     Fire,
     Ice,
+    Scripted,
 }
 
 fn texture_class(package: &Package, export_index: usize) -> Result<TextureClass> {
@@ -1083,8 +1088,9 @@ fn texture_class(package: &Package, export_index: usize) -> Result<TextureClass>
         "WetTexture" => Ok(TextureClass::Wet),
         "FireTexture" => Ok(TextureClass::Fire),
         "IceTexture" => Ok(TextureClass::Ice),
+        "ScriptedTexture" => Ok(TextureClass::Scripted),
         _ => Err(Error::WrongClass {
-            expected: "Texture, WetTexture, FireTexture, or IceTexture",
+            expected: "Texture, WetTexture, FireTexture, IceTexture, or ScriptedTexture",
             actual: actual.to_owned(),
         }),
     }
@@ -1257,6 +1263,7 @@ mod tests {
             wet: None,
             ice: None,
             fire: None,
+            scripted: None,
         };
         let palette = Palette {
             colors: vec![
@@ -1804,6 +1811,95 @@ mod tests {
         assert_eq!(bytes.len(), payload_offset);
         bytes.extend(payload);
         Package::parse("synthetic fire texture", Arc::from(bytes)).unwrap()
+    }
+
+    #[test]
+    fn decodes_scripted_texture_source_and_blank_declared_mip() {
+        let texture = Texture::decode(&synthetic_scripted_texture(), 0).unwrap();
+        assert_eq!(
+            texture.scripted,
+            Some(crate::ScriptedTexture {
+                source_texture: ObjectReference::Export(0)
+            })
+        );
+        assert_eq!(texture.mips.len(), 1);
+        assert_eq!((texture.mips[0].width, texture.mips[0].height), (8, 4));
+        assert_eq!(texture.mips[0].indices, vec![0; 32]);
+    }
+
+    fn synthetic_scripted_texture() -> Package {
+        let names = [
+            "None",
+            "Core",
+            "Class",
+            "ScriptedTexture",
+            "Score",
+            "Palette",
+            "SourceTexture",
+            "USize",
+            "VSize",
+        ];
+        let mut name_table = Vec::new();
+        for name in names {
+            name_table.extend(name.as_bytes());
+            name_table.push(0);
+            push_u32(&mut name_table, 0);
+        }
+        let mut import_table = vec![1, 2];
+        push_i32(&mut import_table, 0);
+        import_table.push(3);
+
+        let mut payload = vec![5, 0x05, 1, 6, 0x05, 1];
+        for (name, value) in [(7, 8_i32), (8, 4)] {
+            payload.extend([name, 0x22]);
+            payload.extend(value.to_le_bytes());
+        }
+        // No serialized mips: the engine allocates the declared size.
+        payload.extend([0, 0]);
+        const HEADER_SIZE: usize = 48;
+        let name_offset = HEADER_SIZE;
+        let import_offset = name_offset + name_table.len();
+        let export_offset = import_offset + import_table.len();
+        let mut export = vec![0x81, 0];
+        push_i32(&mut export, 0);
+        export.push(4);
+        push_u32(&mut export, 0);
+        export.extend(compact_index(payload.len() as i32));
+        let mut payload_offset = export_offset + export.len() + 1;
+        loop {
+            let encoded = compact_index(payload_offset as i32);
+            let next = export_offset + export.len() + encoded.len();
+            if next == payload_offset {
+                export.extend(encoded);
+                break;
+            }
+            payload_offset = next;
+        }
+
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, PACKAGE_MAGIC);
+        bytes.extend(61_u16.to_le_bytes());
+        bytes.extend(0_u16.to_le_bytes());
+        push_u32(&mut bytes, 0);
+        for value in [
+            names.len(),
+            name_offset,
+            1,
+            export_offset,
+            1,
+            import_offset,
+            0,
+            0,
+            0,
+        ] {
+            push_i32(&mut bytes, value as i32);
+        }
+        bytes.extend(name_table);
+        bytes.extend(import_table);
+        bytes.extend(export);
+        assert_eq!(bytes.len(), payload_offset);
+        bytes.extend(payload);
+        Package::parse("synthetic scripted texture", Arc::from(bytes)).unwrap()
     }
 
     fn synthetic_ice_texture() -> Package {

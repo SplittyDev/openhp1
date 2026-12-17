@@ -5425,7 +5425,9 @@ fn decode_texture(
     resolved: &ResolvedObject,
     follow_generic: bool,
 ) -> Result<DecodedTexture> {
-    let texture = Texture::decode(&resolved.package, resolved.export_index)?;
+    let mut texture = Texture::decode(&resolved.package, resolved.export_index)?;
+    let palette_reference = scripted_texture_source(packages, resolved, &mut texture)?
+        .unwrap_or_else(|| (Arc::clone(&resolved.package), texture.palette));
     let mip = texture.mips.first().context("texture has no mip levels")?;
     ensure!(
         mip.width != 0 && mip.height != 0,
@@ -5433,7 +5435,7 @@ fn decode_texture(
     );
     let logical_dimensions = [mip.width, mip.height];
     let palette = packages
-        .resolve(&resolved.package, texture.palette)?
+        .resolve(&palette_reference.0, palette_reference.1)?
         .context("texture has no palette reference")?;
     let palette = Palette::decode(&palette.package, palette.export_index)?;
     let generic = follow_generic
@@ -5730,6 +5732,35 @@ impl DecodedTexture {
         }
         authored_texture_image(&self.texture, &self.palette, masked)
     }
+}
+
+/// Gives a `ScriptedTexture` the image `UScriptedTexture::PostLoad` (HP2
+/// `Engine.dll` `0x10426570`) builds from its `SourceTexture` and returns the
+/// palette it then uses: `PostLoad` replaces the texture's own `Palette` with
+/// the source's. `Tick` (`0x10426780`) copies that image back before every
+/// `RenderTexture` event. Without a source the texture keeps its blank mip.
+fn scripted_texture_source(
+    packages: &mut PackageStore,
+    resolved: &ResolvedObject,
+    texture: &mut Texture,
+) -> Result<Option<(Arc<Package>, ObjectReference)>> {
+    let Some(scripted) = &texture.scripted else {
+        return Ok(None);
+    };
+    let Some(source_object) = packages.resolve(&resolved.package, scripted.source_texture)? else {
+        return Ok(None);
+    };
+    let source = Texture::decode(&source_object.package, source_object.export_index)?;
+    let source_mip = source
+        .mips
+        .first()
+        .context("scripted texture source has no mip levels")?;
+    let destination = texture
+        .mips
+        .first_mut()
+        .context("scripted texture has no mip levels")?;
+    destination.indices = openhp1_texture::ScriptedTexture::source_pixels(destination, source_mip)?;
+    Ok(Some((source_object.package, source.palette)))
 }
 
 fn authored_texture_image(
@@ -6119,6 +6150,7 @@ mod tests {
                 wet: None,
                 ice: None,
                 fire: Some(fire.clone()),
+                scripted: None,
             },
             palette,
             water: None,
@@ -6266,6 +6298,7 @@ mod tests {
                 wet: None,
                 ice: None,
                 fire: None,
+                scripted: None,
             },
             palette: Palette {
                 colors: (0..4)
@@ -6332,6 +6365,7 @@ mod tests {
                 wet: None,
                 ice: None,
                 fire: None,
+                scripted: None,
             },
             palette: Palette {
                 colors: vec![Color {
