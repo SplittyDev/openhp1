@@ -98,8 +98,12 @@ committed copies.
 - Preserve UE1 BSP collision and movement semantics rather than substituting a
   generic physics engine.
 - Prefer the standard library and existing dependencies. Do not add an ECS,
-  Tokio, a job system, a general asset database, dependency injection, or other
+  Tokio, a general asset database, dependency injection, or other
   infrastructure without a current demonstrated need.
+- Use `rayon` for data-parallel per-frame work whose items read shared state
+  but write only their own output, such as scene vertex refresh and actor
+  posing. Apply results in a fixed order. Never run UnrealScript, actor ticks,
+  or other order-dependent runtime logic in parallel.
 
 ## Package and object invariants
 
