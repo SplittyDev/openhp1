@@ -191,6 +191,9 @@ impl ScriptRuntime {
                     FrameRequest::MetaCast { class, value } => self
                         .meta_cast(&state.package, class, value)
                         .map(FrameResponse::Value),
+                    FrameRequest::New { class } => {
+                        self.construct_object(&class).map(FrameResponse::Value)
+                    }
                     FrameRequest::ObjectToString { value } => self
                         .object_to_string(actor, value)
                         .map(FrameResponse::Value),
@@ -550,6 +553,9 @@ impl ScriptRuntime {
                     FrameRequest::MetaCast { class, value } => self
                         .meta_cast(&function.package, class, value)
                         .map(FrameResponse::Value),
+                    FrameRequest::New { class } => {
+                        self.construct_object(&class).map(FrameResponse::Value)
+                    }
                     FrameRequest::ObjectToString { value } => self
                         .object_to_string(actor, value)
                         .map(FrameResponse::Value),

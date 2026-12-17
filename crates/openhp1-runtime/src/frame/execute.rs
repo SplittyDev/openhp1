@@ -20,6 +20,9 @@ impl<'a> Frame<'a> {
             FrameRequest::MetaCast { .. } => {
                 Err("standalone frames do not host meta casts".to_owned())
             }
+            FrameRequest::New { .. } => {
+                Err("standalone frames do not host object construction".to_owned())
+            }
             FrameRequest::ObjectToString { .. } => {
                 Err("standalone frames do not host object conversions".to_owned())
             }
@@ -457,6 +460,21 @@ impl<'a> Frame<'a> {
                     )
                     .and_then(FrameResponse::into_value)
                     .map_err(|message| Error::Context { message })?,
+                )
+            }
+            Opcode::New => {
+                // `UObject::execNew` evaluates the outer, name, flags, and
+                // class operands in that order.
+                let mut operands = Vec::with_capacity(4);
+                for _ in 0..4 {
+                    let operand = self.expression(host)?;
+                    operands.push(self.value(operand, host)?);
+                }
+                let class = operands.pop().unwrap_or(Value::None);
+                Expression::Value(
+                    host(FrameRequest::New { class }, &mut self.instance)
+                        .and_then(FrameResponse::into_value)
+                        .map_err(|message| Error::Context { message })?,
                 )
             }
             Opcode::MetaCast => {

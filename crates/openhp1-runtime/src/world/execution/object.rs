@@ -147,7 +147,7 @@ impl ScriptRuntime {
             let object = self.handle_objects[index].clone();
             let value = Value::Object(value);
             let class = if let Some(actor) = self.object_actors.get(&object)
-                && let Some(class) = self.actor_classes.get(actor).cloned()
+                && let Some(class) = self.execution_class_id(*actor)
             {
                 self.resolved_object(&class)?
             } else {
@@ -196,16 +196,9 @@ impl ScriptRuntime {
             }
         };
         if object.package.as_ref() == "<runtime>" {
-            let actor = object.export_index;
-            let class = self
-                .actor_classes
-                .get(&actor)
-                .cloned()
-                .ok_or(DispatchError::UnregisteredActor { actor })?;
-            let class = self.resolved_object(&class)?;
-            let summary = class.package.summary();
-            let class_name = summary.name(summary.exports[class.export_index].object_name);
-            return Ok(Value::String(format!("{class_name}{actor}")));
+            return self
+                .runtime_object_name(object.export_index)
+                .map(Value::String);
         }
         let object = self.resolved_object(&object)?;
         let summary = object.package.summary();
@@ -476,9 +469,7 @@ impl ScriptRuntime {
         };
         if intrinsic_class {
             let class = self
-                .actor_classes
-                .get(&actor)
-                .cloned()
+                .execution_class_id(actor)
                 .ok_or(DispatchError::UnregisteredActor { actor })?;
             return self.object_handle(class).map(Value::Object);
         }
@@ -500,15 +491,7 @@ impl ScriptRuntime {
                 .cloned()
                 .ok_or(DispatchError::UnregisteredActor { actor })?;
             if object.package.as_ref() == "<runtime>" {
-                let class = self
-                    .actor_classes
-                    .get(&actor)
-                    .cloned()
-                    .ok_or(DispatchError::UnregisteredActor { actor })?;
-                let class = self.resolved_object(&class)?;
-                let summary = class.package.summary();
-                let class_name = summary.name(summary.exports[class.export_index].object_name);
-                return Ok(Value::NameText(format!("{class_name}{actor}")));
+                return self.runtime_object_name(actor).map(Value::NameText);
             }
             let object = self.resolved_object(&object)?;
             let summary = object.package.summary();
@@ -554,9 +537,7 @@ impl ScriptRuntime {
         let object = {
             let object = self.object_for_handle(receiver)?;
             if let Some(actor) = self.object_actors.get(&object) {
-                self.actor_classes
-                    .get(actor)
-                    .cloned()
+                self.execution_class_id(*actor)
                     .ok_or(DispatchError::UnregisteredActor { actor: *actor })?
             } else {
                 let object = self.resolved_object(&object)?;
@@ -698,6 +679,19 @@ impl ScriptRuntime {
             };
             actor
         };
+        if self.is_script_object(actor) {
+            // A constructed object is no actor: none of its fields project
+            // onto the scene or collision.
+            if actor == current_actor {
+                current_instance.insert(field, value);
+            } else {
+                self.instances
+                    .get_mut(&actor)
+                    .ok_or(DispatchError::ActiveActorContext { actor })?
+                    .insert(field, value);
+            }
+            return Ok(());
+        }
         let is_base = field_name.eq_ignore_ascii_case("Base");
         let is_hidden = field_name.eq_ignore_ascii_case("bHidden");
         let is_pre_pivot = field_name.eq_ignore_ascii_case("PrePivot");

@@ -112,6 +112,30 @@ state. In particular, later animation ticks must not undo `SetLocation` or
 other transform changes. Direct `PrePivot` assignments also move rendered
 geometry; HP1 uses this while temporarily shrinking Harry's mount collision.
 
+### Constructed objects
+
+`new(Outer, Name, Flags) Class` constructs a non-Actor object.
+`UObject::execNew` (HP2 Core.dll 0x10142e20) evaluates the outer, name,
+flags, and class operands in that order, substitutes the transient package for
+a null outer, and calls `StaticConstructObject(Class, Outer, Name, Flags &
+0x704005)`. That copies the class defaults and runs no script, so UWindow
+calls `Created` on each new window itself. An object constructed without a
+name is named after its class with the class's next unique number, such as
+`UWindowRootWindow0`.
+
+OpenHP1 gives each constructed object an execution slot, starting at
+`0x80000000`, that the interpreter treats like an actor index:
+
+- `Self`, the instance a function runs against, its state, and the parking
+  of the caller's instance during a context call all use the actor paths.
+  A constructed object can therefore call back into the object that called
+  it.
+- The slots are not registered as actors. Nothing ticks them, they never
+  collide, no actor iterator yields them, and their field writes never
+  project onto the scene.
+- Their identities are runtime objects, which saves leave out like spawned
+  actors. The outer and the requested name are not kept.
+
 ## Native randomness
 
 Random natives share the runtime's deterministic stream. `RotRand` draws yaw,

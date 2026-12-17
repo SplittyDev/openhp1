@@ -2373,6 +2373,132 @@ fn singular_functions_do_not_reenter_the_same_actor() {
 }
 
 #[test]
+fn new_constructs_objects_whose_self_and_reentrant_calls_are_their_own() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-new-object-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package_for("Window")).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    runtime
+        .class_defaults
+        .insert(object_id(&package, 0), InstanceState::default());
+    // Exports 6, 7, and 8 stand for the Window fields `ParentWindow`,
+    // `Count`, and `Child`; exports 1 and 2 for its functions `Make` and
+    // `Poke`.
+    let (parent_field, count_field, child_field) = (7_i32, 8_i32, 9_i32);
+    let instance_variable = |field: i32| {
+        let mut bytes = vec![0x01];
+        bytes.extend(field.to_le_bytes());
+        bytes
+    };
+    let context = |object: Vec<u8>, member: Vec<u8>| {
+        let mut bytes = vec![0x19];
+        bytes.extend(object);
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.push(0);
+        bytes.extend(member);
+        bytes
+    };
+    // Child = new(None) class'Window';
+    let mut make = vec![0x0f];
+    make.extend(instance_variable(child_field));
+    make.extend([0x11, 0x2a, 0x0b, 0x0b, 0x20]);
+    make.extend(1_i32.to_le_bytes());
+    // Child.ParentWindow = Self;
+    make.push(0x0f);
+    make.extend(context(
+        instance_variable(child_field),
+        instance_variable(parent_field),
+    ));
+    make.push(0x17);
+    // Child.Poke();
+    let mut poke_call = vec![0x1c];
+    poke_call.extend(3_i32.to_le_bytes());
+    poke_call.push(0x16);
+    make.extend(context(instance_variable(child_field), poke_call));
+    make.extend([0x04, 0x0b]);
+    // ParentWindow.Count = 7;
+    let mut poke = vec![0x0f];
+    poke.extend(context(
+        instance_variable(parent_field),
+        instance_variable(count_field),
+    ));
+    poke.extend([0x2c, 7, 0x04, 0x0b]);
+    for (export_index, bytes) in [(1, make), (2, poke)] {
+        let mut script = log_event_script(export_index, "");
+        Arc::make_mut(&mut script).bytecode = Bytecode {
+            version: 76,
+            raw_len: bytes.len(),
+            bytes,
+            tokens: Vec::new(),
+        };
+        runtime
+            .scripts
+            .insert(object_id(&package, export_index), script);
+    }
+
+    let parent = runtime.construct_class_object(&class).unwrap();
+    let parent_object = runtime.object_for_handle(parent).unwrap();
+    let parent_slot = runtime.object_actors[&parent_object];
+    assert!(runtime.is_script_object(parent_slot));
+    assert!(!runtime.actor_classes.contains_key(&parent_slot));
+    let mut instance = runtime.instances.remove(&parent_slot).unwrap();
+    let make_function = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 1,
+    };
+    let mut actions = Vec::new();
+    runtime
+        .execute_function(
+            parent_slot,
+            &class,
+            &make_function,
+            &[],
+            &mut instance,
+            &mut actions,
+            0,
+        )
+        .unwrap();
+    runtime.instances.insert(parent_slot, instance);
+
+    let parent_instance = &runtime.instances[&parent_slot];
+    assert_eq!(
+        parent_instance.get(&object_id(&package, 7)),
+        Some(&StoredValue::Value(Value::Int(7))),
+        "the child's call back into its parent must write the parent's instance"
+    );
+    let Some(StoredValue::Object(Some(child_object))) =
+        parent_instance.get(&object_id(&package, 8)).cloned()
+    else {
+        panic!("new must return the constructed object");
+    };
+    assert_ne!(child_object, parent_object);
+    let child_slot = runtime.object_actors[&child_object];
+    assert_eq!(
+        runtime.instances[&child_slot].get(&object_id(&package, 6)),
+        Some(&StoredValue::Object(Some(parent_object.clone()))),
+        "Self in a constructed object must be that object"
+    );
+    assert_eq!(runtime.runtime_object_name(parent_slot).unwrap(), "Window0");
+    assert_eq!(runtime.runtime_object_name(child_slot).unwrap(), "Window1");
+    assert!(actions.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn player_ui_state_reads_authored_harry_and_hud_state() {
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-player-ui-{}-{}",

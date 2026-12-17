@@ -29,6 +29,7 @@ mod movement;
 mod native;
 mod physics;
 mod save;
+mod script_object;
 mod scripted_texture;
 mod state;
 
@@ -236,6 +237,14 @@ pub struct ScriptRuntime {
     state_lookups: HashMap<StateLookup, Option<ObjectId>>,
     instances: HashMap<usize, InstanceState>,
     object_instances: HashMap<ObjectId, (ObjectId, InstanceState)>,
+    /// Classes of the non-Actor objects script constructed with `new`, by
+    /// execution slot. See `world/script_object.rs`.
+    script_objects: HashMap<usize, ObjectId>,
+    next_script_object: usize,
+    /// Names of constructed objects, and each class's next name number
+    /// (`UClass::ClassUnique`).
+    script_object_names: HashMap<usize, String>,
+    class_unique: HashMap<ObjectId, u32>,
     host_console_instance: HashMap<String, StoredValue>,
     /// The viewport's `Canvas`: its `Engine.Canvas` class and instance. It is
     /// rebuilt for each frame's overlay pass and never saved.

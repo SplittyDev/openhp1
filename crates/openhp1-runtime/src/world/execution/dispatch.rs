@@ -20,8 +20,8 @@ impl ScriptRuntime {
     ) -> DispatchResult<CallOutput> {
         // ponytail: actor calls have a registered self identity; thread the
         // receiver UObject through hosted execution before concretizing non-Actor Self.
-        let actor_context = self.actor_classes.get(&actor).is_some_and(|class| {
-            class == &object_id(&actor_class.package, actor_class.export_index)
+        let actor_context = self.execution_class_id(actor).is_some_and(|class| {
+            class == object_id(&actor_class.package, actor_class.export_index)
         });
         let concrete_arguments = if actor_context {
             let self_handle = self.object_handle(
@@ -637,9 +637,7 @@ impl ScriptRuntime {
             );
         }
         let class = self
-            .actor_classes
-            .get(&actor)
-            .cloned()
+            .execution_class_id(actor)
             .ok_or(DispatchError::InvalidActorHandle { handle: receiver })?;
         let class = ResolvedObject {
             package: self.packages.load_path(Path::new(class.package.as_ref()))?,

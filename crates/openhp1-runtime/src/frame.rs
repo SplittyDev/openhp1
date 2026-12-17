@@ -83,6 +83,10 @@ pub(crate) enum FrameRequest {
         class: i32,
         value: Value,
     },
+    /// `new(Outer, Name, Flags) Class`: constructs an object of `class`.
+    New {
+        class: Value,
+    },
     ObjectToString {
         value: Value,
     },
