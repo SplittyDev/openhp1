@@ -119,6 +119,29 @@ impl ScriptRuntime {
         Ok(PlayerTravelState { properties })
     }
 
+    /// Calls `LevelInfo.ServerTravel(url, items)` as the engine does for
+    /// `LoadGame` (HP2 `Engine.dll` `0x103a2b8a`), then asks the host to travel
+    /// to `url`, as a script call to `ServerTravel` does.
+    pub fn server_travel(
+        &mut self,
+        url: &str,
+        transfer_items: bool,
+    ) -> DispatchResult<Vec<ActorAction>> {
+        let level = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
+        let mut actions = self.dispatch_actor_event(
+            level,
+            "ServerTravel",
+            &[Value::String(url.to_owned()), Value::Bool(transfer_items)],
+        )?;
+        actions.push(ActorAction::ClientTravel {
+            actor: level,
+            url: url.to_owned(),
+            travel_type: 0,
+            transfer_items,
+        });
+        Ok(actions)
+    }
+
     /// Runs the part of `ULevel::SpawnPlayActor` that follows `SetPlayer`
     /// (HP1 and HP2 `Engine.dll`; HP2 `0x103b215c`-`0x103b2a95`): the
     /// player's `TravelPreAccept`, the travel import, `GameInfo`'s

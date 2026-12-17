@@ -866,7 +866,14 @@ The host reads configuration from the shared settings overlay. `FLUSH` writes
 only queued changes through that overlay (and only the headless scan's
 in-memory changes are discarded); it never modifies the installed `System`
 directory. `SaveGame N` writes `Saves/saveN.usa` below the same settings
-directory. `open` and `start` with that save name load it, while `Snap N` and
+directory. `open` and `start` with that save name load it. HP2's
+`UGameEngine::Exec` (`Engine.dll` `0x103a29b5`) always takes `LoadGame`, and
+when its argument starts with a digit it formats `SaveN.usa` below the save
+path and calls `LevelInfo.ServerTravel` with it (`0x103a2b8a`). The script then
+runs `GameInfo.ProcessServerTravel` and the player's `PreClientTravel`, and the
+travel loads the save. `ScriptRuntime::server_travel` does the same, and the
+shell opens slot `N` when a travel URL names a save file. HP2 runs `LoadGame 0`
+from `harry.stateDead`. While `Snap N` and
 `Shot` are captured by the game surface as numbered top-down 32-bit BMP files.
 The queue accepts a command only after it has a game owner; actual asynchronous
 readback or file errors remain game diagnostics because these shipped calls

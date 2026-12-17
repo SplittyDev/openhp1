@@ -1185,19 +1185,34 @@ impl Graphics {
                     None,
                 );
             }
-            match console::commands::resolve_travel(&self.scene.path, &self.scene.levels, &url) {
-                Ok(path) => match self.runtime.player_travel_state() {
-                    Ok(travel) => {
-                        return RenderOutcome::LoadLevel(path, self.last_save_slot, Some(travel));
-                    }
+            // `LoadGame` travels to a save file rather than a map.
+            if let Some(slot) = openhp1_runtime::save_url_slot(&url) {
+                match self.open_save(slot) {
+                    Ok(saved) => return RenderOutcome::Load(saved),
                     Err(error) => {
-                        self.last_error = Some(format!(
-                            "could not preserve player state while travelling: {error}"
-                        ));
+                        self.last_error = Some(format!("could not open saved game: {error:#}"));
                     }
-                },
-                Err(error) => {
-                    self.last_error = Some(format!("could not travel to {url}: {error:#}"))
+                }
+            } else {
+                match console::commands::resolve_travel(&self.scene.path, &self.scene.levels, &url)
+                {
+                    Ok(path) => match self.runtime.player_travel_state() {
+                        Ok(travel) => {
+                            return RenderOutcome::LoadLevel(
+                                path,
+                                self.last_save_slot,
+                                Some(travel),
+                            );
+                        }
+                        Err(error) => {
+                            self.last_error = Some(format!(
+                                "could not preserve player state while travelling: {error}"
+                            ));
+                        }
+                    },
+                    Err(error) => {
+                        self.last_error = Some(format!("could not travel to {url}: {error:#}"))
+                    }
                 }
             }
         }
@@ -1551,6 +1566,17 @@ impl Graphics {
                         self.last_error = Some(format!("could not save game: {error:#}"));
                     } else {
                         self.last_save_slot = Some(slot);
+                    }
+                }
+                ConsoleCommandAction::LoadGame { slot } => {
+                    match self
+                        .runtime
+                        .server_travel(&format!("Save{slot}.usa"), false)
+                    {
+                        Ok(actions) => self.apply_actions(actions),
+                        Err(error) => {
+                            self.last_error = Some(format!("LoadGame {slot} failed: {error}"));
+                        }
                     }
                 }
                 ConsoleCommandAction::OpenSave { slot } => {

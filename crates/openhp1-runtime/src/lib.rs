@@ -8,7 +8,7 @@ mod player;
 mod value;
 mod world;
 
-pub use console::{ConsoleCommandAction, ConsoleCommands};
+pub use console::{ConsoleCommandAction, ConsoleCommands, save_url_slot};
 pub use error::{Error, Result};
 pub use frame::{Frame, FunctionCall};
 pub use player::{PlayerInput, PlayerView};

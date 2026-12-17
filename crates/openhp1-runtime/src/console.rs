@@ -14,13 +14,28 @@ use crate::{ConsoleCommandHost, ConsoleCommandResponse};
 pub enum ConsoleCommandAction {
     Exit,
     Open(String),
-    SaveGame { slot: u32 },
-    OpenSave { slot: u32 },
-    Screenshot { snapshot: Option<u32> },
-    SetResolution { width: u32, height: u32 },
+    SaveGame {
+        slot: u32,
+    },
+    OpenSave {
+        slot: u32,
+    },
+    /// `LoadGame N`: travel to save slot `N` through `LevelInfo.ServerTravel`.
+    LoadGame {
+        slot: u32,
+    },
+    Screenshot {
+        snapshot: Option<u32>,
+    },
+    SetResolution {
+        width: u32,
+        height: u32,
+    },
     SetMusicVolume(u8),
     SetSoundVolume(u8),
-    Flush { classic_brightness: Option<f32> },
+    Flush {
+        classic_brightness: Option<f32>,
+    },
 }
 
 /// The command surface shared by the windowed game and headless corpus runs.
@@ -259,6 +274,14 @@ impl ConsoleCommandHost for ConsoleCommands {
                 Ok(slot) => state.actions.push(ConsoleCommandAction::SaveGame { slot }),
                 Err(_) => response.handled = false,
             },
+            // HP2's `UGameEngine::Exec` (`Engine.dll` `0x103a29b5`) handles
+            // `LoadGame` whatever follows; a slot that starts with a digit
+            // makes it call `LevelInfo.ServerTravel` with `SaveN.usa`.
+            "loadgame" => {
+                if let Some(slot) = remaining.first().and_then(|slot| leading_number(slot)) {
+                    state.actions.push(ConsoleCommandAction::LoadGame { slot });
+                }
+            }
             "snap" if remaining.len() == 1 => match remaining[0].parse() {
                 Ok(snapshot) => state.actions.push(ConsoleCommandAction::Screenshot {
                     snapshot: Some(snapshot),
@@ -418,6 +441,17 @@ fn flush(state: &mut ConsoleState) -> bool {
     } else {
         false
     }
+}
+
+/// `appAtoi` of a word that starts with a digit.
+fn leading_number(value: &str) -> Option<u32> {
+    let digits = value.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0).then(|| value[..digits].parse().unwrap_or(u32::MAX))
+}
+
+/// The slot of a save file name such as `Save0.usa`.
+pub fn save_url_slot(value: &str) -> Option<u32> {
+    save_slot(value)
 }
 
 fn save_slot(value: &str) -> Option<u32> {
@@ -823,6 +857,18 @@ mod tests {
                 ConsoleCommandAction::OpenSave { slot: 9 },
             ]
         );
+        for command in ["LoadGame 0", "LoadGame 12x", "LoadGame x", "LoadGame"] {
+            assert!(commands.console_command(0, "harry", command).handled);
+        }
+        assert_eq!(
+            commands.take_actions(),
+            [
+                ConsoleCommandAction::LoadGame { slot: 0 },
+                ConsoleCommandAction::LoadGame { slot: 12 },
+            ]
+        );
+        assert_eq!(save_url_slot("Save0.usa"), Some(0));
+        assert_eq!(save_url_slot("Adv1Willow.unr"), None);
         fs::remove_dir_all(root).unwrap();
     }
 

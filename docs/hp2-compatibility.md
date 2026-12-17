@@ -310,7 +310,12 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     and the `FEBook` menus, and the console survives travel. Keys, typed
     characters, and the mouse reach `HPConsole.KeyEvent` first, so Esc opens
     the in-game book and the mouse drives it. `LaunchUWindow`'s `SetPause`
-    pauses the level behind an open menu (see `docs/runtime.md`).
+    pauses the level behind an open menu (see `docs/runtime.md`). The
+    shipped `FEMainPage` creates no New Game or Load Game buttons: with
+    `bE3DemoMode` off it lists levels from its `LevelList` defaults, and
+    `ChangePageNamed("load")` names no page. `FEBook.SaveSelectedSlot` and
+    `LoadSelectedSlot` are empty. Saving is automatic, to slot 0, and
+    `harry.stateDead` reloads it with `LoadGame 0`.
     What shows the main menu when the original first boots `Startup.unr` is
     not established.
 - Enter skips cutscenes through HP2's own script (see the console notes in
