@@ -723,6 +723,16 @@ The outer `AActor::performPhysics` moving-brush branch then derives `Velocity`
 from the frame's realized displacement. A completed idle mover consequently
 has zero velocity on its following tick, which based pawns inherit when they
 jump.
+HP2's `ULevel::MoveActor` (`Engine.dll` `0x103b4317`-`0x103b433c`) runs that
+world and actor line check for a `Mover` only when its `MoverEncroachType` is
+`ME_StopWhenEncroach` through `ME_IgnoreWhenEncroach`. HP2 adds four
+`ME_Really*` types (4 through 7), and a mover with one of them moves unswept, so
+nothing stops it partway; its final overlaps still go through the encroachment
+check and `EncroachingOn`, which ignores everything for
+`ME_ReallyIgnoreWhenEncroach`. Grandstaircase_hub's turning staircases use
+that type. Their rotated model box reaches the `LampEntrance` pawns beside
+them, which would otherwise stop a staircase after its first few units. HP1's
+enum ends at `ME_IgnoreWhenEncroach`.
 Moving brushes also take the collision hash's ordinary actor-primitive sweep
 with that same model box against each candidate's collision box; the 0.51-unit
 extent reduction lets a supported brush travel tangentially

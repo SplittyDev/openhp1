@@ -17,6 +17,8 @@ const ACTOR_TRACE_MARGIN: f32 = 1.0;
 const MOVING_BRUSH_EXTENT_SHRINK: f32 = 0.51;
 const MOVE_TRACE_PADDING: f32 = 2.0;
 const MOVE_HIT_EPSILON: f32 = 0.0001;
+/// The last `EMoverEncroachType` value that `MoveActor` sweeps.
+const ME_IGNORE_WHEN_ENCROACH: u8 = 3;
 const COLLIDE_BOX: u8 = 2;
 const COLLIDE_SHAPE: u8 = 3;
 
@@ -1055,7 +1057,18 @@ impl ScriptRuntime {
             0.0
         };
         let trace_delta = delta + delta.normalize_or_zero() * trace_padding;
-        let (mut blocking_hit, hits) = if stationary {
+        // HP2's `ULevel::MoveActor` (`Engine.dll` `0x103b4317`-`0x103b433c`)
+        // runs its world and actor line check for a Mover only when
+        // `MoverEncroachType` is at most `ME_IgnoreWhenEncroach`. HP2's
+        // `ME_Really*` types move unswept and leave overlaps to the
+        // encroachment check; HP1's enum ends at `ME_IgnoreWhenEncroach`.
+        let unswept = !stationary
+            && self
+                .class_has_name(actor_class, "Mover")
+                .map_err(|error| error.to_string())?
+            && self.actor_byte(actor_class, instance, "MoverEncroachType")?
+                > ME_IGNORE_WHEN_ENCROACH;
+        let (mut blocking_hit, hits) = if stationary || unswept {
             self.ensure_collision_actors(actor, instance)?;
             (
                 MovementHit {

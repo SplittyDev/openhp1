@@ -11610,6 +11610,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         "PhysRate",
         "KeyNum",
         "MoverGlideType",
+        "MoverEncroachType",
         "KeyRot",
         "ZoneGravity",
         "ZoneVelocity",
@@ -11730,6 +11731,10 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
             (
                 fields["bInterpolating"].clone(),
                 StoredValue::Value(Value::Bool(false)),
+            ),
+            (
+                fields["MoverEncroachType"].clone(),
+                StoredValue::Value(Value::Byte(0)),
             ),
             (fields["Brush"].clone(), StoredValue::Object(None)),
             (
@@ -12892,6 +12897,47 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
             .actor_float_any(&mover_class, &moving_brush, "PhysAlpha")
             .unwrap(),
         0.79510003
+    );
+    // HP2's ME_Really* encroach types skip MoveActor's line check, so the
+    // same mover travels through the blocker and leaves the final overlap to
+    // EncroachingOn, which accepts it here.
+    runtime.scripts.insert(
+        encroaching_on.clone(),
+        function_script(encroaching_on.export_index, vec![0x04, 0x28]),
+    );
+    for (name, value) in [
+        ("Location", Value::Vector([100.0, 0.0, 0.0])),
+        ("PhysAlpha", Value::Float(0.0)),
+        ("bInterpolating", Value::Bool(true)),
+        ("MoverEncroachType", Value::Byte(7)),
+    ] {
+        runtime
+            .set_actor_value(&mover_class, &mut moving_brush, name, value)
+            .unwrap();
+    }
+    runtime.collision_actors.clear();
+    runtime.collision_actors_by_min_x.clear();
+    runtime
+        .tick_moving_brush(0, &mover_class, &mut moving_brush, 1.0, &mut Vec::new())
+        .unwrap();
+    assert_eq!(
+        runtime
+            .actor_vector(&mover_class, &moving_brush, "Location")
+            .unwrap(),
+        [0.0; 3],
+        "MoveActor must not sweep a mover whose MoverEncroachType is above ME_IgnoreWhenEncroach"
+    );
+    runtime
+        .set_actor_value(
+            &mover_class,
+            &mut moving_brush,
+            "MoverEncroachType",
+            Value::Byte(0),
+        )
+        .unwrap();
+    runtime.scripts.insert(
+        encroaching_on.clone(),
+        function_script(encroaching_on.export_index, vec![0x04, 0x27]),
     );
 
     runtime.instances.remove(&1);
