@@ -65,6 +65,17 @@ pub fn resolve_game_installation(
     resolve_game_installation_with(settings, inferred_game_roots(settings.profile())?)
 }
 
+/// Validates the game root at `root` for one run without storing it, using the
+/// configured language when that root provides it.
+pub fn open_game_installation(
+    settings: &GameSettings,
+    root: impl AsRef<Path>,
+) -> Result<GameInstallation, GameInstallationError> {
+    let (_, configured_language) = configured_game_data(settings)?;
+    validate_game_root(root.as_ref(), settings, configured_language.as_deref())
+        .or_else(|_| validate_game_root(root.as_ref(), settings, None))
+}
+
 /// Validates and stores the selected game root in the game's settings INI.
 pub fn configure_game_installation(
     settings: &GameSettings,

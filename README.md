@@ -116,6 +116,21 @@ cargo run -p openhp1-game # debug build
 cargo run -p openhp1-game --release # release build
 ```
 
+The game executables accept these startup options:
+
+- `--game-dir <folder>` uses that original game folder for this run without
+  changing the configured one.
+- `--save <slot>` starts in the saved game `Saves/save<slot>.usa` from the
+  game's settings folder.
+- `--level <map path>` starts in a specific map.
+- `--renderer=classic|modern`, `--tone-mapper=agx|reinhard|aces`,
+  `--ambient-occlusion=off|ssao|xegtao`, and `--anti-aliasing=off|fxaa|smaa`
+  override the renderer settings.
+
+```sh
+cargo run -p openhp2-game --release -- --game-dir ~/Games/HP2 --save 0
+```
+
 Press the `` ` `` key to open the bottom developer console, enter commands, and
 press it again to return to the game. The console keeps command/output history
 for the current session; use up/down to revisit commands and `help` to list

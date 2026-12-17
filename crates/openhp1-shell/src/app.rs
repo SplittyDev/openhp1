@@ -66,6 +66,8 @@ pub(crate) struct GameApp {
     graphics: Option<Graphics>,
     load_frontend: FrontendLoader,
     renderer_override: Option<RendererSettings>,
+    /// A save slot and its bytes to restore into the first scene.
+    initial_save: Option<(u32, Vec<u8>)>,
     next_redraw: Option<Instant>,
 }
 
@@ -73,6 +75,7 @@ impl GameApp {
     pub(crate) fn new(
         scene: LoadedScene,
         renderer_override: Option<RendererSettings>,
+        initial_save: Option<(u32, Vec<u8>)>,
         load_frontend: FrontendLoader,
     ) -> Self {
         Self {
@@ -80,6 +83,7 @@ impl GameApp {
             graphics: None,
             load_frontend,
             renderer_override,
+            initial_save,
             next_redraw: None,
         }
     }
@@ -120,13 +124,24 @@ impl ApplicationHandler for GameApp {
         let result = event_loop
             .create_window(attributes)
             .context("failed to create the game window")
-            .and_then(|window| {
-                Graphics::new(
+            .and_then(|window| match self.initial_save.take() {
+                Some((slot, bytes)) => Graphics::new_from_save(
+                    Arc::new(window),
+                    scene,
+                    &bytes,
+                    self.renderer_override.take(),
+                    self.load_frontend,
+                )
+                .map(|mut graphics| {
+                    graphics.last_save_slot = Some(slot);
+                    graphics
+                }),
+                None => Graphics::new(
                     Arc::new(window),
                     scene,
                     self.renderer_override.take(),
                     self.load_frontend,
-                )
+                ),
             });
         match result {
             Ok(mut graphics) => {
@@ -653,6 +668,28 @@ impl Graphics {
             None,
             renderer_override,
             false,
+            None,
+            PersistentObjects::new(None),
+            load_frontend,
+        )
+    }
+
+    /// Starts the game in a saved game's scene, restoring `bytes` as the
+    /// in-game load does.
+    fn new_from_save(
+        window: Arc<Window>,
+        scene: LoadedScene,
+        bytes: &[u8],
+        renderer_override: Option<RendererSettings>,
+        load_frontend: FrontendLoader,
+    ) -> Result<Self> {
+        Self::new_inner(
+            window,
+            scene,
+            Some(bytes),
+            None,
+            renderer_override,
+            true,
             None,
             PersistentObjects::new(None),
             load_frontend,

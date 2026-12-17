@@ -2,14 +2,17 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    path::PathBuf,
+    path::{Component, Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
-use openhp1_package::{GameProfile, GameSettings, resolve_game_installation};
+use openhp1_package::{
+    GameProfile, GameSettings, open_game_installation, resolve_game_installation,
+};
 use openhp1_render::RendererSettings;
+use openhp1_runtime::ScriptRuntime;
 use openhp1_scene::LoadedScene;
 use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
@@ -25,11 +28,25 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
     info!(path = %log_path.display(), "logging game diagnostics");
 
     let options = options()?;
-    let level = match options.level {
-        Some(level) => level,
-        None => resolve_game_installation(&settings)?
-            .startup_map()
-            .to_path_buf(),
+    let installation = || match &options.game_dir {
+        Some(root) => open_game_installation(&settings, root),
+        None => resolve_game_installation(&settings),
+    };
+    let save = match options.save {
+        Some(slot) => {
+            let path = settings.dir().join("Saves").join(format!("save{slot}.usa"));
+            let bytes = fs::read(&path)
+                .with_context(|| format!("could not read saved game {}", path.display()))?;
+            let map = ScriptRuntime::saved_game_map(&bytes)
+                .with_context(|| format!("could not read saved game {}", path.display()))?;
+            Some((slot, map, bytes))
+        }
+        None => None,
+    };
+    let level = match (&options.level, &save) {
+        (Some(level), _) => level.clone(),
+        (None, Some((_, map, _))) => saved_map_path(installation()?.root(), map)?,
+        (None, None) => installation()?.startup_map().to_path_buf(),
     };
     let scene = LoadedScene::load(level, &settings)?;
     let diagnostics = scene
@@ -60,6 +77,7 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
     event_loop.run_app(&mut GameApp::new(
         scene,
         options.renderer,
+        save.map(|(slot, _, bytes)| (slot, bytes)),
         frontend_loader::<F>(),
     ))?;
     Ok(())
@@ -91,8 +109,26 @@ fn init_logging(settings: &GameSettings) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The map a save names, which saves record relative to the game root, as the
+/// in-game load does.
+fn saved_map_path(root: &Path, map: &str) -> Result<PathBuf> {
+    let relative = Path::new(map);
+    if !relative
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+        || !relative
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("unr"))
+    {
+        bail!("saved map identifier `{map}` is invalid");
+    }
+    Ok(root.join(relative))
+}
+
 struct Options {
     level: Option<PathBuf>,
+    game_dir: Option<PathBuf>,
+    save: Option<u32>,
     renderer: Option<RendererSettings>,
 }
 
@@ -103,6 +139,8 @@ fn options() -> Result<Options> {
 fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options> {
     let mut options = Options {
         level: None,
+        game_dir: None,
+        save: None,
         renderer: None,
     };
     let mut arguments = arguments.into_iter();
@@ -114,6 +152,26 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
                     .map(PathBuf::from)
                     .context("--level requires a map path")?,
             );
+            continue;
+        }
+        if argument == "--game-dir" {
+            let folder = arguments
+                .next()
+                .context("--game-dir requires the game folder")?;
+            options.game_dir = Some(
+                std::path::absolute(&folder)
+                    .with_context(|| format!("could not resolve {}", folder.display()))?,
+            );
+            continue;
+        }
+        if argument == "--save" {
+            let slot = arguments
+                .next()
+                .context("--save requires a save slot")?
+                .to_str()
+                .and_then(|slot| slot.parse().ok())
+                .context("--save requires a numeric save slot")?;
+            options.save = Some(slot);
             continue;
         }
         let argument = argument
@@ -130,7 +188,8 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
             renderer.antialiasing = value.parse()?;
         } else {
             bail!(
-                "usage: [--level <map path>] [--renderer=classic|modern] \
+                "usage: [--game-dir <game folder>] [--level <map path>] [--save <slot>] \
+                 [--renderer=classic|modern] \
                  [--tone-mapper=agx|reinhard|aces] [--ambient-occlusion=off|ssao|xegtao] \
                  [--anti-aliasing=off|fxaa|smaa]"
             );
@@ -168,5 +227,31 @@ mod tests {
         assert_eq!(renderer.tone_mapper, ToneMapper::Aces);
         assert_eq!(renderer.ambient_occlusion, AmbientOcclusion::XeGtao);
         assert_eq!(renderer.antialiasing, Antialiasing::Fxaa);
+    }
+
+    #[test]
+    fn parses_game_dir_and_save_options() {
+        let options = options_from([
+            OsString::from("--game-dir"),
+            OsString::from("/games/HP2"),
+            OsString::from("--save"),
+            OsString::from("3"),
+        ])
+        .unwrap();
+        assert_eq!(options.game_dir, Some(PathBuf::from("/games/HP2")));
+        assert_eq!(options.save, Some(3));
+        assert_eq!(options.renderer, None);
+        assert!(options_from([OsString::from("--save"), OsString::from("x")]).is_err());
+        assert!(options_from([OsString::from("--game-dir")]).is_err());
+    }
+
+    #[test]
+    fn saved_maps_resolve_below_the_game_root() {
+        assert_eq!(
+            saved_map_path(Path::new("/games/HP2"), "Maps/Grounds_Night.unr").unwrap(),
+            PathBuf::from("/games/HP2/Maps/Grounds_Night.unr")
+        );
+        assert!(saved_map_path(Path::new("/games/HP2"), "../escape.unr").is_err());
+        assert!(saved_map_path(Path::new("/games/HP2"), "Maps/readme.txt").is_err());
     }
 }
