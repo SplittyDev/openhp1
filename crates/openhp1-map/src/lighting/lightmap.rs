@@ -6,7 +6,7 @@ use openhp1_package::{ObjectReference, Package};
 use crate::{Error, Model, Result, decode::index};
 
 use super::{
-    AmbientLight, LightActor, decode_ambient, decode_level_ambient, decode_light, hsb_to_rgb,
+    AmbientLight, LightActor, LightLookup, decode_ambient, decode_level_ambient, hsb_to_rgb,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -36,6 +36,8 @@ pub struct AuthoredLight {
     pub hue: u8,
     pub saturation: u8,
     pub radius: u8,
+    /// `AActor::WorldLightRadius`.
+    pub world_radius: f32,
     pub cone: u8,
     pub dark: bool,
     pub volume_brightness: u8,
@@ -93,10 +95,14 @@ struct LightmapContext {
 
 impl Model {
     /// Preserves the authored inputs needed to light BSP surfaces at render time.
-    pub fn authored_lightmaps(&self, package: &Package) -> Result<Vec<AuthoredLightmap>> {
+    pub fn authored_lightmaps(
+        &self,
+        package: &Package,
+        lights: &HashMap<usize, LightActor>,
+    ) -> Result<Vec<AuthoredLightmap>> {
         let context = self.lightmap_context(package)?;
         let mut ambient_cache = HashMap::new();
-        let mut light_cache = HashMap::new();
+        let mut light_cache = LightLookup::new(lights);
         let mut result = Vec::with_capacity(self.light_maps.len());
         for lightmap_index in 0..self.light_maps.len() {
             let ambient = self.lightmap_ambient(
@@ -118,9 +124,13 @@ impl Model {
 
     /// Reconstructs UE1's static lightmaps from the serialized shadow masks,
     /// light actors, and zone ambient colors.
-    pub fn lightmap_images(&self, package: &Package) -> Result<Vec<LightmapImage>> {
+    pub fn lightmap_images(
+        &self,
+        package: &Package,
+        lights: &HashMap<usize, LightActor>,
+    ) -> Result<Vec<LightmapImage>> {
         Ok(self
-            .build_lightmap_images(package, &HashMap::new(), None)?
+            .build_lightmap_images(package, lights, &HashMap::new(), None)?
             .into_iter()
             .map(|(_, image)| image)
             .collect())
@@ -132,20 +142,22 @@ impl Model {
         &self,
         package: &Package,
         light_export: usize,
+        lights: &HashMap<usize, LightActor>,
         brightnesses: &HashMap<usize, u8>,
     ) -> Result<Vec<(usize, LightmapImage)>> {
-        self.build_lightmap_images(package, brightnesses, Some(light_export))
+        self.build_lightmap_images(package, lights, brightnesses, Some(light_export))
     }
 
     fn build_lightmap_images(
         &self,
         package: &Package,
+        lights: &HashMap<usize, LightActor>,
         brightnesses: &HashMap<usize, u8>,
         changed_light: Option<usize>,
     ) -> Result<Vec<(usize, LightmapImage)>> {
         let context = self.lightmap_context(package)?;
         let mut ambient_cache = HashMap::new();
-        let mut light_cache = HashMap::new();
+        let mut light_cache = LightLookup::new(lights);
         let mut images = Vec::with_capacity(self.light_maps.len());
         for lightmap_index in 0..self.light_maps.len() {
             if let Some(light_export) = changed_light
@@ -235,7 +247,7 @@ impl Model {
         lightmap_index: usize,
         has_surface: bool,
         ambient: AmbientLight,
-        light_cache: &mut HashMap<usize, LightActor>,
+        light_cache: &mut LightLookup<'_>,
     ) -> Result<AuthoredLightmap> {
         let mut lights = Vec::new();
         if has_surface {
@@ -258,6 +270,7 @@ impl Model {
                     hue: light.hue,
                     saturation: light.saturation,
                     radius: light.radius,
+                    world_radius: light.world_radius(),
                     cone: light.cone,
                     dark: light.dark,
                     volume_brightness: light.volume_brightness,
@@ -295,6 +308,7 @@ impl Model {
         lightmap_index: usize,
         frame: SurfaceFrame,
         center: Vec3,
+        lights: &HashMap<usize, LightActor>,
         brightnesses: &HashMap<usize, u8>,
     ) -> Result<BrushLightmap> {
         index(
@@ -307,7 +321,7 @@ impl Model {
             Some(ObjectReference::Export(export_index)) => decode_ambient(package, export_index)?,
             _ => decode_level_ambient(package)?,
         };
-        let mut light_cache = HashMap::new();
+        let mut light_cache = LightLookup::new(lights);
         Ok(BrushLightmap {
             image: self.light_surface(
                 package,
@@ -366,7 +380,7 @@ impl Model {
         surface_index: Option<usize>,
         ambient: AmbientLight,
         brightnesses: &HashMap<usize, u8>,
-        light_cache: &mut HashMap<usize, LightActor>,
+        light_cache: &mut LightLookup<'_>,
     ) -> Result<LightmapImage> {
         let frame = surface_index
             .map(|surface_index| -> Result<SurfaceFrame> {
@@ -400,7 +414,7 @@ impl Model {
         frame: Option<SurfaceFrame>,
         ambient: AmbientLight,
         brightnesses: &HashMap<usize, u8>,
-        light_cache: &mut HashMap<usize, LightActor>,
+        light_cache: &mut LightLookup<'_>,
     ) -> Result<LightmapImage> {
         let lightmap = &self.light_maps[lightmap_index];
         let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
@@ -456,7 +470,7 @@ impl Model {
         lightmap_index: usize,
         dimensions: (usize, usize),
         brightnesses: &HashMap<usize, u8>,
-        light_cache: &mut HashMap<usize, LightActor>,
+        light_cache: &mut LightLookup<'_>,
         include_zero_brightness: bool,
     ) -> Result<Vec<(usize, LightActor, Vec<f32>)>> {
         let (width, height) = dimensions;
@@ -485,13 +499,7 @@ impl Model {
                 break;
             }
             if let ObjectReference::Export(export_index) = reference {
-                let mut light = if let Some(light) = light_cache.get(&export_index) {
-                    *light
-                } else {
-                    let light = decode_light(package, export_index)?;
-                    light_cache.insert(export_index, light);
-                    light
-                };
+                let mut light = light_cache.get(package, export_index)?;
                 if let Some(&brightness) = brightnesses.get(&export_index) {
                     light.brightness = brightness;
                 }
@@ -657,7 +665,7 @@ fn add_light(
     shadow: &[f32],
     light: LightActor,
 ) {
-    let radius = (f32::from(light.radius) + 1.0) * 25.0;
+    let radius = light.world_radius();
     let radius_squared = radius * radius;
     let color = hsb_to_rgb(light.hue, light.saturation, light.brightness);
     let spot_direction = spotlight_direction(light.rotation);
@@ -753,7 +761,10 @@ mod tests {
     fn zero_brightness_removes_the_authored_lightmap_contribution() {
         let mut light = LightActor {
             location: Vec3::new(25.0, 0.0, 0.0),
+            light_type: 1,
             brightness: 64,
+            saturation: 255,
+            radius: 64,
             ..Default::default()
         };
         let locations = [Vec3::ZERO];
@@ -772,12 +783,61 @@ mod tests {
     fn dark_light_subtracts_and_clamps_the_authored_contribution() {
         let light = LightActor {
             location: Vec3::new(25.0, 0.0, 0.0),
+            light_type: 1,
             brightness: 64,
+            saturation: 255,
+            radius: 64,
             dark: true,
             ..Default::default()
         };
         let mut pixels = [Vec3::splat(0.1)];
         add_light(&mut pixels, &[Vec3::ZERO], Vec3::X, &[1.0], light);
         assert_eq!(pixels[0], Vec3::ZERO);
+    }
+
+    #[test]
+    fn draw_scale_above_one_widens_the_world_light_radius() {
+        let light = LightActor {
+            radius: 6,
+            draw_scale: 15.0,
+            ..Default::default()
+        };
+        assert_eq!(light.world_radius(), 15.0 * 7.0 * 25.0);
+        let small = LightActor {
+            radius: 6,
+            draw_scale: 0.2,
+            ..Default::default()
+        };
+        assert_eq!(small.world_radius(), 7.0 * 25.0);
+
+        let near_far_light = LightActor {
+            location: Vec3::new(500.0, 0.0, 0.0),
+            light_type: 1,
+            brightness: 255,
+            saturation: 255,
+            radius: 6,
+            ..Default::default()
+        };
+        let mut unscaled = [Vec3::ZERO];
+        add_light(
+            &mut unscaled,
+            &[Vec3::ZERO],
+            Vec3::X,
+            &[1.0],
+            near_far_light,
+        );
+        assert_eq!(unscaled[0], Vec3::ZERO);
+        let mut scaled = [Vec3::ZERO];
+        add_light(
+            &mut scaled,
+            &[Vec3::ZERO],
+            Vec3::X,
+            &[1.0],
+            LightActor {
+                draw_scale: 15.0,
+                ..near_far_light
+            },
+        );
+        assert!(scaled[0].length_squared() > 0.0);
     }
 }

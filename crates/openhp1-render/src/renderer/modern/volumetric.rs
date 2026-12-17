@@ -723,6 +723,7 @@ mod tests {
             hue: 10,
             saturation: 20,
             radius: 7,
+            world_radius: 200.0,
             cone: 128,
             dark: false,
             volume_brightness: 64,

@@ -229,7 +229,7 @@ fn gpu_data(
                         light.location.x,
                         light.location.y,
                         light.location.z,
-                        (f32::from(light.radius) + 1.0) * 25.0,
+                        light.world_radius,
                     ],
                     direction_outer: [
                         light.direction.x,
@@ -283,6 +283,7 @@ mod tests {
                     hue: 10,
                     saturation: 20,
                     radius: 7,
+                    world_radius: 200.0,
                     cone: 128,
                     dark: true,
                     volume_brightness: 64,

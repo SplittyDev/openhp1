@@ -532,7 +532,7 @@ fn point_source(
         radius: if source_sprite {
             super::volume_radius(light, None)
         } else {
-            ((f32::from(light.radius) + 1.0) * 25.0).clamp(150.0, MAX_SCATTERING_RADIUS)
+            light.world_radius.clamp(150.0, MAX_SCATTERING_RADIUS)
         },
         fixture_emitter,
         source_sprite,
@@ -652,6 +652,7 @@ mod tests {
             hue: 0,
             saturation: 0,
             radius,
+            world_radius: (f32::from(radius) + 1.0) * 25.0,
             cone: 128,
             dark: false,
             volume_brightness: 0,

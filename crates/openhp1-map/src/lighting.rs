@@ -1,10 +1,12 @@
 mod lightmap;
 mod vertex;
 
+use std::collections::HashMap;
+
 use glam::Vec3;
 use openhp1_package::{ObjectReference, Package, PropertyKind};
 
-use crate::{Error, Level, Result, Rotator, decode::skip_object_stack};
+use crate::{Actor, ActorProperties, Error, Level, Result, Rotator, decode::skip_object_stack};
 
 pub use lightmap::{
     AuthoredLight, AuthoredLightmap, BrushLightmap, LightVisibility, LightmapImage, SurfaceFrame,
@@ -13,23 +15,32 @@ pub use vertex::{
     ActorVertexLighting, VertexLighting, bsp_sphere_leaves, bsp_zone_at, bsp_zone_at_checked,
 };
 
+/// The light properties of one actor named by a light map's light list.
+///
+/// A map stores only the properties that differ from the actor's class
+/// defaults, so callers that can resolve the class chain should build each
+/// light with [`LightActor::apply`] over the class defaults and pass it to the
+/// lighting functions. A light they do not supply is decoded from its map
+/// tags alone over [`LightActor::default`], whose zero values are `Actor`'s.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct LightActor {
-    location: Vec3,
-    rotation: Rotator,
-    light_type: u8,
-    effect: u8,
-    brightness: u8,
-    hue: u8,
-    saturation: u8,
-    radius: u8,
-    cone: u8,
-    dark: bool,
-    volume_brightness: u8,
-    volume_fog: u8,
-    volume_radius: u8,
-    corona: bool,
-    special_lit: bool,
+pub struct LightActor {
+    pub location: Vec3,
+    pub rotation: Rotator,
+    pub light_type: u8,
+    pub effect: u8,
+    pub brightness: u8,
+    pub hue: u8,
+    pub saturation: u8,
+    pub radius: u8,
+    pub radius_inner: u8,
+    pub cone: u8,
+    pub dark: bool,
+    pub volume_brightness: u8,
+    pub volume_fog: u8,
+    pub volume_radius: u8,
+    pub corona: bool,
+    pub special_lit: bool,
+    pub draw_scale: f32,
 }
 
 impl Default for LightActor {
@@ -37,20 +48,124 @@ impl Default for LightActor {
         Self {
             location: Vec3::ZERO,
             rotation: Rotator::default(),
-            light_type: 1,
+            light_type: 0,
             effect: 0,
-            brightness: 64,
+            brightness: 0,
             hue: 0,
-            saturation: 255,
-            radius: 64,
-            cone: 128,
+            saturation: 0,
+            radius: 0,
+            radius_inner: 0,
+            cone: 0,
             dark: false,
-            volume_brightness: 64,
+            volume_brightness: 0,
             volume_fog: 0,
             volume_radius: 0,
             corona: false,
             special_lit: false,
+            draw_scale: 1.0,
         }
+    }
+}
+
+impl LightActor {
+    /// Overrides every light property `properties` sets.
+    pub fn apply(&mut self, properties: &ActorProperties) {
+        let ActorProperties {
+            location,
+            rotation,
+            light_type,
+            light_effect,
+            light_brightness,
+            light_hue,
+            light_saturation,
+            light_radius,
+            light_radius_inner,
+            light_cone,
+            dark_light,
+            volume_brightness,
+            volume_fog,
+            volume_radius,
+            corona,
+            special_lit,
+            draw_scale,
+            ..
+        } = properties;
+        let set = |target: &mut u8, value: &Option<u8>| {
+            if let Some(value) = *value {
+                *target = value;
+            }
+        };
+        if let Some(location) = *location {
+            self.location = location;
+        }
+        if let Some(rotation) = *rotation {
+            self.rotation = rotation;
+        }
+        set(&mut self.light_type, light_type);
+        set(&mut self.effect, light_effect);
+        set(&mut self.brightness, light_brightness);
+        set(&mut self.hue, light_hue);
+        set(&mut self.saturation, light_saturation);
+        set(&mut self.radius, light_radius);
+        set(&mut self.radius_inner, light_radius_inner);
+        set(&mut self.cone, light_cone);
+        set(&mut self.volume_brightness, volume_brightness);
+        set(&mut self.volume_fog, volume_fog);
+        set(&mut self.volume_radius, volume_radius);
+        if let Some(dark) = *dark_light {
+            self.dark = dark;
+        }
+        if let Some(corona) = *corona {
+            self.corona = corona;
+        }
+        if let Some(special_lit) = *special_lit {
+            self.special_lit = special_lit;
+        }
+        if let Some(draw_scale) = *draw_scale {
+            self.draw_scale = draw_scale;
+        }
+    }
+
+    /// `AActor::WorldLightRadius`: `25 * (LightRadius + 1)` scaled by
+    /// `DrawScale` when it is at least one (HP2 `Engine.dll` `0x1031c6a0`,
+    /// HP1 `0x1031ba10`). `Render.dll` lights surfaces and actors within this
+    /// radius (HP2 `0x10b06516`).
+    pub fn world_radius(&self) -> f32 {
+        light_world_radius(self.radius, self.draw_scale)
+    }
+}
+
+/// `AActor::WorldLightRadius` for a light's `LightRadius` and `DrawScale`.
+pub fn light_world_radius(radius: u8, draw_scale: f32) -> f32 {
+    let scale = if draw_scale < 1.0 { 1.0 } else { draw_scale };
+    scale * (f32::from(radius) + 1.0) * 25.0
+}
+
+/// Light actors the caller resolved through their class chain, with lights it
+/// did not supply decoded once from their map tags.
+struct LightLookup<'a> {
+    resolved: &'a HashMap<usize, LightActor>,
+    decoded: HashMap<usize, LightActor>,
+}
+
+impl<'a> LightLookup<'a> {
+    fn new(resolved: &'a HashMap<usize, LightActor>) -> Self {
+        Self {
+            resolved,
+            decoded: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, package: &Package, export_index: usize) -> Result<LightActor> {
+        if let Some(light) = self.resolved.get(&export_index) {
+            return Ok(*light);
+        }
+        if let Some(light) = self.decoded.get(&export_index) {
+            return Ok(*light);
+        }
+        let light = decode_light(package, export_index)?;
+        self.decoded.insert(export_index, light);
+        Ok(light)
     }
 }
 
@@ -100,50 +215,9 @@ fn decode_level_ambient(package: &Package) -> Result<AmbientLight> {
 }
 
 fn decode_light(package: &Package, export_index: usize) -> Result<LightActor> {
-    let mut reader = package.export_reader(export_index)?;
-    skip_object_stack(package, export_index, &mut reader)?;
+    let actor = Actor::decode(package, export_index)?;
     let mut light = LightActor::default();
-    while let Some(property) = reader.next_property()? {
-        let name = reader.summary().name(property.name);
-        let struct_name = property
-            .struct_name
-            .map(|index| reader.summary().name(index));
-        let mut value = reader.property_reader(&property);
-        match (name, property.kind, struct_name) {
-            ("Location", PropertyKind::Struct, Some("Vector")) => {
-                light.location = Vec3::new(value.read_f32()?, value.read_f32()?, value.read_f32()?);
-            }
-            ("Rotation", PropertyKind::Struct, Some("Rotator")) => {
-                light.rotation = Rotator {
-                    pitch: value.read_i32()?,
-                    yaw: value.read_i32()?,
-                    roll: value.read_i32()?,
-                };
-            }
-            ("LightType", PropertyKind::Byte, _) => light.light_type = value.read_u8()?,
-            ("LightEffect", PropertyKind::Byte, _) => light.effect = value.read_u8()?,
-            ("LightBrightness", PropertyKind::Byte, _) => light.brightness = value.read_u8()?,
-            ("LightHue", PropertyKind::Byte, _) => light.hue = value.read_u8()?,
-            ("LightSaturation", PropertyKind::Byte, _) => light.saturation = value.read_u8()?,
-            ("LightRadius", PropertyKind::Byte, _) => light.radius = value.read_u8()?,
-            ("LightCone", PropertyKind::Byte, _) => light.cone = value.read_u8()?,
-            ("bDarkLight", PropertyKind::Bool, _) => {
-                light.dark = property.bool_value.unwrap_or(false);
-            }
-            ("VolumeBrightness", PropertyKind::Byte, _) => {
-                light.volume_brightness = value.read_u8()?;
-            }
-            ("VolumeFog", PropertyKind::Byte, _) => light.volume_fog = value.read_u8()?,
-            ("VolumeRadius", PropertyKind::Byte, _) => light.volume_radius = value.read_u8()?,
-            ("bCorona", PropertyKind::Bool, _) => {
-                light.corona = property.bool_value.unwrap_or(false);
-            }
-            ("bSpecialLit", PropertyKind::Bool, _) => {
-                light.special_lit = property.bool_value.unwrap_or(false);
-            }
-            _ => {}
-        }
-    }
+    light.apply(&actor.properties);
     Ok(light)
 }
 

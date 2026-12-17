@@ -8,8 +8,9 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use openhp1_map::{
-    Actor, ActorProperties, ActorVertexLighting, BrushPolys, BspNode, Level, Model, PolyFlags,
-    TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at, hsb_to_rgb,
+    Actor, ActorProperties, ActorVertexLighting, BrushPolys, BspNode, Level, LightActor, Model,
+    PolyFlags, TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at, hsb_to_rgb,
+    light_world_radius,
 };
 use openhp1_mesh::{Mesh, MeshAnimationSequence, SkeletalAnimation};
 use openhp1_package::{
@@ -85,6 +86,9 @@ struct ActorRenderContext {
     level_environment_map: Option<SceneObject>,
     zone_environment_maps: Vec<Option<SceneObject>>,
     vertex_lighting: VertexLighting,
+    /// Light actors of the map package resolved through their class chain,
+    /// keyed by export index.
+    lights: HashMap<usize, LightActor>,
     light_brightnesses: HashMap<usize, u8>,
     class_cache: HashMap<SceneObjectId, ClassState>,
     mesh_cache: HashMap<SceneObjectId, Option<Arc<Mesh>>>,
@@ -192,8 +196,17 @@ impl LoadedScene {
             BspCollision::from_model(&model).context("failed to build BSP collision model")?,
         );
         let mut mesh = model.triangulate().context("failed to triangulate BSP")?;
+        let mut class_cache = HashMap::<SceneObjectId, ClassState>::new();
+        let mut lights = HashMap::new();
+        resolve_model_lights(
+            &mut packages,
+            &package,
+            &model,
+            &mut class_cache,
+            &mut lights,
+        );
         let mut lightmaps = model
-            .lightmap_images(&package)
+            .lightmap_images(&package, &lights)
             .context("failed to reconstruct static lightmaps")?;
         let fake_backdrop_surfaces = model
             .surfaces
@@ -207,7 +220,6 @@ impl LoadedScene {
                 .sky_zone(&package)
                 .context("failed to decode the sky zone")?
         };
-        let mut class_cache = HashMap::<SceneObjectId, ClassState>::new();
         let (level_pan_speed, zone_pan_speeds) =
             load_zone_pan_speeds(&mut packages, &package, &level, &model, &mut class_cache);
         let (level_environment_map, zone_environment_maps) =
@@ -261,7 +273,7 @@ impl LoadedScene {
         let mut sprites = Vec::new();
         let mut coronas = Vec::new();
         let vertex_lighting = model
-            .vertex_lighting(&package)
+            .vertex_lighting(&package, &lights)
             .context("failed to decode actor vertex lighting")?;
         let mut actor_render = ActorRenderContext {
             packages,
@@ -270,6 +282,7 @@ impl LoadedScene {
             level_environment_map,
             zone_environment_maps,
             vertex_lighting,
+            lights,
             light_brightnesses: HashMap::new(),
             class_cache,
             mesh_cache: HashMap::new(),
@@ -318,7 +331,7 @@ impl LoadedScene {
             .collect::<HashMap<_, _>>();
         let realtime_lightmaps = actor_render
             .model
-            .authored_lightmaps(&package)
+            .authored_lightmaps(&package, &actor_render.lights)
             .context("failed to decode authored real-time lighting")?
             .into_iter()
             .chain(
@@ -349,6 +362,7 @@ impl LoadedScene {
                         hue: light.hue,
                         saturation: light.saturation,
                         radius: light.radius,
+                        world_radius: light.world_radius,
                         cone: light.cone,
                         dark: light.dark,
                         volume_brightness: light.volume_brightness,
@@ -3199,6 +3213,8 @@ struct ActorState {
     hidden: bool,
     unlit: bool,
     mesh_environment_map: bool,
+    /// Light properties resolved through the class chain.
+    light: LightActor,
 }
 
 #[derive(Clone)]
@@ -3243,7 +3259,7 @@ impl Default for ActorState {
             scale_glow: 1.0,
             sprite_proj_forward: 32.0,
             opacity: 1.0,
-            light_brightness: 64,
+            light_brightness: 0,
             light_type: 0,
             light_radius: 0,
             volume_radius: 0,
@@ -3252,11 +3268,12 @@ impl Default for ActorState {
             anim_rate: 0.0,
             texture_pan_speed: Vec2::ONE,
             light_hue: 0,
-            light_saturation: 255,
+            light_saturation: 0,
             corona: false,
             hidden: false,
             unlit: false,
             mesh_environment_map: false,
+            light: LightActor::default(),
         }
     }
 }
@@ -3268,6 +3285,7 @@ impl ActorState {
         source: &Arc<Package>,
         properties: &ActorProperties,
     ) -> Result<()> {
+        self.light.apply(properties);
         if let Some(location) = properties.location {
             self.location = location;
         }
@@ -3639,7 +3657,7 @@ fn append_scene_actor_corona(
 
 fn corona_dynamic_light_radii(state: &ActorState, is_light: bool) -> Option<(f32, f32)> {
     (is_light && state.light_type != 0 && state.light_radius != 0).then(|| {
-        let light = state.draw_scale.max(1.0) * (f32::from(state.light_radius) + 1.0) * 25.0;
+        let light = light_world_radius(state.light_radius, state.draw_scale);
         let volume = (f32::from(state.volume_radius) + 1.0) * 25.0;
         (light, light.max(volume))
     })
@@ -4055,9 +4073,12 @@ fn append_scene_actor_brush(
     };
     let ActorRenderContext {
         packages,
+        map,
         model: world_model,
         vertex_lighting,
+        lights,
         light_brightnesses,
+        class_cache,
         brush_cache,
         decoded_textures,
         images,
@@ -4105,9 +4126,16 @@ fn append_scene_actor_brush(
     // lights reaching its current leaf instead of the brush's baked light list
     // and shadow bits. That branch is not modelled, so such movers keep
     // vertex lighting.
+    let brush_lights = if Arc::ptr_eq(&brush_object.package, map) {
+        resolve_model_lights(packages, map, &brush_model, class_cache, lights);
+        &*lights
+    } else {
+        &HashMap::new()
+    };
     let brush_lighting = (!state.dynamic_light_mover).then_some(BrushLighting {
         package: &brush_object.package,
         model: &brush_model,
+        lights: brush_lights,
         brightnesses: light_brightnesses,
         lightmaps: brush_lightmaps,
     });
@@ -4239,6 +4267,7 @@ struct AppendedActorMesh {
 struct BrushLighting<'a> {
     package: &'a Arc<Package>,
     model: &'a Arc<Model>,
+    lights: &'a HashMap<usize, LightActor>,
     brightnesses: &'a HashMap<usize, u8>,
     lightmaps: &'a mut Vec<SceneBrushLightmap>,
 }
@@ -4400,6 +4429,7 @@ fn brush_polygon_lightmap(
         brush_index,
         frame,
         center,
+        lighting.lights,
         lighting.brightnesses,
     )?;
     let index = world.light_maps.len() + lighting.lightmaps.len();
@@ -5422,6 +5452,55 @@ fn actor_default_texture(
     let mut state = class_state(packages, &class, class_cache, 0).actor;
     state.apply(packages, map, &actor.properties)?;
     Ok(state.default_texture)
+}
+
+/// Resolves every light actor named by `model`'s light lists through its
+/// class chain. A light whose class chain cannot be resolved keeps the
+/// map-tag decoding of `openhp1_map`.
+fn resolve_model_lights(
+    packages: &mut PackageStore,
+    map: &Arc<Package>,
+    model: &Model,
+    class_cache: &mut HashMap<SceneObjectId, ClassState>,
+    lights: &mut HashMap<usize, LightActor>,
+) {
+    for reference in &model.lights {
+        let ObjectReference::Export(export_index) = *reference else {
+            continue;
+        };
+        if lights.contains_key(&export_index) {
+            continue;
+        }
+        match resolve_light_actor(packages, map, export_index, class_cache) {
+            Ok(light) => {
+                lights.insert(export_index, light);
+            }
+            Err(error) => {
+                warn!(export_index, %error, "could not resolve light actor class defaults");
+            }
+        }
+    }
+}
+
+fn resolve_light_actor(
+    packages: &mut PackageStore,
+    map: &Arc<Package>,
+    export_index: usize,
+    class_cache: &mut HashMap<SceneObjectId, ClassState>,
+) -> Result<LightActor> {
+    let actor = Actor::decode(map, export_index)?;
+    let export = map
+        .summary()
+        .exports
+        .get(export_index)
+        .context("light actor export is missing")?;
+    let class = packages
+        .resolve(map, export.class)?
+        .map(SceneObject::from)
+        .context("light actor class is missing")?;
+    let mut state = class_state(packages, &class, class_cache, 0).actor;
+    state.apply(packages, map, &actor.properties)?;
+    Ok(state.light)
 }
 
 fn decode_texture(
@@ -7656,7 +7735,7 @@ mod tests {
 
         let model = particle_collision_model();
         let collision = Arc::new(BspCollision::from_model(&model).unwrap());
-        let vertex_lighting = model.vertex_lighting(&map).unwrap();
+        let vertex_lighting = model.vertex_lighting(&map, &Default::default()).unwrap();
         super::LoadedScene {
             path: PathBuf::from("particle-test.unr"),
             levels: Vec::new(),
@@ -7776,6 +7855,7 @@ mod tests {
                 level_environment_map: None,
                 zone_environment_maps: Vec::new(),
                 vertex_lighting,
+                lights: Default::default(),
                 light_brightnesses: Default::default(),
                 class_cache: Default::default(),
                 mesh_cache: Default::default(),

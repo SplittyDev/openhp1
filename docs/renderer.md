@@ -17,6 +17,15 @@ on world BSP geometry.
    and lightmap coordinates.
 6. `openhp1-map` reconstructs Classic lightmap images and separately preserves
    zone ambient, light actors, and blurred one-bit shadow masks for Modern.
+   `openhp1-scene` first resolves every light actor named by a light list
+   through its class chain, because a map stores only the properties that
+   differ from class defaults: a `SpecialLit` inherits saturation 175 and
+   `bSpecialLit`, and a `Spotlight` inherits `LightEffect` 12 and its cone.
+   Lights are evaluated within `AActor::WorldLightRadius`, `25 *
+   (LightRadius + 1)` scaled by `DrawScale` when it is at least one (HP2
+   `Engine.dll` `0x1031c6a0`, HP1 `0x1031ba10`), which `Render.dll` stores
+   as the light's radius when it sets up a light (HP2 `0x10b06516`, HP1
+   `0x10b06956`).
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.
 8. `openhp1-scene` resolves actor defaults and instance properties, retains

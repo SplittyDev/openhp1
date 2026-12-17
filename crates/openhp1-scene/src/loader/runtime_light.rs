@@ -34,6 +34,7 @@ impl LoadedScene {
         let lightmaps = self.actor_render.model.relight_lightmaps(
             &self.actor_render.map,
             light_export,
+            &self.actor_render.lights,
             &self.actor_render.light_brightnesses,
         )?;
         let mut lightmaps_changed = false;
@@ -68,6 +69,7 @@ impl LoadedScene {
                     lightmap.lightmap,
                     lightmap.frame,
                     lightmap.center,
+                    &self.actor_render.lights,
                     &self.actor_render.light_brightnesses,
                 )?
                 .image;

@@ -41,6 +41,13 @@ pub struct ActorProperties {
     pub light_brightness: Option<u8>,
     pub light_type: Option<u8>,
     pub light_radius: Option<u8>,
+    pub light_radius_inner: Option<u8>,
+    pub light_effect: Option<u8>,
+    pub light_cone: Option<u8>,
+    pub dark_light: Option<bool>,
+    pub special_lit: Option<bool>,
+    pub volume_brightness: Option<u8>,
+    pub volume_fog: Option<u8>,
     pub volume_radius: Option<u8>,
     pub anim_sequence: Option<String>,
     pub anim_frame: Option<f32>,
@@ -173,6 +180,27 @@ impl ActorProperties {
                 }
                 ("LightRadius", PropertyKind::Byte, _) => {
                     properties.light_radius = Some(value.read_u8()?);
+                }
+                ("LightRadiusInner", PropertyKind::Byte, _) => {
+                    properties.light_radius_inner = Some(value.read_u8()?);
+                }
+                ("LightEffect", PropertyKind::Byte, _) => {
+                    properties.light_effect = Some(value.read_u8()?);
+                }
+                ("LightCone", PropertyKind::Byte, _) => {
+                    properties.light_cone = Some(value.read_u8()?);
+                }
+                ("bDarkLight", PropertyKind::Bool, _) => {
+                    properties.dark_light = property.bool_value;
+                }
+                ("bSpecialLit", PropertyKind::Bool, _) => {
+                    properties.special_lit = property.bool_value;
+                }
+                ("VolumeBrightness", PropertyKind::Byte, _) => {
+                    properties.volume_brightness = Some(value.read_u8()?);
+                }
+                ("VolumeFog", PropertyKind::Byte, _) => {
+                    properties.volume_fog = Some(value.read_u8()?);
                 }
                 ("VolumeRadius", PropertyKind::Byte, _) => {
                     properties.volume_radius = Some(value.read_u8()?);

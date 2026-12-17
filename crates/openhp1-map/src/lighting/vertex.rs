@@ -1,11 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use glam::Vec3;
 use openhp1_package::{ObjectReference, Package};
 
 use crate::{Model, Result};
 
-use super::{decode_ambient, decode_level_ambient, decode_light, hsb_to_rgb};
+use super::{LightActor, LightLookup, decode_ambient, decode_level_ambient, hsb_to_rgb};
 
 #[derive(Clone, Copy, Debug)]
 struct VertexLight {
@@ -55,7 +55,11 @@ impl ActorVertexLighting {
 }
 
 impl Model {
-    pub fn vertex_lighting(&self, package: &Package) -> Result<VertexLighting> {
+    pub fn vertex_lighting(
+        &self,
+        package: &Package,
+        lights: &HashMap<usize, LightActor>,
+    ) -> Result<VertexLighting> {
         let level_ambient = decode_level_ambient(package)?;
         let level_ambient = hsb_to_rgb(
             level_ambient.hue,
@@ -74,6 +78,7 @@ impl Model {
         }
 
         let mut seen = HashSet::new();
+        let mut lookup = LightLookup::new(lights);
         let mut lights = Vec::new();
         for reference in &self.lights {
             let ObjectReference::Export(export_index) = *reference else {
@@ -82,7 +87,7 @@ impl Model {
             if !seen.insert(export_index) {
                 continue;
             }
-            let light = decode_light(package, export_index)?;
+            let light = lookup.get(package, export_index)?;
             if light.light_type == 0 || light.corona || light.special_lit {
                 continue;
             }
@@ -92,7 +97,7 @@ impl Model {
                 color: hsb_to_rgb(light.hue, light.saturation, light.brightness),
                 hue: light.hue,
                 saturation: light.saturation,
-                radius: (f32::from(light.radius) + 1.0) * 25.0,
+                radius: light.world_radius(),
                 effect: light.effect,
                 dark: light.dark,
             });
