@@ -58,6 +58,12 @@ on world BSP geometry.
    only the changed spans to the GPU vertex buffer. `openhp1-scene` poses
    animated actors in parallel and writes their vertices back in animation
    order, so results match a sequential pass.
+   Destroyed or rebuilt runtime actors and particle systems return their
+   scene block to a free list, and a later block of the same shape reuses
+   it, so the scene mesh keeps its size. When the scene does grow, the
+   renderer rebuilds its geometry but keeps its textures, scene pipelines
+   and layouts. A changed actor material binding rebuilds only the
+   material bind groups, unless the scene has mirrors.
 11. `openhp1-viewer` presents an offscreen `Rgba8Unorm` target inside egui and
     exposes searchable actor state and diagnostics.
 12. `openhp1-shell` renders the scene and its UI into the selected internal

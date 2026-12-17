@@ -1173,6 +1173,27 @@ impl Renderer {
     }
 
     pub fn update_scene(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
+        self.update_scene_inner(None, queue, scene)
+    }
+
+    /// Like [`Self::update_scene`], but also follows changed actor material
+    /// bindings, such as a runtime skin swap, by rebuilding only the material
+    /// bind groups instead of asking for a full rebuild.
+    pub fn update_scene_with_device(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+    ) -> bool {
+        self.update_scene_inner(Some(device), queue, scene)
+    }
+
+    fn update_scene_inner(
+        &mut self,
+        device: Option<&wgpu::Device>,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+    ) -> bool {
         if scene.textures.len() + 1 != self.textures.len()
             || self.coronas.is_some() != !scene.coronas.is_empty()
             || !self.update_vertices(queue, scene)
@@ -1184,7 +1205,24 @@ impl Renderer {
             self.textures.len() - 1,
             self.settings.detail_textures,
         );
-        if bindings != self.material_bindings || !self.submission.refresh(scene, surface_bindings) {
+        if bindings != self.material_bindings {
+            // Mirror batches keep binding indices from construction.
+            let Some(device) = device.filter(|_| self.mirrors.is_empty()) else {
+                return false;
+            };
+            self.material_bind_groups = build_material_bind_groups(
+                device,
+                &self.texture_layout,
+                &self.texture_samplers,
+                &self.textures,
+                self.textures.len() - 1,
+                &self.lightmap_view,
+                &self.lightmap_sampler,
+                &bindings,
+            );
+            self.material_bindings = bindings;
+        }
+        if !self.submission.refresh(scene, surface_bindings) {
             return false;
         }
         for portal in &mut self.warp_portals {

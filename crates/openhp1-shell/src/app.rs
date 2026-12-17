@@ -2156,7 +2156,9 @@ impl Graphics {
     fn update_vertices(&mut self) {
         self.vertices_dirty = false;
         let changed_lightmaps = self.scene.take_changed_lightmaps();
-        let scene_updated = self.renderer.update_scene(&self.queue, &self.scene.render);
+        let scene_updated =
+            self.renderer
+                .update_scene_with_device(&self.device, &self.queue, &self.scene.render);
         let lightmaps_updated = scene_updated
             && self.renderer.update_lightmaps(
                 &self.queue,
