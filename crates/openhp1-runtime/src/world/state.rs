@@ -245,13 +245,23 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
     ) -> DispatchResult<Option<ResolvedObject>> {
+        let id = object_id(&class.package, class.export_index);
+        if let Some(base) = self.base_classes.get(&id).cloned() {
+            return base.map(|base| self.resolved_object(&base)).transpose();
+        }
         let metadata = self.script(class)?;
         if !matches!(metadata.metadata, ScriptMetadata::Class(_)) {
             return Err(DispatchError::InvalidClass {
                 export_index: class.export_index,
             });
         }
-        Ok(self.packages.resolve(&class.package, metadata.base_field)?)
+        let base = self.packages.resolve(&class.package, metadata.base_field)?;
+        self.base_classes.insert(
+            id,
+            base.as_ref()
+                .map(|base| object_id(&base.package, base.export_index)),
+        );
+        Ok(base)
     }
 
     pub(super) fn find_actor_function(

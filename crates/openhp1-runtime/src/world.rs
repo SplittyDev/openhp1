@@ -236,6 +236,9 @@ pub struct ScriptRuntime {
     scripts: HashMap<ObjectId, Arc<ScriptExport>>,
     function_lookups: HashMap<FunctionLookup, Option<ObjectId>>,
     state_lookups: HashMap<StateLookup, Option<ObjectId>>,
+    /// Each class's resolved `SuperField`; class hierarchies never change
+    /// once packages load.
+    base_classes: HashMap<ObjectId, Option<ObjectId>>,
     instances: HashMap<usize, InstanceState>,
     object_instances: HashMap<ObjectId, (ObjectId, InstanceState)>,
     /// Classes of the non-Actor objects script constructed with `new`, by

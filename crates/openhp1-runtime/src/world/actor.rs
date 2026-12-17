@@ -31,6 +31,7 @@ impl ScriptRuntime {
             scripts: HashMap::default(),
             function_lookups: HashMap::default(),
             state_lookups: HashMap::default(),
+            base_classes: HashMap::default(),
             instances: HashMap::default(),
             object_instances: HashMap::default(),
             script_objects: HashMap::default(),
