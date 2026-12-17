@@ -271,7 +271,13 @@ pub struct ScriptRuntime {
     class_defaults: HashMap<ObjectId, InstanceState>,
     class_relations: HashMap<(ObjectId, ObjectId), bool>,
     fields: HashMap<(ObjectId, String), Option<ObjectId>>,
+    /// Reused lowercase key for `fields` lookups, so cache hits allocate
+    /// nothing.
+    field_key_scratch: String,
     resolved_references: HashMap<(Arc<str>, i32), Option<ObjectId>>,
+    /// Loaded packages by `ObjectId` source path, so resolving an object
+    /// skips the package store's file-stem lookup.
+    packages_by_source: HashMap<Arc<str>, Arc<Package>>,
     zero_values: HashMap<ObjectId, Option<Value>>,
     frame_arguments: HashMap<ObjectId, ArgumentBindings>,
     /// Last handle returned by HP2's `PlayMusic` native.
@@ -368,10 +374,23 @@ impl ScriptRuntime {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct ObjectId {
     package: Arc<str>,
     export_index: usize,
+}
+
+/// Hashes the package path's length and final bytes instead of the whole
+/// path. Paths differ in their file names, so this stays well distributed,
+/// and equality still compares the full path. `ObjectId` keys sit on every
+/// runtime lookup, where hashing the full path was a measurable cost.
+impl std::hash::Hash for ObjectId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let bytes = self.package.as_bytes();
+        state.write_usize(bytes.len());
+        state.write(&bytes[bytes.len().saturating_sub(24)..]);
+        state.write_usize(self.export_index);
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

@@ -1058,12 +1058,15 @@ impl ScriptRuntime {
         name: &str,
         mut depth: usize,
     ) -> DispatchResult<Option<ObjectId>> {
-        let key = (
-            object_id(&class.package, class.export_index),
-            name.to_ascii_lowercase(),
-        );
+        let mut lowered = std::mem::take(&mut self.field_key_scratch);
+        lowered.clear();
+        lowered.push_str(name);
+        lowered.make_ascii_lowercase();
+        let key = (object_id(&class.package, class.export_index), lowered);
         if let Some(field) = self.fields.get(&key) {
-            return Ok(field.clone());
+            let field = field.clone();
+            self.field_key_scratch = key.1;
+            return Ok(field);
         }
         let mut current = ResolvedObject {
             package: Arc::clone(&class.package),
@@ -1241,10 +1244,19 @@ impl ScriptRuntime {
     }
 
     pub(super) fn resolved_object(&mut self, object: &ObjectId) -> DispatchResult<ResolvedObject> {
+        let package = match self.packages_by_source.get(&object.package) {
+            Some(package) => Arc::clone(package),
+            None => {
+                let package = self
+                    .packages
+                    .load_path(Path::new(object.package.as_ref()))?;
+                self.packages_by_source
+                    .insert(Arc::clone(&object.package), Arc::clone(&package));
+                package
+            }
+        };
         Ok(ResolvedObject {
-            package: self
-                .packages
-                .load_path(Path::new(object.package.as_ref()))?,
+            package,
             export_index: object.export_index,
         })
     }
