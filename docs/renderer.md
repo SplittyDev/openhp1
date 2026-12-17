@@ -510,7 +510,12 @@ matters for sky-box cube faces.
 
 Base textures use every authored mip with linear min/mag filtering, point mip
 selection, and the shipped D3D `-0.5` LOD bias; `bNoSmooth` changes only
-min/mag to point. The renderer does not cull by zones. Visible
+min/mag to point. The renderer does not cull by zones. The main pass
+skips actors whose current vertex bounds lie wholly outside the view
+frustum, with a one-unit margin, so it never drops a covered pixel. The
+original decides actor visibility through `OccludeBsp`, which is not
+modelled yet. Sky, portal, mirror and reflection passes draw every
+actor. Visible
 vertex- and skeletal-mesh actors are decoded, lit, rendered, and can play
 serialized or runtime-selected animation sequences. Their transforms use
 HP1's upward-positive pitch, so their visual forward axis matches runtime
