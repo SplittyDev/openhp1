@@ -141,6 +141,20 @@ and `bSpaceReleased`, and the shell's `bInHubFlow`) go to the script console
 once it exists, and to the host console's fields before that; those fields
 are copied onto the script console when it is built.
 
+### Pausing
+
+`GameInfo.SetPause` (HP2 `Engine.u`) pauses a standalone game by setting
+`LevelInfo.Pauser` to the player's `PlayerReplicationInfo.PlayerName`, and
+clears it to unpause; HP2's `HPConsole.LaunchUWindow` and `CloseUWindow` call it
+around every menu. `ULevel::Tick` (HP2 `Engine.dll` `0x103c4480`) first
+advances `TimeSeconds`, even while paused (`0x103c47ac`), then tests `Pauser`
+(`0x103c48f2`). A paused level does not tick actors, so their states, timers,
+physics, and animation stop and newly spawned actors wait. Only the player pawn
+with a viewport reads its input and runs `PlayerTick`, and actors with
+`bAlwaysTick` tick normally (`0x103c4920`-`0x103c4a7b`). The console and the
+viewport flash keep running, since the engine ticks them outside the level.
+`ScriptRuntime::tick` follows the same split.
+
 ### Objects that outlive a level
 
 `UGameEngine::LoadMap` replaces only the level: objects constructed with `new`

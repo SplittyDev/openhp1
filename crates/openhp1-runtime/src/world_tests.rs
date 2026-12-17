@@ -123,10 +123,17 @@ fn synthetic_runtime_package() -> Vec<u8> {
 /// Records that a synthetic class declares none of the actor references that
 /// `AActor::Tick` follows before ticking the actor itself.
 fn seed_without_tick_dependencies(runtime: &mut ScriptRuntime, class: &ObjectId) {
-    for name in ["owner", "tickparent", "tickparent2", "bqueuedtosavegame"] {
+    for name in [
+        "owner",
+        "tickparent",
+        "tickparent2",
+        "bqueuedtosavegame",
+        "pauser",
+    ] {
         runtime
             .fields
-            .insert((class.clone(), name.to_owned()), None);
+            .entry((class.clone(), name.to_owned()))
+            .or_insert(None);
     }
 }
 
@@ -4403,9 +4410,11 @@ fn actors_tick_after_their_tick_parents_and_owner() {
             Some(field.clone()),
         );
     }
-    runtime
-        .fields
-        .insert((class_id.clone(), "lifespan".to_owned()), None);
+    for name in ["lifespan", "pauser"] {
+        runtime
+            .fields
+            .insert((class_id.clone(), name.to_owned()), None);
+    }
 
     let level = 0;
     runtime.actor_classes.insert(level, class_id.clone());
@@ -4570,6 +4579,223 @@ fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
         instance.get(&fields["Rotation"]),
         Some(&StoredValue::Value(Value::Rotator(rotation)))
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn paused_level_holds_actors_without_always_tick_but_advances_time() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-paused-level-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, class.export_index);
+    let timer_function = object_id(&package, 1);
+    runtime
+        .class_defaults
+        .insert(class_id.clone(), InstanceState::default());
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    let fields = [
+        "TimeSeconds",
+        "TimeDilation",
+        "Physics",
+        "LifeSpan",
+        "bStatic",
+        "bNoDelete",
+        "bDeleteMe",
+        "Base",
+        "Pauser",
+        "bAlwaysTick",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| (name, runtime_actor_id(100 + index)))
+    .collect::<HashMap<_, _>>();
+    for (name, field) in &fields {
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            (name != &"LifeSpan").then_some(field.clone()),
+        );
+    }
+
+    let level = 0;
+    let actor = 1;
+    let actor_object = runtime_actor_id(1_000);
+    seed_without_tick_dependencies(&mut runtime, &class_id);
+    runtime.actor_classes.insert(level, class_id.clone());
+    runtime.actor_classes.insert(actor, class_id.clone());
+    runtime.actor_objects.insert(actor, actor_object.clone());
+    runtime.object_actors.insert(actor_object, actor);
+    runtime.level_info = Some(level);
+    runtime.instances.insert(
+        level,
+        [
+            (
+                fields["TimeSeconds"].clone(),
+                StoredValue::Value(Value::Float(0.0)),
+            ),
+            (
+                fields["TimeDilation"].clone(),
+                StoredValue::Value(Value::Float(1.0)),
+            ),
+            (
+                fields["Physics"].clone(),
+                StoredValue::Value(Value::Byte(0)),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    runtime.instances.insert(
+        actor,
+        [
+            (
+                fields["Physics"].clone(),
+                StoredValue::Value(Value::Byte(0)),
+            ),
+            (
+                fields["bStatic"].clone(),
+                StoredValue::Value(Value::Bool(false)),
+            ),
+            (
+                fields["bNoDelete"].clone(),
+                StoredValue::Value(Value::Bool(false)),
+            ),
+            (
+                fields["bDeleteMe"].clone(),
+                StoredValue::Value(Value::Bool(false)),
+            ),
+            (fields["Base"].clone(), StoredValue::Object(None)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let function = |bytes: Vec<u8>| {
+        Arc::new(ScriptExport {
+            export_index: 1,
+            class_name: "Function".to_owned(),
+            base_field: ObjectReference::None,
+            next_field: ObjectReference::None,
+            script_text: ObjectReference::None,
+            children: ObjectReference::None,
+            friendly_name: 1,
+            line: 0,
+            text_position: 0,
+            bytecode: Bytecode {
+                version: 76,
+                raw_len: bytes.len(),
+                bytes,
+                tokens: Vec::new(),
+            },
+            metadata: ScriptMetadata::Function(FunctionMetadata {
+                parameter_size: None,
+                native_index: 0,
+                parameter_count: None,
+                operator_precedence: 0,
+                return_value_offset: None,
+                flags: 0,
+                replication_offset: None,
+            }),
+        })
+    };
+    runtime
+        .scripts
+        .insert(timer_function.clone(), function(vec![0x04, 0x0b]));
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "Timer", 0),
+        Some(timer_function.clone()),
+    );
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "Destroyed", 0),
+        None,
+    );
+
+    let set_timer = |runtime: &mut ScriptRuntime, rate: f32, looping: bool| {
+        let mut bytes = vec![0x04, 0x61, 0x18, 0x1e];
+        bytes.extend(rate.to_le_bytes());
+        bytes.extend([if looping { 0x27 } else { 0x28 }, 0x16]);
+        let bytecode = Bytecode {
+            version: 76,
+            raw_len: bytes.len(),
+            bytes,
+            tokens: Vec::new(),
+        };
+        let mut frame = Frame::new(&bytecode);
+        let mut instance = InstanceState::default();
+        frame
+            .execute(|call, arguments| {
+                let FunctionCall::Native(index) = call else {
+                    unreachable!()
+                };
+                assert_eq!(index, SET_TIMER);
+                runtime.native(
+                    actor,
+                    &class,
+                    &package,
+                    index,
+                    arguments,
+                    &mut instance,
+                    &mut Vec::new(),
+                    0,
+                )
+            })
+            .unwrap();
+    };
+
+    set_timer(&mut runtime, 0.1, true);
+    let set = |runtime: &mut ScriptRuntime, actor: usize, field: &str, value: Value| {
+        runtime
+            .instances
+            .get_mut(&actor)
+            .unwrap()
+            .insert(fields[field].clone(), StoredValue::Value(value));
+    };
+    set(
+        &mut runtime,
+        level,
+        "Pauser",
+        Value::String("Player".to_owned()),
+    );
+    for ticking in [level, actor] {
+        set(&mut runtime, ticking, "bAlwaysTick", Value::Bool(false));
+    }
+    assert!(runtime.level_paused().unwrap());
+    assert_eq!(runtime.tick(0.35).unwrap(), []);
+    assert_eq!(runtime.timer_callbacks(), 0, "a paused level holds timers");
+    assert_eq!(
+        runtime.instances[&level].get(&fields["TimeSeconds"]),
+        Some(&StoredValue::Value(Value::Float(0.35))),
+        "HP2 advances TimeSeconds before testing Pauser"
+    );
+
+    set(&mut runtime, actor, "bAlwaysTick", Value::Bool(true));
+    assert_eq!(runtime.tick(0.1).unwrap(), []);
+    assert_eq!(
+        runtime.timer_callbacks(),
+        1,
+        "bAlwaysTick actors tick while paused"
+    );
+
+    set(&mut runtime, actor, "bAlwaysTick", Value::Bool(false));
+    set(&mut runtime, level, "Pauser", Value::String(String::new()));
+    assert!(!runtime.level_paused().unwrap());
+    assert_eq!(runtime.tick(0.1).unwrap(), []);
+    assert_eq!(runtime.timer_callbacks(), 2);
     fs::remove_dir_all(root).unwrap();
 }
 

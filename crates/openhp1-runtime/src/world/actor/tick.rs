@@ -23,29 +23,106 @@ impl ScriptRuntime {
         self.tick_level_time(delta_time)?;
         let mut actions = Vec::new();
         self.tick_script_console(delta_time, &mut actions)?;
-        self.tick_animation_properties(delta_time, &mut actions);
+        if self.level_paused()? {
+            self.tick_paused_level(delta_time, &mut actions)?;
+        } else {
+            self.tick_animation_properties(delta_time, &mut actions, false);
+            let mut actors = self.actor_classes.keys().copied().collect::<Vec<_>>();
+            actors.sort_unstable();
+            let mut pending = actors.iter().copied().collect::<HashSet<_>>();
+            let mut player_ticked = false;
+            for actor in actors {
+                self.tick_actor_after_parents(
+                    actor,
+                    &mut pending,
+                    &mut player_ticked,
+                    delta_time,
+                    &mut actions,
+                )?;
+            }
+            if self.player_actor.is_some() && !player_ticked {
+                self.tick_player_events(delta_time, &mut actions)?;
+            }
+            // Actors spawned during this tick were not in the stable actor snapshot above.
+            self.tick_physics(delta_time, &mut actions)?;
+        }
+        if self.player_actor.is_some() {
+            actions.extend(self.dispatch_player_event("ViewFlash", &[Value::Float(delta_time)])?);
+        }
+        Ok(actions)
+    }
+
+    /// Whether `LevelInfo.Pauser` names someone, which `GameInfo.SetPause`
+    /// sets while a menu is open.
+    pub fn level_paused(&mut self) -> DispatchResult<bool> {
+        let level = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
+        let class = self
+            .actor_classes
+            .get(&level)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor: level })?;
+        let class = self.resolved_object(&class)?;
+        let instance = self
+            .instances
+            .get(&level)
+            .cloned()
+            .ok_or(DispatchError::ActiveActorContext { actor: level })?;
+        Ok(match self.instance_property(&class, &instance, "Pauser")? {
+            Some(StoredValue::Value(Value::String(pauser))) => !pauser.is_empty(),
+            _ => false,
+        })
+    }
+
+    /// The paused branch of `ULevel::Tick` (HP2 `Engine.dll`
+    /// `0x103c48f2`-`0x103c4a7b`): the viewport's player pawn reads its input
+    /// and runs `PlayerTick` and only actors with `bAlwaysTick` tick;
+    /// everything else, newly spawned actors included, waits.
+    /// `LevelInfo.TimeSeconds` has already advanced, since HP2 updates it
+    /// before testing `Pauser` (`0x103c47ac`).
+    fn tick_paused_level(
+        &mut self,
+        delta_time: f32,
+        actions: &mut Vec<ActorAction>,
+    ) -> DispatchResult<()> {
+        self.tick_animation_properties(delta_time, actions, true);
         let mut actors = self.actor_classes.keys().copied().collect::<Vec<_>>();
         actors.sort_unstable();
         let mut pending = actors.iter().copied().collect::<HashSet<_>>();
         let mut player_ticked = false;
         for actor in actors {
-            self.tick_actor_after_parents(
-                actor,
-                &mut pending,
-                &mut player_ticked,
-                delta_time,
-                &mut actions,
-            )?;
+            if self.destroyed.contains(&actor) {
+                continue;
+            }
+            if self.player_actor == Some(actor) {
+                if !player_ticked {
+                    self.tick_player_events(delta_time, actions)?;
+                    player_ticked = true;
+                }
+            } else if self.actor_always_ticks(actor)? {
+                self.tick_actor_after_parents(
+                    actor,
+                    &mut pending,
+                    &mut player_ticked,
+                    delta_time,
+                    actions,
+                )?;
+            }
         }
-        if self.player_actor.is_some() && !player_ticked {
-            self.tick_player_events(delta_time, &mut actions)?;
-        }
-        // Actors spawned during this tick were not in the stable actor snapshot above.
-        self.tick_physics(delta_time, &mut actions)?;
-        if self.player_actor.is_some() {
-            actions.extend(self.dispatch_player_event("ViewFlash", &[Value::Float(delta_time)])?);
-        }
-        Ok(actions)
+        Ok(())
+    }
+
+    fn actor_always_ticks(&mut self, actor: usize) -> DispatchResult<bool> {
+        let Some(class) = self.actor_classes.get(&actor).cloned() else {
+            return Ok(false);
+        };
+        let class = self.resolved_object(&class)?;
+        let Some(instance) = self.instances.get(&actor).cloned() else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            self.instance_property(&class, &instance, "bAlwaysTick")?,
+            Some(StoredValue::Value(Value::Bool(true)))
+        ))
     }
 
     /// Ticks `actor` once this frame, after the actors it depends on.
@@ -641,11 +718,20 @@ impl ScriptRuntime {
         result
     }
 
-    fn tick_animation_properties(&mut self, delta_time: f32, actions: &mut Vec<ActorAction>) {
+    /// Advances actor animation, which `AActor::Tick` does; a paused level
+    /// animates only actors with `bAlwaysTick`.
+    fn tick_animation_properties(
+        &mut self,
+        delta_time: f32,
+        actions: &mut Vec<ActorAction>,
+        paused: bool,
+    ) {
         let mut actors = self.animating.iter().copied().collect::<Vec<_>>();
         actors.sort_unstable();
         for actor in actors {
-            if self.destroyed.contains(&actor) {
+            if self.destroyed.contains(&actor)
+                || (paused && !matches!(self.actor_always_ticks(actor), Ok(true)))
+            {
                 continue;
             }
             let Some(class_id) = self.actor_classes.get(&actor).cloned() else {
