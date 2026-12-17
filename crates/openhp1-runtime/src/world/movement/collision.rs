@@ -144,12 +144,31 @@ pub(super) fn collision_actor_world_extents(actor: &CollisionActor) -> Vec3 {
     }
 }
 
-pub(super) fn collision_actor_sweep_extents(actor: &CollisionActor) -> Vec3 {
-    let extents = collision_actor_world_extents(actor);
-    if actor.brush.is_some() {
-        (extents - Vec3::splat(MOVING_BRUSH_EXTENT_SHRINK)).max(Vec3::ZERO)
-    } else {
-        extents
+/// The center and extents `ULevel::MoveActor` sweeps an actor with.
+///
+/// Retail asks the actor's primitive for its collision bounding box
+/// (`0x103aa719..0x103aa741` in HP1 `Engine.dll`), takes its center and
+/// half-size, and shrinks a moving brush's half-size by 0.51 on every axis
+/// (`0x103aa80c..0x103aa830`). A brush's primitive is its `UModel`, whose box
+/// is the model's own transformed `BoundingBox`, not the collision cylinder.
+pub(super) fn collision_actor_sweep_box(actor: &CollisionActor) -> (Vec3, Vec3) {
+    match &actor.brush {
+        Some(brush) => {
+            let (center, extents) = brush.collision_bounding_box(
+                actor.location,
+                actor.rotation,
+                actor.pre_pivot,
+                actor.main_scale,
+            );
+            (
+                center,
+                (extents - Vec3::splat(MOVING_BRUSH_EXTENT_SHRINK)).max(Vec3::ZERO),
+            )
+        }
+        None => (
+            collision_actor_center(actor),
+            collision_actor_world_extents(actor),
+        ),
     }
 }
 
@@ -184,8 +203,7 @@ pub(super) fn sweep_collision_actors(
     other: &CollisionActor,
     delta: Vec3,
 ) -> Option<CollisionSweep> {
-    let current_location = collision_actor_center(current);
-    let current_extents = collision_actor_sweep_extents(current);
+    let (current_location, current_extents) = collision_actor_sweep_box(current);
     if let Some(brush) = &other.brush {
         let hit = if current.brush.is_some()
             || current.collide_type == COLLIDE_BOX
@@ -229,7 +247,8 @@ pub(super) fn sweep_collision_actors(
             other.rotation,
         )
         .map(actor_collision_sweep)
-    } else if current.collide_type == COLLIDE_BOX
+    } else if current.brush.is_some()
+        || current.collide_type == COLLIDE_BOX
         || current.collide_type == COLLIDE_SHAPE && current.shape_bounds.is_some()
     {
         sweep_box(
@@ -570,5 +589,29 @@ mod tests {
             Some(Vec3::new(0.0, 3.0, 0.0))
         );
         assert_eq!(smooth_remaining_delta(Vec3::X, -Vec3::X, 1.0), None);
+    }
+
+    #[test]
+    fn a_moving_brush_sweeps_its_model_box_instead_of_its_collision_cylinder() {
+        // A thin ±10 brush whose authored collision cylinder is far larger,
+        // like Adv1Willow's rising stair slabs.
+        let mut mover = collision_actor(1, Vec3::ZERO, false);
+        mover.radius = 128.0;
+        mover.height = 128.0;
+        mover.brush = Some(crate::world::tests::solid_box_collision());
+        assert_eq!(
+            collision_actor_sweep_box(&mover),
+            (Vec3::ZERO, Vec3::splat(9.49)),
+            "UBoxPrim::GetCollisionBoundingBox less the 0.51 moving-brush shrink"
+        );
+        let beside = collision_actor(2, Vec3::new(60.0, 0.0, 25.0), true);
+        assert!(
+            sweep_collision_actors(&mover, &beside, Vec3::new(0.0, 0.0, 20.0)).is_none(),
+            "a pawn beside the brush's real box is outside the sweep"
+        );
+        let above = collision_actor(3, Vec3::new(0.0, 0.0, 25.0), true);
+        let hit = sweep_collision_actors(&mover, &above, Vec3::new(0.0, 0.0, 20.0))
+            .expect("a pawn over the brush stops it");
+        assert_eq!(hit.normal, Vec3::NEG_Z);
     }
 }

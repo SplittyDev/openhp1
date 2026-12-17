@@ -213,9 +213,15 @@ hit rather than after every partial or successful gravity displacement.
 
 Confirmed `MoveActor` and model-trace geometry:
 
-- `0x103aa719..0x103aa741` obtains the moving actor's primitive collision box;
-  `UPrimitive::GetCollisionBoundingBox` at `0x103fa2f0..0x103fa3d0` derives it
-  from actor location and collision dimensions.
+- `0x103aa719..0x103aa741` obtains the moving actor's primitive collision box
+  through the primitive's vtable slot `0x60`. For a moving brush the primitive
+  is its `UModel`, whose slot is `UBoxPrim::GetCollisionBoundingBox`
+  (`0x103fe7a0`), not `UPrimitive::GetCollisionBoundingBox` (`0x103fa2f0`):
+  with the `true` argument `MoveActor` passes, it transforms the model's
+  serialized `BoundingBox` by the owner's `ToWorld` coordinates. An earlier
+  revision of this note credited the cylinder-based `UPrimitive` version; the
+  GridMover results below are unchanged because that cube's brush bounds and
+  collision dimensions coincide.
 - `0x103aa80c..0x103aa830` reduces each moving-brush extent by the exact float
   constant 0.51 before the world trace.
 - `0x103aa666..0x103aa696` gives moving brushes zero endpoint padding.

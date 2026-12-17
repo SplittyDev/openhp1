@@ -3240,9 +3240,9 @@ fn player_hud_initialization_spawns_the_configured_hud_subclass_once() {
 pub(super) fn solid_box_collision() -> Arc<BspCollision> {
     let mut model = Model {
         bounds: PrimitiveBounds {
-            minimum: Vec3::ZERO,
-            maximum: Vec3::ZERO,
-            valid: false,
+            minimum: Vec3::splat(-10.0),
+            maximum: Vec3::splat(10.0),
+            valid: true,
             sphere: [0.0; 4],
         },
         vectors: Vec::new(),
@@ -12424,14 +12424,14 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         runtime
             .actor_vector(&mover_class, &moving_brush, "Location")
             .unwrap(),
-        [21.0, 0.0, 0.0],
-        "MoveActor must stop a moving brush at the blocking actor sweep"
+        [20.489998, 0.0, 0.0],
+        "MoveActor must stop a moving brush's 0.51-unit-shrunken model box at the blocking actor sweep"
     );
     assert_eq!(
         runtime
             .actor_float_any(&mover_class, &moving_brush, "PhysAlpha")
             .unwrap(),
-        0.79
+        0.79510003
     );
 
     runtime.instances.remove(&1);

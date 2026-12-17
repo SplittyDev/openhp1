@@ -1657,7 +1657,7 @@ impl ScriptRuntime {
             self.record_mover_trace(format!(
                 "sweep actor=#{current_actor} from={:?} delta={delta:?} extent={:?} result={:.6} normal={:?} actor={:?} node={:?} hits=[{actor_hits}]",
                 current.location,
-                collision_actor_sweep_extents(current),
+                collision_actor_sweep_box(current).1,
                 blocking_hit.fraction,
                 blocking_hit.normal,
                 blocking_hit.actor,
@@ -1915,12 +1915,12 @@ impl ScriptRuntime {
         evaluation: &mut MovementEvaluation<'_>,
     ) -> std::result::Result<Vec<ActorSweep>, String> {
         self.ensure_collision_actors(current_actor, current_instance)?;
-        let end = current.location + delta;
-        let current_extents = collision_actor_sweep_extents(current);
+        let (current_center, current_extents) = collision_actor_sweep_box(current);
+        let end = current_center + delta;
         let query_minimum =
-            current.location.min(end) - current_extents - Vec3::splat(ACTOR_TRACE_MARGIN);
+            current_center.min(end) - current_extents - Vec3::splat(ACTOR_TRACE_MARGIN);
         let query_maximum =
-            current.location.max(end) + current_extents + Vec3::splat(ACTOR_TRACE_MARGIN);
+            current_center.max(end) + current_extents + Vec3::splat(ACTOR_TRACE_MARGIN);
         let candidate_count = self.collision_actors_by_min_x.partition_point(|&actor| {
             collision_actor_min_x(&self.collision_actors, actor) <= query_maximum.x
         });
@@ -2689,16 +2689,8 @@ fn sweep_world_collision(
     actor: &CollisionActor,
     delta: Vec3,
 ) -> Option<CollisionHit> {
-    if actor.brush.is_some() {
-        let center = actor.location;
-        let extents = (collision_actor_local_extents(actor)
-            - Vec3::splat(MOVING_BRUSH_EXTENT_SHRINK))
-        .max(Vec3::ZERO);
-        collision.sweep_aabb(center, center + delta, extents)
-    } else {
-        let center = collision_actor_center(actor);
-        collision.sweep_aabb(center, center + delta, collision_actor_world_extents(actor))
-    }
+    let (center, extents) = collision_actor_sweep_box(actor);
+    collision.sweep_aabb(center, center + delta, extents)
 }
 
 fn actor_matches_trace_flags(collide_actors: bool, moving_brush: bool, trace_actors: bool) -> bool {

@@ -41,6 +41,7 @@ pub struct SurfaceGeometry {
 
 #[derive(Clone, Debug)]
 pub struct BspCollision {
+    bounding_box: (Vec3, Vec3),
     hulls: Vec<ConvexHull>,
     hull_by_node: Vec<Option<usize>>,
     root_outside: bool,
@@ -276,6 +277,7 @@ impl BspCollision {
             hull_by_node[hull.node] = Some(hull_index);
         }
         Ok(Self {
+            bounding_box: (model.bounds.minimum, model.bounds.maximum),
             hulls,
             hull_by_node,
             root_outside: model.root_outside,
@@ -491,6 +493,30 @@ impl BspCollision {
         }
         let local_center = rotation.transpose() * (center - location) / scale + pre_pivot;
         self.overlaps_aabb(local_center, extents / scale.abs())
+    }
+
+    /// The world-space center and half-size of the model's serialized
+    /// `UPrimitive::BoundingBox` placed by an owning actor's transform.
+    ///
+    /// This is `UBoxPrim::GetCollisionBoundingBox(Owner, true)` (HP1
+    /// `Engine.dll` `0x103fe7a0`, HP2 `0x1040be60`), which `UModel`'s vtable
+    /// uses: it transforms the eight corners of the box through the owner's
+    /// `ToWorld` coordinates and returns their axis-aligned bounds. The
+    /// owner's collision cylinder plays no part.
+    pub fn collision_bounding_box(
+        &self,
+        location: Vec3,
+        rotation: Mat3,
+        pre_pivot: Vec3,
+        scale: Vec3,
+    ) -> (Vec3, Vec3) {
+        let (minimum, maximum) = self.bounding_box;
+        let center = (minimum + maximum) * 0.5;
+        let extents = (maximum - minimum) * 0.5;
+        (
+            location + rotation * ((center - pre_pivot) * scale),
+            rotation.abs() * (extents * scale.abs()),
+        )
     }
 
     pub fn transformed_bounds(

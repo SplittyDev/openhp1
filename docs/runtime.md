@@ -585,10 +585,17 @@ positive offset and adding for a negative offset. It enters the `BumpMove`
 only then completes the opening sequence. OpenHP1 therefore treats relevance
 evaluation, the key-position update, state entry, and latent interpolation as
 one ordered authored path rather than replacing it with a fixed destination.
-Moving brushes with `bCollideWorld` are swept against static BSP using their
-actor collision center and extents with each extent reduced by 0.51 units,
-matching the original `UPrimitive::GetCollisionBoundingBox` and
-`ULevel::MoveActor` paths. The extent trace covers exactly the requested
+Moving brushes with `bCollideWorld` are swept against static BSP using the
+center and half-size of their model's collision bounding box, with each
+half-size reduced by 0.51 units (`ULevel::MoveActor`, HP1 `Engine.dll`
+`0x103aa719..0x103aa830`). `MoveActor` asks the actor's primitive for that
+box through the vtable, and a brush's primitive is its `UModel`, whose slot is
+`UBoxPrim::GetCollisionBoundingBox` (HP1 `0x103fe7a0`, HP2 `0x1040be60`): the
+model's serialized `BoundingBox` with its eight corners transformed by the
+owner's `ToWorld` coordinates. The authored `CollisionRadius` and
+`CollisionHeight` play no part, so a thin slab authored with a 128-unit
+cylinder, such as Adv1Willow's rising stair movers or Entryhall_hub's Great
+Hall doors, sweeps only its own volume. The extent trace covers exactly the requested
 segment and applies the model line check's 0.5-unit hit pullback. This lets
 authored movers reach a flush endpoint without sampling BSP beyond it, while a
 subsequent move into the wall stops immediately.
@@ -610,8 +617,9 @@ The outer `AActor::performPhysics` moving-brush branch then derives `Velocity`
 from the frame's realized displacement. A completed idle mover consequently
 has zero velocity on its following tick, which based pawns inherit when they
 jump.
-Moving brushes also take the collision hash's ordinary actor-primitive sweep;
-the same 0.51-unit extent reduction lets a supported brush travel tangentially
+Moving brushes also take the collision hash's ordinary actor-primitive sweep
+with that same model box against each candidate's collision box; the 0.51-unit
+extent reduction lets a supported brush travel tangentially
 over another mover while real side contacts still stop it. After the move,
 blocking actor overlaps run the mover's synchronous `EncroachingOn` event and
 restore its previous transform when the event returns true; matching retail
