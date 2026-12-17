@@ -72,6 +72,34 @@ impl ScriptRuntime {
         self.default_field_value(&field)
     }
 
+    /// Reads one property of a live actor without copying its instance state.
+    /// Returns `None` when the actor has no class or instance, or its class
+    /// lacks the property.
+    pub(super) fn actor_instance_property(
+        &mut self,
+        actor: usize,
+        name: &str,
+    ) -> DispatchResult<Option<StoredValue>> {
+        let Some(class) = self.actor_classes.get(&actor).cloned() else {
+            return Ok(None);
+        };
+        let class = self.resolved_object(&class)?;
+        if !self.instances.contains_key(&actor) {
+            return Ok(None);
+        }
+        let Some(field) = self.find_property(&class, name, 0)? else {
+            return Ok(None);
+        };
+        if let Some(value) = self
+            .instances
+            .get(&actor)
+            .and_then(|instance| instance.get(&field))
+        {
+            return Ok(Some(value.clone()));
+        }
+        self.default_field_value(&field)
+    }
+
     pub(super) fn default_field_value(
         &mut self,
         field: &ObjectId,

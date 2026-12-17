@@ -112,15 +112,8 @@ impl ScriptRuntime {
     }
 
     fn actor_always_ticks(&mut self, actor: usize) -> DispatchResult<bool> {
-        let Some(class) = self.actor_classes.get(&actor).cloned() else {
-            return Ok(false);
-        };
-        let class = self.resolved_object(&class)?;
-        let Some(instance) = self.instances.get(&actor).cloned() else {
-            return Ok(false);
-        };
         Ok(matches!(
-            self.instance_property(&class, &instance, "bAlwaysTick")?,
+            self.actor_instance_property(actor, "bAlwaysTick")?,
             Some(StoredValue::Value(Value::Bool(true)))
         ))
     }
@@ -178,14 +171,7 @@ impl ScriptRuntime {
     /// `actor`. Classes without the property, such as HP1's actors without
     /// `TickParent`, have no such dependency.
     fn tick_dependency(&mut self, actor: usize, name: &str) -> DispatchResult<Option<usize>> {
-        let Some(class) = self.actor_classes.get(&actor).cloned() else {
-            return Ok(None);
-        };
-        let class = self.resolved_object(&class)?;
-        let Some(instance) = self.instances.get(&actor).cloned() else {
-            return Ok(None);
-        };
-        match self.instance_property(&class, &instance, name)? {
+        match self.actor_instance_property(actor, name)? {
             Some(StoredValue::Object(Some(object))) => Ok(self.object_actors.get(&object).copied()),
             Some(StoredValue::Object(None)) | None => Ok(None),
             Some(value) => Err(DispatchError::UnresolvedObject {
