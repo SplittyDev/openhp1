@@ -563,6 +563,11 @@ pub(super) fn event_disabled(
     state: Option<&str>,
     event: &str,
 ) -> bool {
+    // Events are checked on every dispatch, and usually none is disabled;
+    // skip building the lowercase key then.
+    if disabled_events.is_empty() {
+        return false;
+    }
     disabled_events
         .get(&event_key(actor, state))
         .is_some_and(|events| events.contains(&event.to_ascii_lowercase()))
