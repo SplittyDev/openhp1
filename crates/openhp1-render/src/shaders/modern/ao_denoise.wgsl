@@ -7,6 +7,11 @@ var edge_input: texture_2d<f32>;
 @group(0) @binding(2)
 var<uniform> settings: AoSettings;
 
+// Bound only for the final denoise: the HDR scene, whose zero alpha marks
+// fake-backdrop sky pixels.
+@group(0) @binding(3)
+var scene_color: texture_2d<f32>;
+
 @fragment
 fn fragment_denoise_first(input: FullscreenVertex) -> @location(0) f32 {
     return denoise(vec2<i32>(input.position.xy), 1.2 / 5.0);
@@ -14,6 +19,11 @@ fn fragment_denoise_first(input: FullscreenVertex) -> @location(0) f32 {
 
 @fragment
 fn fragment_denoise_final(input: FullscreenVertex) -> @location(0) f32 {
+    let dimensions = vec2<i32>(textureDimensions(scene_color));
+    let pixel = clamp_pixel(vec2<i32>(input.position.xy), dimensions);
+    if textureLoad(scene_color, pixel, 0).a < 0.5 {
+        return 1.0;
+    }
     return clamp(denoise(vec2<i32>(input.position.xy), 1.2) * settings.visibility_scale, 0.0, 1.0);
 }
 

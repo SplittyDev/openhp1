@@ -81,6 +81,7 @@ pub(super) struct AoRenderer {
     downsample_layout: wgpu::BindGroupLayout,
     main_layout: wgpu::BindGroupLayout,
     denoise_layout: wgpu::BindGroupLayout,
+    denoise_final_layout: wgpu::BindGroupLayout,
     linearize_pipeline: wgpu::RenderPipeline,
     downsample_pipeline: wgpu::RenderPipeline,
     ssao_pipeline: wgpu::RenderPipeline,
@@ -98,6 +99,7 @@ impl AoRenderer {
         device: &wgpu::Device,
         size: [u32; 2],
         scene_depth: &wgpu::TextureView,
+        scene_color: &wgpu::TextureView,
     ) -> Self {
         let size = valid_size(size);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -126,6 +128,18 @@ impl AoRenderer {
                 uniform_entry(2),
             ],
         });
+        // The final denoise also reads the HDR scene, whose alpha marks
+        // fake-backdrop sky pixels (`fragment_backdrop_modern`).
+        let denoise_final_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("OpenHP1 AO final denoise layout"),
+                entries: &[
+                    float_texture_entry(0),
+                    float_texture_entry(1),
+                    uniform_entry(2),
+                    float_texture_entry(3),
+                ],
+            });
 
         let linearize_shader = shader(
             device,
@@ -186,7 +200,7 @@ impl AoRenderer {
         );
         let denoise_final_pipeline = pipeline(
             device,
-            &denoise_layout,
+            &denoise_final_layout,
             &denoise_shader,
             "fragment_denoise_final",
             "OpenHP1 AO final denoise pipeline",
@@ -222,7 +236,9 @@ impl AoRenderer {
             &downsample_layout,
             &main_layout,
             &denoise_layout,
+            &denoise_final_layout,
             &resources,
+            scene_color,
         );
 
         Self {
@@ -231,6 +247,7 @@ impl AoRenderer {
             downsample_layout,
             main_layout,
             denoise_layout,
+            denoise_final_layout,
             linearize_pipeline,
             downsample_pipeline,
             ssao_pipeline,
@@ -249,6 +266,7 @@ impl AoRenderer {
         device: &wgpu::Device,
         size: [u32; 2],
         scene_depth: &wgpu::TextureView,
+        scene_color: &wgpu::TextureView,
     ) {
         let size = valid_size(size);
         if self.size == size {
@@ -263,7 +281,9 @@ impl AoRenderer {
             &self.downsample_layout,
             &self.main_layout,
             &self.denoise_layout,
+            &self.denoise_final_layout,
             &resources,
+            scene_color,
         );
         self.resources = resources;
         self.bind_groups = bind_groups;
@@ -464,7 +484,9 @@ impl BindGroups {
         downsample_layout: &wgpu::BindGroupLayout,
         main_layout: &wgpu::BindGroupLayout,
         denoise_layout: &wgpu::BindGroupLayout,
+        denoise_final_layout: &wgpu::BindGroupLayout,
         resources: &AoResources,
+        scene_color: &wgpu::TextureView,
     ) -> Self {
         let linearize = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("OpenHP1 AO depth-linearize bind group"),
@@ -500,14 +522,16 @@ impl BindGroups {
             uniform,
             "OpenHP1 AO first denoise bind group",
         );
-        let denoise_final = denoise_bind_group(
-            device,
-            denoise_layout,
-            &resources.filtered.view,
-            &resources.edges.view,
-            uniform,
-            "OpenHP1 AO final denoise bind group",
-        );
+        let denoise_final = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("OpenHP1 AO final denoise bind group"),
+            layout: denoise_final_layout,
+            entries: &[
+                texture_entry(0, &resources.filtered.view),
+                texture_entry(1, &resources.edges.view),
+                buffer_entry(2, uniform),
+                texture_entry(3, scene_color),
+            ],
+        });
         let apply = denoise_bind_group(
             device,
             denoise_layout,

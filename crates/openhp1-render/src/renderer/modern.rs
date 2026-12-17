@@ -98,7 +98,7 @@ impl ModernRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let ao = AoRenderer::new(device, size, depth_view);
+        let ao = AoRenderer::new(device, size, depth_view, &scene_view);
         let aa = (settings.antialiasing != Antialiasing::Off)
             .then(|| AaRenderer::new(device, queue, size, output_format, settings.antialiasing));
         let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -266,7 +266,7 @@ impl ModernRenderer {
         let (scene_texture, scene_view) = scene_target(device, size);
         let bloom_a = BloomTarget::new(device, bloom_size(size), "OpenHP1 bloom A");
         let bloom_b = BloomTarget::new(device, bloom_size(size), "OpenHP1 bloom B");
-        self.ao.resize(device, size, depth_view);
+        self.ao.resize(device, size, depth_view, &scene_view);
         if let Some(volumetrics) = &mut self.volumetrics {
             volumetrics.resize(device, size, depth_view);
         }

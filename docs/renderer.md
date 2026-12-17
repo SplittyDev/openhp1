@@ -143,7 +143,9 @@ modern post pass provides:
   full-resolution intermediate visibility texture and two edge-aware spatial
   denoise passes; AO modulates the opaque HDR scene before volumetric
   scattering, and fake-backdrop pixels are excluded so neither sky-box seams
-  nor the air volume receive ambient occlusion;
+  nor the air volume receive ambient occlusion: fake-backdrop fragments write
+  zero alpha to the HDR scene, and the final denoise pass, which samples that
+  scene, writes full visibility there;
 - selectable FXAA or three-pass SMAA 1x after tone mapping, with SMAA enabled
   by default;
 - authored UE1 coronas drawn through the original persistent visibility cache;
