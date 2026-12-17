@@ -16,4 +16,5 @@ openhp1-physics = { path = "../openhp1-physics" }
 openhp1-runtime = { path = "../openhp1-runtime" }
 openhp1-script = { path = "../openhp1-script" }
 openhp1-texture = { path = "../openhp1-texture" }
+rayon.workspace = true
 tracing.workspace = true

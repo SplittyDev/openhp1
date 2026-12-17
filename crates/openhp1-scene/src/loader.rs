@@ -1767,7 +1767,8 @@ impl LoadedScene {
         }
         let mut changed = false;
         let mut completed = Vec::new();
-        for animation in &mut self.animations {
+        let mut work = Vec::new();
+        for (animation_index, animation) in self.animations.iter_mut().enumerate() {
             let mut channels_moved = false;
             for index in 0..animation.channels.len() {
                 let channel = &animation.channels[index];
@@ -1846,88 +1847,48 @@ impl LoadedScene {
                 self.hidden_actor_positions
                     .contains_key(&animation.actor_index)
             };
-            let sample = animation.sample()?;
-            ensure!(
-                sample.positions.len() == sample.normals.len(),
-                "animation position and normal counts differ"
-            );
-            let positions = sample
-                .positions
-                .iter()
-                .map(|&position| animation.transform.transform_point3(position))
-                .collect::<Vec<_>>();
-            let normals = sample
-                .normals
-                .iter()
-                .map(|&normal| (animation.normal_transform * normal).normalize_or_zero())
-                .collect::<Vec<_>>();
-            let mut lit_colors = tween.is_none().then(|| vec![None; positions.len()]);
-            let bone_positions = animation.bone_positions_from(&sample);
-            animation.bone_positions = bone_positions;
+            work.push(PoseWork {
+                animation: animation_index,
+                tween,
+                collapsed,
+            });
+        }
+        // Posing reads only each animation and the scene materials, so it
+        // runs in parallel; results are written back in animation order.
+        let posed = {
+            use rayon::prelude::*;
+            let animations = &self.animations;
+            let render = &self.render;
+            work.par_iter()
+                .map(|work| pose_animation(&animations[work.animation], work.tween, render))
+                .collect::<Vec<_>>()
+        };
+        for (work, posed) in work.iter().zip(posed) {
+            let posed = posed?;
+            let animation = &mut self.animations[work.animation];
+            animation.bone_positions = posed.bone_positions;
             if animation.root_motion {
-                let root_motion = animation.transform.transform_vector3(sample.root_motion);
-                let delta = root_motion - animation.root_motion_position;
-                animation.root_motion_position = root_motion;
+                let delta = posed.root_motion - animation.root_motion_position;
+                animation.root_motion_position = posed.root_motion;
                 if delta != Vec3::ZERO {
                     self.root_motions.push((animation.actor_index, delta));
                 }
             }
-            let faces = animation.mesh.animation_faces();
-            ensure!(
-                faces.len().checked_mul(3) == Some(animation.vertices.len()),
-                "animation changed actor vertex count"
-            );
-            for (index, (destination, &source)) in animation
-                .vertices
-                .clone()
-                .zip(faces.iter().flatten())
-                .enumerate()
+            for (index, (destination, vertex)) in
+                animation.vertices.clone().zip(posed.vertices).enumerate()
             {
-                let target = positions
-                    .get(source)
-                    .context("animation refers to a missing mesh vertex")?;
-                let normal = normals
-                    .get(source)
-                    .context("animation refers to a missing mesh normal")?;
-                let position = animation
-                    .tween_from
-                    .as_ref()
-                    .zip(tween)
-                    .filter(|_| animation.tween_pose_from.is_none())
-                    .map_or(*target, |(from, tween)| from[index].lerp(*target, tween));
-                if collapsed {
+                if work.collapsed {
                     self.hidden_actor_positions
                         .get_mut(&animation.actor_index)
                         .context("collapsed animated actor has no saved render positions")?
-                        [index] = position;
+                        [index] = vertex.position;
                 } else {
-                    self.render.mesh.positions[destination] = position;
+                    self.render.mesh.positions[destination] = vertex.position;
                 }
-                self.render.mesh.normals[destination] = *normal;
-                let surface = self.render.mesh.vertex_surfaces[destination];
-                let unlit = animation.unlit
-                    || self
-                        .render
-                        .surface_materials
-                        .get(surface)
-                        .context("animated actor vertex refers to a missing material")?
-                        .unlit;
-                let color = if unlit {
-                    animation.lighting.color(position, *normal, true)
-                } else if let Some(colors) = lit_colors.as_mut() {
-                    if let Some(color) = colors[source] {
-                        color
-                    } else {
-                        let color = animation.lighting.color(position, *normal, false);
-                        colors[source] = Some(color);
-                        color
-                    }
-                } else {
-                    animation.lighting.color(position, *normal, false)
-                };
-                self.render.mesh.vertex_colors[destination] = color;
+                self.render.mesh.normals[destination] = vertex.normal;
+                self.render.mesh.vertex_colors[destination] = vertex.color;
             }
-            if tween == Some(1.0) {
+            if work.tween == Some(1.0) {
                 animation.tween_from = None;
                 animation.tween_pose_from = None;
                 animation.tween_bone_positions_from = None;
@@ -2583,6 +2544,106 @@ struct AnimatedGenericTexture {
     prime_current: u8,
     min_frame_rate: f32,
     max_frame_rate: f32,
+}
+
+struct PoseWork {
+    animation: usize,
+    tween: Option<f32>,
+    collapsed: bool,
+}
+
+struct PosedVertex {
+    position: Vec3,
+    normal: Vec3,
+    color: Vec3,
+}
+
+struct PosedAnimation {
+    bone_positions: Vec<Vec3>,
+    root_motion: Vec3,
+    vertices: Vec<PosedVertex>,
+}
+
+/// Samples one animated actor's pose and lights its render vertices without
+/// touching shared scene state.
+fn pose_animation(
+    animation: &AnimatedActorMesh,
+    tween: Option<f32>,
+    render: &RenderScene,
+) -> Result<PosedAnimation> {
+    let sample = animation.sample()?;
+    ensure!(
+        sample.positions.len() == sample.normals.len(),
+        "animation position and normal counts differ"
+    );
+    let positions = sample
+        .positions
+        .iter()
+        .map(|&position| animation.transform.transform_point3(position))
+        .collect::<Vec<_>>();
+    let normals = sample
+        .normals
+        .iter()
+        .map(|&normal| (animation.normal_transform * normal).normalize_or_zero())
+        .collect::<Vec<_>>();
+    let mut lit_colors = tween.is_none().then(|| vec![None; positions.len()]);
+    let bone_positions = animation.bone_positions_from(&sample);
+    let root_motion = animation.transform.transform_vector3(sample.root_motion);
+    let faces = animation.mesh.animation_faces();
+    ensure!(
+        faces.len().checked_mul(3) == Some(animation.vertices.len()),
+        "animation changed actor vertex count"
+    );
+    let mut vertices = Vec::with_capacity(animation.vertices.len());
+    for (index, (destination, &source)) in animation
+        .vertices
+        .clone()
+        .zip(faces.iter().flatten())
+        .enumerate()
+    {
+        let target = positions
+            .get(source)
+            .context("animation refers to a missing mesh vertex")?;
+        let normal = normals
+            .get(source)
+            .context("animation refers to a missing mesh normal")?;
+        let position = animation
+            .tween_from
+            .as_ref()
+            .zip(tween)
+            .filter(|_| animation.tween_pose_from.is_none())
+            .map_or(*target, |(from, tween)| from[index].lerp(*target, tween));
+        let surface = render.mesh.vertex_surfaces[destination];
+        let unlit = animation.unlit
+            || render
+                .surface_materials
+                .get(surface)
+                .context("animated actor vertex refers to a missing material")?
+                .unlit;
+        let color = if unlit {
+            animation.lighting.color(position, *normal, true)
+        } else if let Some(colors) = lit_colors.as_mut() {
+            if let Some(color) = colors[source] {
+                color
+            } else {
+                let color = animation.lighting.color(position, *normal, false);
+                colors[source] = Some(color);
+                color
+            }
+        } else {
+            animation.lighting.color(position, *normal, false)
+        };
+        vertices.push(PosedVertex {
+            position,
+            normal: *normal,
+            color,
+        });
+    }
+    Ok(PosedAnimation {
+        bone_positions,
+        root_motion,
+        vertices,
+    })
 }
 
 struct GenericTextureAnimation {
