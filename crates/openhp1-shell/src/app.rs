@@ -42,7 +42,7 @@ use self::{
 };
 pub use self::{
     gameplay_settings::GameplaySettings,
-    graphics_settings::{ColorDepth, GraphicsSettings, RESOLUTION_PRESETS},
+    graphics_settings::{ColorDepth, GraphicsSettings, HudScale, RESOLUTION_PRESETS},
 };
 use crate::{
     ActorActionOutcome, FrontendAction, FrontendLoad, OptionsState,
@@ -1387,8 +1387,10 @@ impl Graphics {
             [self.config.width, self.config.height],
             self.window.scale_factor() as f32,
         );
+        let render_size = self.presentation.size();
+        let canvas_size = self.graphics_settings.hud_scale.canvas_size(render_size);
         let canvas_tiles = if self.game_ui.draws_script_canvas() {
-            let [width, height] = self.presentation.size();
+            let [width, height] = canvas_size;
             match self.runtime.render_canvas(width, height) {
                 Ok((tiles, actions)) => {
                     self.apply_actions(actions);
@@ -1403,7 +1405,15 @@ impl Graphics {
             Vec::new()
         };
         let egui_output = egui_context.run_ui(egui_input, |ui| {
-            self.canvas.paint(ui.ctx(), &mut self.scene, &canvas_tiles);
+            self.canvas.paint(
+                ui.ctx(),
+                &mut self.scene,
+                &canvas_tiles,
+                egui::vec2(
+                    render_size[0] as f32 / canvas_size[0] as f32,
+                    render_size[1] as f32 / canvas_size[1] as f32,
+                ),
+            );
             if let Some(error) = self.canvas.errors.pop() {
                 self.last_error = Some(error);
             }

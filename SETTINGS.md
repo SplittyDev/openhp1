@@ -51,6 +51,7 @@ WindowSizeX=1280
 WindowSizeY=800
 Renderer=Classic
 DetailTextures=false
+HudScale=1
 
 [WinDrv.WindowsClient]
 ScreenFlashes=true
@@ -115,6 +116,7 @@ pipeline.
 | `WindowSizeY` | `800` | `320` to `8192` | Sets the height of the window when OpenHP1 starts. The window remains resizable. |
 | `Renderer` | `Classic` | `Classic`, `Modern` | Chooses the original-style or enhanced render pipeline. |
 | `DetailTextures` | `false` | `true`, `false` | Enables the original three-band close-range detail-texture overlay in both renderers. Macro textures remain enabled independently. |
+| `HudScale` | `1` | `Auto`, or a number from `1` to `4` (a trailing `x` is allowed) | Enlarges an in-game HUD that game script draws, which OpenHP2 uses. The original draws subtitles and the cutscene hourglass at a fixed pixel size, so they shrink as the resolution grows. A scale draws the HUD as if the game ran at `ResolutionX` and `ResolutionY` divided by it; `Auto` draws it as at the original's default 640x480. Numbers outside the range are moved to the nearest limit. OpenHP1 draws its own HUD and ignores this key. |
 
 Both values in a width and height pair must be valid. OpenHP1 limits each pair
 to no more total pixels than 3840x2160. If a pair is incomplete, invalid, or too

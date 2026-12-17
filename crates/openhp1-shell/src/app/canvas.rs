@@ -29,16 +29,18 @@ pub(super) struct CanvasPainter {
 
 impl CanvasPainter {
     /// Paints `tiles`, given in canvas pixels, under the frontend's own UI.
+    /// `scale` is the render pixels per canvas pixel (see `HudScale`).
     pub(super) fn paint(
         &mut self,
         context: &egui::Context,
         scene: &mut LoadedScene,
         tiles: &[CanvasTile],
+        scale: egui::Vec2,
     ) {
         if tiles.is_empty() {
             return;
         }
-        let points_per_pixel = 1.0 / context.pixels_per_point();
+        let points_per_pixel = scale / context.pixels_per_point();
         let painter = context.layer_painter(egui::LayerId::background());
         for tile in tiles {
             if tile.poly_flags & CanvasTile::INVISIBLE != 0 {
@@ -75,7 +77,7 @@ impl CanvasPainter {
                 continue;
             };
             let rect = egui::Rect::from_min_size(
-                egui::pos2(tile.x, tile.y) * points_per_pixel,
+                (egui::vec2(tile.x, tile.y) * points_per_pixel).to_pos2(),
                 egui::vec2(tile.xl, tile.yl) * points_per_pixel,
             );
             let uv = egui::Rect::from_min_size(

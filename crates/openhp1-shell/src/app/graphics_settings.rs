@@ -67,9 +67,77 @@ impl ColorDepth {
     }
 }
 
+/// How large the HUD that script draws on the viewport `Canvas` appears.
+///
+/// Retail HP2 draws parts of its HUD at native pixel size whatever the
+/// resolution: the cutscene fast-forward hourglass (`CutSceneManager.DrawText`
+/// draws `textureFFIcons` with `DrawIcon(..., 1.0)`) and all text, whose
+/// bitmap fonts `HPConsole.SetupLanguage` picks by language alone. A scale
+/// above one runs the Canvas pass at the render resolution divided by it and
+/// enlarges what script drew, as if the game ran at that lower resolution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HudScale {
+    /// Draw at this many render pixels per Canvas pixel, from 1 to 4.
+    Factor(f32),
+    /// Draw as at retail's default 640x480: the Canvas is 480 pixels tall.
+    Auto,
+}
+
+impl HudScale {
+    pub const RETAIL: Self = Self::Factor(1.0);
+    const MAX: f32 = 4.0;
+    /// Retail's default `FullscreenViewportY` and `WindowedViewportY`.
+    const AUTO_HEIGHT: f32 = 480.0;
+
+    /// The Canvas size for a `size` render target: the target divided by the
+    /// scale, which never drops below one.
+    pub fn canvas_size(self, size: [u32; 2]) -> [u32; 2] {
+        let scale = match self {
+            Self::Factor(factor) => factor,
+            Self::Auto => size[1] as f32 / Self::AUTO_HEIGHT,
+        }
+        .clamp(1.0, Self::MAX);
+        size.map(|value| ((value as f32 / scale).round() as u32).max(1))
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        if value.eq_ignore_ascii_case("auto") {
+            return Some(Self::Auto);
+        }
+        value
+            .trim_end_matches(['x', 'X'])
+            .parse::<f32>()
+            .ok()
+            .filter(|factor| factor.is_finite())
+            .map(|factor| Self::Factor(factor.clamp(1.0, Self::MAX)))
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Auto => "Auto".to_owned(),
+            Self::RETAIL => "Retail".to_owned(),
+            Self::Factor(factor) => format!("{factor}x"),
+        }
+    }
+
+    fn config_value(self) -> String {
+        match self {
+            Self::Auto => "Auto".to_owned(),
+            Self::Factor(factor) => factor.to_string(),
+        }
+    }
+}
+
+impl Default for HudScale {
+    fn default() -> Self {
+        Self::RETAIL
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GraphicsSettings {
     pub resolution: [u32; 2],
+    pub hud_scale: HudScale,
     window_size: [u32; 2],
     pub renderer: RendererSettings,
     pub color_depth: ColorDepth,
@@ -84,6 +152,7 @@ impl Default for GraphicsSettings {
     fn default() -> Self {
         Self {
             resolution: DEFAULT_RESOLUTION,
+            hud_scale: HudScale::default(),
             window_size: DEFAULT_WINDOW_SIZE,
             renderer: RendererSettings::default(),
             color_depth: ColorDepth::default(),
@@ -151,6 +220,11 @@ impl GraphicsSettings {
         let classic = DisplaySettings::for_mode(RendererMode::Classic);
         Self {
             resolution: resolution(width, height).unwrap_or(defaults.resolution),
+            hud_scale: console
+                .config_value(names.config, &names.renderer, "HudScale")
+                .as_deref()
+                .and_then(HudScale::parse)
+                .unwrap_or(defaults.hud_scale),
             window_size: resolution(window_width, window_height).unwrap_or(defaults.window_size),
             renderer,
             color_depth: config(console, &names.classic, "ColorMode", "ColorDepth")
@@ -226,6 +300,7 @@ impl GraphicsSettings {
                 ("WindowSizeY", self.window_size[1].to_string()),
                 ("Renderer", renderer_name(self.renderer.mode).to_owned()),
                 ("DetailTextures", self.renderer.detail_textures.to_string()),
+                ("HudScale", self.hud_scale.config_value()),
             ],
         )?;
         console.save_config_values(
@@ -460,6 +535,7 @@ mod tests {
             GraphicsSettings::default(),
             GraphicsSettings {
                 resolution: [1024, 768],
+                hud_scale: HudScale::Factor(1.0),
                 window_size: [1280, 800],
                 renderer: RendererSettings::default(),
                 color_depth: ColorDepth::TrueColor,
@@ -522,6 +598,31 @@ mod tests {
         assert_eq!(dimension("wide"), None);
         assert_eq!(resolution(Some(3840), Some(2160)), Some([3840, 2160]));
         assert_eq!(resolution(Some(8192), Some(8192)), None);
+    }
+
+    #[test]
+    fn hud_scale_divides_the_canvas_and_keeps_retail_by_default() {
+        assert_eq!(HudScale::parse("AUTO"), Some(HudScale::Auto));
+        assert_eq!(HudScale::parse("2"), Some(HudScale::Factor(2.0)));
+        assert_eq!(HudScale::parse("1.5x"), Some(HudScale::Factor(1.5)));
+        assert_eq!(HudScale::parse("0.5"), Some(HudScale::Factor(1.0)));
+        assert_eq!(HudScale::parse("9"), Some(HudScale::Factor(4.0)));
+        assert_eq!(HudScale::parse("big"), None);
+        assert_eq!(HudScale::parse("NaN"), None);
+
+        assert_eq!(HudScale::RETAIL.canvas_size([1920, 1080]), [1920, 1080]);
+        assert_eq!(HudScale::Factor(2.0).canvas_size([1920, 1080]), [960, 540]);
+        assert_eq!(HudScale::Auto.canvas_size([1920, 1080]), [853, 480]);
+        assert_eq!(HudScale::Auto.canvas_size([640, 480]), [640, 480]);
+        assert_eq!(HudScale::Auto.canvas_size([512, 384]), [512, 384]);
+        assert_eq!(
+            HudScale::parse(&HudScale::Auto.config_value()),
+            Some(HudScale::Auto)
+        );
+        assert_eq!(
+            HudScale::parse(&HudScale::Factor(2.5).config_value()),
+            Some(HudScale::Factor(2.5))
+        );
     }
 
     #[test]

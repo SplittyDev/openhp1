@@ -1265,6 +1265,17 @@ A frontend whose HUD is UnrealScript (HP2) opts in with
 paints the returned tiles with egui beneath the frontend's own UI. HP1 keeps
 its egui HUD and never runs the pass.
 
+The `HudScale` setting divides that size before the pass and enlarges the
+tiles by the same ratio when painting, so the script sees exactly the Canvas
+it would at the lower resolution. Retail draws some of its HUD at a fixed
+pixel size: `CutSceneManager.DrawText` centres the fast-forward hourglass at
+the texture's own size with `DrawIcon(textureFFIcons[...], 1.0)`, and
+`HPConsole.SetupLanguage` picks bitmap fonts by language, never by resolution.
+The HUD item managers (`HudItemManager.GetScaleFactor` is `SizeX / 640`) and
+UWindow (`GUIScale` is `RealWidth / 640`, set once when `HPConsole.RenderUWindow`
+creates the root) already scale with the Canvas, so they keep their size.
+The default, `1`, is retail's presentation.
+
 The pass follows HP2 `Engine.dll`:
 
 - `UCanvas::Update` (`0x10391170`) runs the script `Reset` event, then sets

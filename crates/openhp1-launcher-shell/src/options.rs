@@ -8,7 +8,7 @@ use openhp1_package::{
 };
 use openhp1_render::{AmbientOcclusion, Antialiasing, RendererMode, ToneMapper};
 use openhp1_runtime::ConsoleCommands;
-use openhp1_shell::{ColorDepth, GraphicsSettings, RESOLUTION_PRESETS};
+use openhp1_shell::{ColorDepth, GraphicsSettings, HudScale, RESOLUTION_PRESETS};
 
 use crate::{art, game::language_label};
 
@@ -202,6 +202,26 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                             |(_, label)| (*label).to_owned(),
                         )
                 },
+            );
+            ui.end_row();
+
+            ui.label("HUD scale").on_hover_text(
+                "Enlarges the in-game HUD, such as subtitles and the cutscene \
+                 hourglass, which the original draws at a fixed pixel size. \
+                 Auto draws it as at the original's default 640x480.",
+            );
+            choice(
+                ui,
+                "hud scale",
+                &mut settings.hud_scale,
+                &[
+                    (HudScale::RETAIL, "Retail"),
+                    (HudScale::Auto, "Auto"),
+                    (HudScale::Factor(1.5), "1.5x"),
+                    (HudScale::Factor(2.0), "2x"),
+                    (HudScale::Factor(3.0), "3x"),
+                ],
+                |scale| scale.label(),
             );
             ui.end_row();
 

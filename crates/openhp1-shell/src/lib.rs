@@ -6,6 +6,6 @@ mod app;
 mod frontend;
 mod run;
 
-pub use app::{ColorDepth, GameplaySettings, GraphicsSettings, RESOLUTION_PRESETS};
+pub use app::{ColorDepth, GameplaySettings, GraphicsSettings, HudScale, RESOLUTION_PRESETS};
 pub use frontend::{ActorActionOutcome, Frontend, FrontendAction, FrontendLoad, OptionsState};
 pub use run::run;
