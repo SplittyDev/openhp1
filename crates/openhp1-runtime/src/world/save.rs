@@ -147,7 +147,7 @@ impl ScriptRuntime {
         let mut actors = self
             .actor_objects
             .iter()
-            .filter(|(actor, _)| !self.transient_actor(**actor))
+            .filter(|(actor, _)| !self.unsaved_actor(**actor))
             .map(|(&actor, object)| {
                 self.save_actor(
                     actor,
@@ -180,7 +180,7 @@ impl ScriptRuntime {
         let mut animation_commands = self
             .animation_commands
             .iter()
-            .filter(|(actor, _)| !self.transient_actor(**actor))
+            .filter(|(actor, _)| !self.unsaved_actor(**actor))
             .map(|(&actor, command)| {
                 if !command.relative_rate.is_finite() || !command.tween_time.is_finite() {
                     return Err(save_error("animation command contains a non-finite value"));
@@ -200,11 +200,11 @@ impl ScriptRuntime {
         let mut animation_channels = self
             .animation_channels
             .iter()
-            .filter(|(actor, _)| !self.transient_actor(**actor))
+            .filter(|(actor, _)| !self.unsaved_actor(**actor))
             .flat_map(|(&actor, channels)| {
                 channels
                     .iter()
-                    .filter(|channel| !self.transient_actor(channel.actor))
+                    .filter(|channel| !self.unsaved_actor(channel.actor))
                     .map(move |channel| SavedAnimationChannel {
                         actor,
                         root_bone: channel.root_bone,
@@ -220,14 +220,14 @@ impl ScriptRuntime {
             .animating
             .iter()
             .copied()
-            .filter(|actor| !self.transient_actor(*actor))
+            .filter(|actor| !self.unsaved_actor(*actor))
             .collect::<Vec<_>>();
         animating.sort_unstable();
         let mut player_probe_touching = self
             .player_probe_touching
             .iter()
             .copied()
-            .filter(|actor| !self.transient_actor(*actor))
+            .filter(|actor| !self.unsaved_actor(*actor))
             .collect::<Vec<_>>();
         player_probe_touching.sort_unstable();
         let snapshot = SavedRuntime {
@@ -764,6 +764,21 @@ impl ScriptRuntime {
         self.actor_objects.get(&actor).is_some_and(script_object_id)
     }
 
+    /// Whether a save leaves `actor` out: constructed script objects, and
+    /// destroyed spawned actors. Retail's `UGameEngine::SaveGame` runs
+    /// `ULevel::CleanupDestroyed(1)` (HP2 `Engine.dll` `0x103ab621`, vtable
+    /// slot `0x9c`) before writing the level, and a destroyed actor has
+    /// already left the level's actor list. Destroyed authored actors stay
+    /// recorded, because a restore registers the authored map first.
+    fn unsaved_actor(&self, actor: usize) -> bool {
+        self.transient_actor(actor)
+            || (self.destroyed.contains(&actor)
+                && self
+                    .actor_objects
+                    .get(&actor)
+                    .is_some_and(|object| object.package.as_ref() == "<runtime>"))
+    }
+
     /// Registers a saved spawned actor in its saved slot, from its class
     /// defaults, before its saved values are restored over them.
     fn restore_spawned_actor(&mut self, saved: &SavedActor) -> DispatchResult<()> {
@@ -977,8 +992,19 @@ fn saved_object(object: &ObjectId) -> DispatchResult<SavedObject> {
     })
 }
 
-fn saved_object_reference(object: &ObjectId) -> DispatchResult<Option<SavedObject>> {
-    if script_object_id(object) {
+/// A saved reference to `object`. `ULevel::CleanupDestroyed` clears every
+/// reference to a destroyed actor before retail writes a save, and
+/// constructed script objects are never saved.
+fn saved_object_reference(
+    runtime: &ScriptRuntime,
+    object: &ObjectId,
+) -> DispatchResult<Option<SavedObject>> {
+    if script_object_id(object)
+        || runtime
+            .object_actors
+            .get(object)
+            .is_some_and(|actor| runtime.destroyed.contains(actor))
+    {
         Ok(None)
     } else {
         saved_object(object).map(Some)
@@ -1049,7 +1075,7 @@ fn saved_stored_value(runtime: &ScriptRuntime, value: &StoredValue) -> DispatchR
         StoredValue::Object(value) => SavedValue::Object(
             value
                 .as_ref()
-                .map(saved_object_reference)
+                .map(|object| saved_object_reference(runtime, object))
                 .transpose()?
                 .flatten(),
         ),
@@ -1076,7 +1102,10 @@ fn saved_plain_value(runtime: &ScriptRuntime, value: &Value) -> DispatchResult<S
                 .ok()
                 .filter(|index| *index < runtime.handle_objects.len())
                 .ok_or(DispatchError::InvalidObjectHandle { handle: *value })?;
-            SavedValue::Object(saved_object_reference(&runtime.handle_objects[index])?)
+            SavedValue::Object(saved_object_reference(
+                runtime,
+                &runtime.handle_objects[index],
+            )?)
         }
         Value::Object(value) => return Err(DispatchError::InvalidObjectHandle { handle: *value }),
         Value::Vector(value) if value.iter().all(|value| value.is_finite()) => {
@@ -1115,7 +1144,14 @@ fn saved_frame(runtime: &ScriptRuntime, frame: &StateFrame) -> DispatchResult<Sa
         instruction_pointer: u32::try_from(instruction_pointer)
             .map_err(|_| save_error("frame instruction pointer exceeds save format"))?,
         locals,
-        latent: saved_latent(frame.latent),
+        latent: match saved_latent(frame.latent) {
+            latent
+                if saved_latent_actor(latent).is_some_and(|actor| runtime.unsaved_actor(actor)) =>
+            {
+                SavedLatent::Continue
+            }
+            latent => latent,
+        },
     })
 }
 
@@ -1127,6 +1163,7 @@ fn saved_frame_value(runtime: &ScriptRuntime, value: &Value) -> DispatchResult<S
                 .filter(|index| *index < runtime.handle_objects.len())
                 .ok_or(DispatchError::InvalidObjectHandle { handle: *handle })?;
             Ok(SavedValue::Object(saved_object_reference(
+                runtime,
                 &runtime.handle_objects[index],
             )?))
         }

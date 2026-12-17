@@ -1444,6 +1444,59 @@ fn hp_menu_save_accepts_transient_audio_and_restores_non_player_state() {
 }
 
 #[test]
+fn saves_leave_out_destroyed_spawned_actors_and_references_to_them() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-destroyed-spawn-save-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    fs::write(system.join("Test.u"), synthetic_config_package()).unwrap();
+
+    let mut source = save_snapshot_runtime(&root, 5);
+    let package = source.packages.load("Test").unwrap();
+    let spawned = runtime_actor_id(99);
+    source.actor_objects.insert(99, spawned.clone());
+    source.object_actors.insert(spawned.clone(), 99);
+    source.actor_classes.insert(99, object_id(&package, 0));
+    source.instances.insert(
+        99,
+        [
+            (object_id(&package, 5), StoredValue::Object(None)),
+            (object_id(&package, 6), StoredValue::Object(None)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    source.destroyed.insert(99);
+    source.animating.insert(99);
+    source
+        .instances
+        .get_mut(&7)
+        .unwrap()
+        .insert(object_id(&package, 12), StoredValue::Object(Some(spawned)));
+    let snapshot = source.save_game("Maps/Test.unr").unwrap();
+
+    let mut restored = save_snapshot_runtime(&root, -1);
+    let actions = restored.restore_game("Maps/Test.unr", &snapshot).unwrap();
+    assert!(!restored.actor_objects.contains_key(&99));
+    assert!(!restored.animating.contains(&99));
+    assert!(
+        actions
+            .iter()
+            .all(|action| !matches!(action, ActorAction::SpawnActor { .. }))
+    );
+    let package = restored.packages.load("Test").unwrap();
+    assert_eq!(
+        restored.instances[&7][&object_id(&package, 12)],
+        StoredValue::Object(None)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn destroyed_saved_actor_does_not_resume_or_run_stale_tick() {
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-destroyed-save-{}-{}",

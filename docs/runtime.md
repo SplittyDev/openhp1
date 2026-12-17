@@ -894,9 +894,16 @@ Destroyed actors retain their saved identity for references but are excluded
 from rebuilt tick, collision, and attachment caches.
 Version-3 saves keep the actors script spawned, as retail's save package
 keeps every actor of the level: each is written with its class, slot, and
-values, and references to it survive. Only objects that script constructs with
+values, and references to it survive. Objects that script constructs with
 `new` (the console and its UWindow objects) are left out, since they belong to
-the game session rather than the level. A version-3 save restores into a map
+the game session rather than the level. Retail's `UGameEngine::SaveGame` runs
+`ULevel::CleanupDestroyed(1)` before writing (HP2 `Engine.dll` `0x103ab621`,
+vtable slot `0x9c`), which clears every reference to a destroyed actor, and a
+destroyed actor has already left the level's actor list. A save therefore
+leaves destroyed spawned actors out and writes references to any destroyed
+actor as `None`; a state's latent wait on a left-out actor resumes. Destroyed
+authored actors stay recorded as destroyed, because a restore registers the
+authored map first. A version-3 save restores into a map
 that is registered but not started, because retail's `UGameEngine::LoadMap`
 spawns no `GameInfo` while `LevelInfo.Game` is set and skips `InitGame` and the
 begin-play events for a level that has begun play (HP2 `Engine.dll`
