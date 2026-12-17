@@ -360,13 +360,10 @@ impl ScriptRuntime {
         let Some(field) = self.resolve_reference(source, field)? else {
             return Ok(Value::None);
         };
-        let field_name = {
-            let field = self.resolved_object(&field)?;
-            let summary = field.package.summary();
-            summary
-                .name(summary.exports[field.export_index].object_name)
-                .to_owned()
-        };
+        let field_object = self.resolved_object(&field)?;
+        let field_summary = field_object.package.summary();
+        let field_export = &field_summary.exports[field_object.export_index];
+        let field_name = field_summary.name(field_export.object_name);
         if actor == self.player_actor && field_name.eq_ignore_ascii_case("Player") {
             return self.object_handle(host_player_id()).map(Value::Object);
         }
@@ -465,34 +462,19 @@ impl ScriptRuntime {
                 }
             };
         };
-        let intrinsic_class = {
-            let field = self.resolved_object(&field)?;
-            let summary = field.package.summary();
-            let export = &summary.exports[field.export_index];
-            summary
-                .name(export.object_name)
-                .eq_ignore_ascii_case("Class")
-                && summary
-                    .object_name(export.outer)
-                    .is_some_and(|owner| owner.eq_ignore_ascii_case("Object"))
+        let owned_by_object = || {
+            field_summary
+                .object_name(field_export.outer)
+                .is_some_and(|owner| owner.eq_ignore_ascii_case("Object"))
         };
+        let intrinsic_class = field_name.eq_ignore_ascii_case("Class") && owned_by_object();
         if intrinsic_class {
             let class = self
                 .execution_class_id(actor)
                 .ok_or(DispatchError::UnregisteredActor { actor })?;
             return self.object_handle(class).map(Value::Object);
         }
-        let intrinsic_name = {
-            let field = self.resolved_object(&field)?;
-            let summary = field.package.summary();
-            let export = &summary.exports[field.export_index];
-            summary
-                .name(export.object_name)
-                .eq_ignore_ascii_case("Name")
-                && summary
-                    .object_name(export.outer)
-                    .is_some_and(|owner| owner.eq_ignore_ascii_case("Object"))
-        };
+        let intrinsic_name = field_name.eq_ignore_ascii_case("Name") && owned_by_object();
         if intrinsic_name {
             let object = self
                 .actor_objects
@@ -511,7 +493,12 @@ impl ScriptRuntime {
             ));
         }
         let value = if actor == current_actor {
-            current_instance.get(&field).cloned()
+            // The executing actor's state is not in `self`, so convert it
+            // without copying it first.
+            if let Some(value) = current_instance.get(&field) {
+                return self.frame_value(value);
+            }
+            None
         } else {
             self.instances
                 .get(&actor)
@@ -521,10 +508,7 @@ impl ScriptRuntime {
         };
         match value {
             Some(value) => self.frame_value(&value),
-            None => {
-                let field = self.resolved_object(&field)?;
-                Ok(self.zero_field_value(&field)?.unwrap_or(Value::None))
-            }
+            None => Ok(self.zero_field_value(&field_object)?.unwrap_or(Value::None)),
         }
     }
 
