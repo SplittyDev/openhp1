@@ -848,7 +848,11 @@ output arguments.
 `SetBase` maintains the reverse direct-base index used to carry attachments
 during movement. It updates the old and new base's saturating `StandingCount`
 before their `Detach` and `Attach` events, rejects self/descendant cycles, and
-then sends the child's `BaseChange`. Destroying a base clears its direct
+then sends the child's `BaseChange` when its `bNotifyActor` argument is set
+(`AActor::SetBase`, HP2 `Engine.dll` `0x10381430`, HP1 `0x1037a6f0`). Every
+retail `SetBase` call in both `Engine.dll`s passes 1, including
+`execSetBase`, `FindBase`, physics floor changes and actor destruction, except
+the two calls in the level-start basing loop, which pass 0. Destroying a base clears its direct
 children through the same path after `Destroyed`. An actor's serialized
 `Level` base is retained for base-chain reads but is never a direct attachment:
 it receives no reverse child, `StandingCount`, `Attach`, or `Detach` update.

@@ -567,7 +567,7 @@ impl ScriptRuntime {
                 self.level_info
                     .and_then(|level| self.actor_objects.get(&level).cloned())
             });
-        self.set_actor_base(actor, class, instance, base, actions)?;
+        self.set_actor_base(actor, class, instance, base, actions, true)?;
         self.call_actor_event(
             actor,
             class,
@@ -888,7 +888,7 @@ impl ScriptRuntime {
         let floor = self.test_move_actor(actor, class, step_down.to_array(), instance)?;
         if floor.fraction == 1.0 || floor.normal.z < WALKABLE_FLOOR_Z {
             self.set_actor_physics(actor, class, instance, PHYS_FALLING, actions)?;
-            self.set_actor_base(actor, class, instance, None, actions)?;
+            self.set_actor_base(actor, class, instance, None, actions, true)?;
         } else {
             let floor =
                 self.try_move_actor(actor, class, step_down.to_array(), instance, actions)?;
@@ -896,7 +896,7 @@ impl ScriptRuntime {
                 let base = floor
                     .actor
                     .and_then(|actor| self.actor_objects.get(&actor).cloned());
-                self.set_actor_base(actor, class, instance, base, actions)?;
+                self.set_actor_base(actor, class, instance, base, actions, true)?;
             }
         }
         if !self.actor_bool(class, instance, "bJustTeleported")? {
@@ -1192,7 +1192,7 @@ impl ScriptRuntime {
                                 self.level_info
                                     .and_then(|level| self.actor_objects.get(&level).cloned())
                             });
-                        self.set_actor_base(actor, class, instance, base, actions)?;
+                        self.set_actor_base(actor, class, instance, base, actions, true)?;
                     }
                 }
             }

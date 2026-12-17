@@ -1155,7 +1155,7 @@ impl ScriptRuntime {
                 StoredValue::Object(base) => base,
                 value => return Err(format!("SetBase object is {value:?}")),
             };
-            self.set_actor_base(actor, actor_class, instance, base, actions)?;
+            self.set_actor_base(actor, actor_class, instance, base, actions, true)?;
             return Ok(Value::None);
         }
         if index == SET_OWNER {

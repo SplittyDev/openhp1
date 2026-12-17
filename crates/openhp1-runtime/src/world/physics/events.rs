@@ -69,7 +69,7 @@ impl ScriptRuntime {
             actions,
         )?;
         let base = hit_actor.and_then(|actor| self.actor_objects.get(&actor).cloned());
-        self.set_actor_base(actor, class, instance, base, actions)?;
+        self.set_actor_base(actor, class, instance, base, actions, true)?;
         if !pawn {
             self.set_actor_value(class, instance, "Velocity", Value::Vector([0.0; 3]))?;
         }

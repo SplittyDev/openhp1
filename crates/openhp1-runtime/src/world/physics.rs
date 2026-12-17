@@ -598,7 +598,7 @@ impl ScriptRuntime {
                     None if floor.node.is_some() => self.actor_object(class, instance, "Level")?,
                     None => None,
                 };
-                self.set_actor_base(actor, class, instance, base, actions)?;
+                self.set_actor_base(actor, class, instance, base, actions, true)?;
             }
         }
         Ok(true)
@@ -612,7 +612,7 @@ impl ScriptRuntime {
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
         self.set_actor_physics(actor, class, instance, PHYS_FALLING, actions)?;
-        self.set_actor_base(actor, class, instance, None, actions)
+        self.set_actor_base(actor, class, instance, None, actions, true)
     }
 
     pub(in crate::world) fn set_actor_physics(
@@ -639,7 +639,7 @@ impl ScriptRuntime {
                 None if floor.node.is_some() => self.actor_object(class, instance, "Level")?,
                 None => None,
             };
-            self.set_actor_base(actor, class, instance, base, actions)?;
+            self.set_actor_base(actor, class, instance, base, actions, true)?;
         }
         Ok(())
     }

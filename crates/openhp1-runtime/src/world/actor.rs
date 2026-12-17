@@ -614,6 +614,7 @@ impl ScriptRuntime {
                         &mut child_instance,
                         Some(base.clone()),
                         actions,
+                        true,
                     )?;
                 }
                 Ok::<_, String>(())

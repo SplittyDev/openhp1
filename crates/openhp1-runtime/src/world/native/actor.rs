@@ -745,7 +745,7 @@ impl ScriptRuntime {
             Some(value) => return Err(format!("Destroy property bDeleteMe is {value:?}")),
         }
         instance.insert(field, StoredValue::Value(Value::Bool(true)));
-        self.set_actor_base(actor, actor_class, instance, None, actions)?;
+        self.set_actor_base(actor, actor_class, instance, None, actions, true)?;
         self.tick_functions.remove(&actor);
         self.failed_ticks.remove(&actor);
         self.state_frames.remove(&actor);
@@ -788,8 +788,14 @@ impl ScriptRuntime {
                     .instances
                     .remove(&based_actor)
                     .ok_or_else(|| format!("based actor {based_actor} instance is active"))?;
-                let result =
-                    self.set_actor_base(based_actor, &class, &mut based_instance, None, actions);
+                let result = self.set_actor_base(
+                    based_actor,
+                    &class,
+                    &mut based_instance,
+                    None,
+                    actions,
+                    true,
+                );
                 self.instances.insert(based_actor, based_instance);
                 result?;
             }

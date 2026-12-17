@@ -1834,6 +1834,11 @@ impl ScriptRuntime {
         Ok(true)
     }
 
+    /// `AActor::SetBase(NewBase, bNotifyActor)` (HP2 `Engine.dll`
+    /// `0x10381430`, HP1 `0x1037a6f0`). `Detach` and `Attach` go to non-Level
+    /// old and new bases; the actor's own `BaseChange` is sent only when
+    /// `notify` is set. Every retail caller passes 1 except the level-start
+    /// basing loop.
     pub(super) fn set_actor_base(
         &mut self,
         actor: usize,
@@ -1841,6 +1846,7 @@ impl ScriptRuntime {
         instance: &mut InstanceState,
         base: Option<ObjectId>,
         actions: &mut Vec<ActorAction>,
+        notify: bool,
     ) -> std::result::Result<(), String> {
         let field = self
             .find_property(actor_class, "Base", 0)
@@ -1907,6 +1913,9 @@ impl ScriptRuntime {
                 vec![Value::Object(actor_handle)],
                 actions,
             )?;
+        }
+        if !notify {
+            return Ok(());
         }
         self.call_actor_event(
             actor,

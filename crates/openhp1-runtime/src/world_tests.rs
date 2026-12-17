@@ -12323,6 +12323,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
             &mut mount_instance,
             None,
             &mut mount_actions,
+            true,
         )
         .unwrap();
 
@@ -12389,6 +12390,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
             &mut angled_instance,
             None,
             &mut Vec::new(),
+            true,
         )
         .unwrap();
     runtime.instances.get_mut(&0).unwrap().insert(
@@ -12961,7 +12963,14 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         Some(StoredValue::Object(Some(mover_brush)))
     );
     runtime
-        .set_actor_base(0, &mover_class, &mut moving_brush, None, &mut Vec::new())
+        .set_actor_base(
+            0,
+            &mover_class,
+            &mut moving_brush,
+            None,
+            &mut Vec::new(),
+            true,
+        )
         .unwrap();
     let mut key_rotations = vec![StoredValue::Value(Value::Rotator([0; 3])); 8];
     key_rotations[1] = StoredValue::Value(Value::Rotator([0, 16_384, 0]));
