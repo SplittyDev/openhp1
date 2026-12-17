@@ -314,6 +314,22 @@ impl ScriptRuntime {
             .transpose()
             .map_err(|error| error.to_string())?
             .unwrap_or(0);
+        let leaf = point_region.map_or(0, |region| region.leaf);
+        let zone_number = point_region
+            .and_then(|region| u8::try_from(region.zone).ok())
+            .unwrap_or(0);
+        // A pawn that stays in its leaf would get the same region written
+        // back every tick; skip that write and its struct copy.
+        if let Some(field) = self
+            .find_property(class, property, 0)
+            .map_err(|error| error.to_string())?
+            && let Some(StoredValue::Value(Value::Struct(stored))) = instance.get(&field)
+            && stored.get("Zone") == Some(&Value::Object(zone_handle))
+            && stored.get("iLeaf") == Some(&Value::Int(leaf))
+            && stored.get("ZoneNumber") == Some(&Value::Byte(zone_number))
+        {
+            return Ok(false);
+        }
         let StoredValue::Value(Value::Struct(mut region)) =
             self.required_actor_property(class, instance, property)?
         else {
@@ -345,18 +361,8 @@ impl ScriptRuntime {
             )?;
         }
         region.insert("Zone".to_owned(), Value::Object(zone_handle));
-        region.insert(
-            "iLeaf".to_owned(),
-            Value::Int(point_region.map_or(0, |region| region.leaf)),
-        );
-        region.insert(
-            "ZoneNumber".to_owned(),
-            Value::Byte(
-                point_region
-                    .and_then(|region| u8::try_from(region.zone).ok())
-                    .unwrap_or(0),
-            ),
-        );
+        region.insert("iLeaf".to_owned(), Value::Int(leaf));
+        region.insert("ZoneNumber".to_owned(), Value::Byte(zone_number));
         self.set_actor_value(class, instance, property, Value::Struct(region))?;
         if property == "Region"
             && zone_changed
