@@ -1063,30 +1063,7 @@ impl Renderer {
         if mesh.positions.len() != self.vertices.len() {
             return false;
         }
-        let mut dirty = DirtyVertexSpans::default();
-        for (index, vertex) in self.vertices.iter_mut().enumerate() {
-            let material = mesh
-                .vertex_surfaces
-                .get(index)
-                .and_then(|surface| scene.surface_materials.get(*surface))
-                .copied()
-                .unwrap_or_default();
-            let mut updated = *vertex;
-            updated.position = unreal_to_render(mesh.positions[index]).to_array();
-            updated.vertex_color = pack_vertex_color(
-                mesh.vertex_colors.get(index).copied().unwrap_or(Vec3::ONE),
-                material.opacity,
-            );
-            updated.normal =
-                unreal_to_render(mesh.normals.get(index).copied().unwrap_or(Vec3::ZERO))
-                    .normalize_or_zero()
-                    .to_array();
-            updated.environment_map = f32::from(material.environment_map);
-            if bytemuck::bytes_of(&updated) != bytemuck::bytes_of(vertex) {
-                *vertex = updated;
-                dirty.mark(index);
-            }
-        }
+        let mut dirty = refresh_scene_vertices(&mut self.vertices, scene);
         apply_vertex_opacities(&mut self.vertices, scene, &mut dirty);
         for mirror in &mut self.mirrors {
             let Some(plane) = mirror_plane(scene, &self.vertices, mirror.surface) else {
@@ -2227,6 +2204,56 @@ fn display_gamma(brightness: f32) -> f32 {
 }
 
 /// Replaces the packed alpha of the scene's per-frame opacity ranges.
+/// Rebuilds the per-frame vertex fields from `scene` and reports which
+/// vertices changed. Each vertex depends only on its own scene data, so the
+/// walk runs in parallel chunks with an identical result.
+fn refresh_scene_vertices(vertices: &mut [Vertex], scene: &RenderScene) -> DirtyVertexSpans {
+    use rayon::prelude::*;
+    const CHUNK: usize = 16 * 1024;
+    let spans = vertices
+        .par_chunks_mut(CHUNK)
+        .enumerate()
+        .flat_map_iter(|(index, slice)| {
+            let mut dirty = DirtyVertexSpans::default();
+            refresh_vertex_chunk(slice, index * CHUNK, scene, &mut dirty);
+            dirty.spans
+        })
+        .collect();
+    DirtyVertexSpans { spans }
+}
+
+fn refresh_vertex_chunk(
+    vertices: &mut [Vertex],
+    start: usize,
+    scene: &RenderScene,
+    dirty: &mut DirtyVertexSpans,
+) {
+    let mesh = &scene.mesh;
+    for (offset, vertex) in vertices.iter_mut().enumerate() {
+        let index = start + offset;
+        let material = mesh
+            .vertex_surfaces
+            .get(index)
+            .and_then(|surface| scene.surface_materials.get(*surface))
+            .copied()
+            .unwrap_or_default();
+        let mut updated = *vertex;
+        updated.position = unreal_to_render(mesh.positions[index]).to_array();
+        updated.vertex_color = pack_vertex_color(
+            mesh.vertex_colors.get(index).copied().unwrap_or(Vec3::ONE),
+            material.opacity,
+        );
+        updated.normal = unreal_to_render(mesh.normals.get(index).copied().unwrap_or(Vec3::ZERO))
+            .normalize_or_zero()
+            .to_array();
+        updated.environment_map = f32::from(material.environment_map);
+        if bytemuck::bytes_of(&updated) != bytemuck::bytes_of(vertex) {
+            *vertex = updated;
+            dirty.mark(index);
+        }
+    }
+}
+
 fn apply_vertex_opacities(
     vertices: &mut [Vertex],
     scene: &RenderScene,

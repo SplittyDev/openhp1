@@ -36,6 +36,7 @@ egui-winit = { version = "0.35", default-features = false, features = ["wayland"
 glam = "0.30"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 pollster = "0.4"
+rayon = "1.11"
 kira = { version = "0.12", default-features = false, features = ["cpal", "mp1", "mp2", "ogg", "pcm", "vorbis", "wav"] }
 mint = "0.5"
 rustc-hash = "2.1"

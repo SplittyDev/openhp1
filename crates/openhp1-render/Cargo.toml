@@ -9,6 +9,7 @@ rust-version.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 openhp1-scene = { path = "../openhp1-scene" }
+rayon.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true
 
