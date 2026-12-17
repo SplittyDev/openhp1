@@ -52,7 +52,21 @@ thread still waits on the slowest rayon worker in vertex refresh, posing
 and texture stepping.
 
 Close other game instances while measuring; a second running game skews
-frame times by several milliseconds.
+frame times by several milliseconds. Other background load moved absolute
+frame times by about 6 ms between runs in this round, so compare only
+back-to-back runs.
+
+`f8ebae3` and `c43aec3` add a bounded exact-spelling front cache to
+`find_property`: back to back, 19.0 ms without it against 18.3 ms with
+it. Names built at run time reach the cache at fresh addresses, so it
+clears itself at 16k entries.
+
+About 168k of the scene's 470k vertices change position or normal every
+frame, nearly all from skeletal posing. The renderer culls nothing: it
+draws every actor and BSP surface, about 2,800 draw calls. View culling
+of actors, by bounds from the mesh data as UE1 does, would cut draw
+calls and let posing skip vertex skinning for culled actors. Bones, root
+motion and attachments would still update every tick.
 
 Loading a save rewrites that save slot during play. Profile from a copy
 in a spare slot so test runs never overwrite a player's save.
