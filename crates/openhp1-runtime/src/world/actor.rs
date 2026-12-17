@@ -191,7 +191,39 @@ impl ScriptRuntime {
         }
         self.animation_sequences.insert(actor, sequences);
         self.synchronize_animation_command(actor)
-            .map_err(|message| DispatchError::UnresolvedObject { message })
+            .map_err(|message| DispatchError::UnresolvedObject { message })?;
+        self.share_animation_sequences_with_channels(actor)
+    }
+
+    /// Gives an owner's animation channels the owner's sequences, as
+    /// `CreateAnimChannel` does when it creates one: a channel plays the
+    /// owner's skeletal animation. Channels restored from a save need this
+    /// again, because saves keep the channel but not the sequence table.
+    pub(super) fn share_animation_sequences_with_channels(
+        &mut self,
+        owner: usize,
+    ) -> DispatchResult<()> {
+        let Some(sequences) = self.animation_sequences.get(&owner).cloned() else {
+            return Ok(());
+        };
+        let channels = self
+            .animation_channels
+            .get(&owner)
+            .map(|channels| {
+                channels
+                    .iter()
+                    .map(|channel| channel.actor)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for channel in channels {
+            self.animation_sequences.insert(channel, sequences.clone());
+            if self.animation_commands.contains_key(&channel) {
+                self.synchronize_animation_command(channel)
+                    .map_err(|message| DispatchError::UnresolvedObject { message })?;
+            }
+        }
+        Ok(())
     }
 
     /// The lowercase sequence names an actor with `mesh` and `skel_anim`

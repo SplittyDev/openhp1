@@ -4065,6 +4065,11 @@ fn spawn_bytecode_uses_bsp_find_spot_before_allocating_a_handle() {
         .unwrap();
     assert!(runtime.animation_sequences[&channel_actor].contains_key("attack"));
 
+    // A save keeps the channel but not its sequence table: a restored
+    // channel shares its owner's sequences again.
+    runtime.animation_sequences.remove(&channel_actor);
+    runtime.share_animation_sequences_with_channels(99).unwrap();
+    assert!(runtime.animation_sequences[&channel_actor].contains_key("attack"));
     fs::remove_dir_all(root).unwrap();
 }
 

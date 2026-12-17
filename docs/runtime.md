@@ -1164,7 +1164,13 @@ spawn lifecycle with the source actor as `Owner`, matching
 `AActor::CreateAnimChannel` in the shipped `Engine.dll`. Channel scripts such
 as `Hub5.fluffyHead` dereference that owner for the parent mesh and gameplay
 state. The channel retains the parent's animation sequences and notifications,
-matching the skeletal-mesh pointer copied by the native function.
+matching the skeletal-mesh pointer copied by the native function. A save
+keeps the channel but not that table, so a restored channel, and every
+channel whose owner registers its sequences again, takes the owner's
+sequences. Without them the channel's `PlayAnim` finds no sequence and
+`FinishAnim` returns at once: HP2's `cHarryAnimChannel.stateCast` is
+`FinishAnim(); Owner.StopAiming();`, and the spell is cast from the cast
+animation's notify, so a loaded game would cancel every cast.
 Each registered channel is mirrored to the scene as `SetAnimationChannels`
 with its actor and root bone index, after creation and after a restored save;
 animation requests addressed to a channel actor drive that channel's clock on
