@@ -106,3 +106,154 @@ impl ScriptRuntime {
             .to_owned()
     }
 }
+
+/// The script state that outlives a level: the objects constructed with
+/// `new`, which live in the transient package rather than the level, the
+/// script console among them, and the viewport the console belongs to.
+///
+/// `UGameEngine::LoadMap` replaces only the level, so these keep their
+/// values across travel. The old level's actors do not survive here: the
+/// original's garbage collector nulls only references to pending-kill objects
+/// (HP2 Core.dll 0x1016ca60) and keeps any other still-referenced object
+/// alive, but the runtime drops the old level whole, so a carried reference
+/// to one of its objects reads as `None`.
+#[derive(Debug, Default)]
+pub struct PersistentObjects {
+    script_console: Option<ScriptConsole>,
+    console_slot: Option<usize>,
+    objects: Vec<PersistentObject>,
+    next_script_object: usize,
+    class_unique: HashMap<ObjectId, u32>,
+    host_player_instance: InstanceState,
+    handle_objects: Vec<ObjectId>,
+}
+
+#[derive(Debug)]
+struct PersistentObject {
+    slot: usize,
+    class: ObjectId,
+    name: Option<String>,
+    instance: InstanceState,
+    state: Option<Option<String>>,
+}
+
+impl PersistentObjects {
+    /// The state a new game starts with: no objects yet, and the frontend's
+    /// console.
+    pub fn new(script_console: Option<ScriptConsole>) -> Self {
+        Self {
+            script_console,
+            next_script_object: SCRIPT_OBJECT_SLOT_BASE,
+            ..Self::default()
+        }
+    }
+}
+
+impl ScriptRuntime {
+    /// Takes the state that outlives this runtime's level; see
+    /// [`PersistentObjects`].
+    pub fn take_persistent_objects(&mut self) -> PersistentObjects {
+        let carried = self.script_objects.keys().copied().collect::<HashSet<_>>();
+        let level = self.level_package.clone();
+        let mut objects = Vec::with_capacity(carried.len());
+        for &slot in &carried {
+            let Some(class) = self.script_objects.remove(&slot) else {
+                continue;
+            };
+            let object = runtime_actor_id(slot);
+            self.object_actors.remove(&object);
+            self.actor_objects.remove(&slot);
+            let mut instance = self.instances.remove(&slot).unwrap_or_default();
+            drop_level_references(&mut instance, &carried, level.as_deref());
+            self.state_frames.remove(&slot);
+            objects.push(PersistentObject {
+                slot,
+                class,
+                name: self.script_object_names.remove(&slot),
+                instance,
+                state: self.actor_states.remove(&slot),
+            });
+        }
+        objects.sort_by_key(|object| object.slot);
+        let mut host_player_instance = std::mem::take(&mut self.host_player_instance);
+        drop_level_references(&mut host_player_instance, &carried, level.as_deref());
+        PersistentObjects {
+            script_console: self.script_console,
+            console_slot: self.console_slot.take(),
+            objects,
+            next_script_object: self.next_script_object,
+            class_unique: std::mem::take(&mut self.class_unique),
+            host_player_instance,
+            handle_objects: std::mem::take(&mut self.handle_objects),
+        }
+    }
+
+    /// Installs state another runtime's level left behind, before this
+    /// runtime constructs objects or hands out object handles. Handles keep
+    /// their numbers, so values that hold them stay valid.
+    pub fn restore_persistent_objects(&mut self, objects: PersistentObjects) -> DispatchResult<()> {
+        if !self.handle_objects.is_empty() || !self.script_objects.is_empty() {
+            return Err(DispatchError::UnresolvedObject {
+                message: "persistent objects arrive after the runtime started".to_owned(),
+            });
+        }
+        self.script_console = objects.script_console;
+        self.console_slot = objects.console_slot;
+        self.next_script_object = objects.next_script_object;
+        self.class_unique = objects.class_unique;
+        self.host_player_instance = objects.host_player_instance;
+        for (index, object) in objects.handle_objects.iter().enumerate() {
+            let handle = i32::try_from(index + 1).map_err(|_| DispatchError::ObjectLimit)?;
+            self.object_handles.insert(object.clone(), handle);
+        }
+        self.handle_objects = objects.handle_objects;
+        for object in objects.objects {
+            let id = runtime_actor_id(object.slot);
+            self.object_actors.insert(id.clone(), object.slot);
+            self.actor_objects.insert(object.slot, id);
+            self.script_objects.insert(object.slot, object.class);
+            if let Some(name) = object.name {
+                self.script_object_names.insert(object.slot, name);
+            }
+            self.instances.insert(object.slot, object.instance);
+            if let Some(state) = object.state {
+                self.actor_states.insert(object.slot, state);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Clears references to objects of the level being left: its actors and
+/// any runtime actor, which are not carried.
+fn drop_level_references(
+    instance: &mut InstanceState,
+    carried: &HashSet<usize>,
+    level: Option<&str>,
+) {
+    fn visit(value: &mut StoredValue, carried: &HashSet<usize>, level: Option<&str>) {
+        match value {
+            StoredValue::Array(values) => {
+                for value in values {
+                    visit(value, carried, level);
+                }
+            }
+            StoredValue::Object(object) => {
+                let stale = object.as_ref().is_some_and(|object| {
+                    if object.package.as_ref() == "<runtime>" {
+                        !carried.contains(&object.export_index)
+                    } else {
+                        Some(object.package.as_ref()) == level
+                    }
+                });
+                if stale {
+                    *object = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    for value in instance.values_mut() {
+        visit(value, carried, level);
+    }
+}

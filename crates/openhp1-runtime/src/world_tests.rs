@@ -13918,3 +13918,76 @@ fn a_codeless_state_runs_its_super_states_labels_and_functions() {
     assert_eq!(function.export_index, 5);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn persistent_objects_carry_constructed_objects_and_drop_level_references() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-persistent-objects-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_runtime_package_for("Window")).unwrap();
+    let settings = openhp1_package::GameProfile::HP1.settings();
+
+    let mut runtime = ScriptRuntime::new(&root, &settings).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    runtime
+        .class_defaults
+        .insert(object_id(&package, 0), InstanceState::default());
+    let parent = runtime.construct_class_object(&class).unwrap();
+    let parent_object = runtime.object_for_handle(parent).unwrap();
+    let parent_slot = runtime.object_actors[&parent_object];
+    let child = runtime.construct_class_object(&class).unwrap();
+    let child_object = runtime.object_for_handle(child).unwrap();
+    let level_actor = ObjectId {
+        package: Arc::from("Maps/Level.unr"),
+        export_index: 3,
+    };
+    runtime.level_package = Some(Arc::clone(&level_actor.package));
+    // Fields keyed by the Window package's exports 7, 8, and 9.
+    let field = |export_index| object_id(&package, export_index);
+    let instance = runtime.instances.get_mut(&parent_slot).unwrap();
+    instance.insert(field(7), StoredValue::Object(Some(child_object.clone())));
+    instance.insert(field(8), StoredValue::Object(Some(level_actor)));
+    instance.insert(field(9), StoredValue::Object(Some(runtime_actor_id(4))));
+    runtime
+        .actor_states
+        .insert(parent_slot, Some("UWindow".to_owned()));
+
+    let persistent = runtime.take_persistent_objects();
+    assert!(!runtime.is_script_object(parent_slot));
+
+    let mut next = ScriptRuntime::new(&root, &settings).unwrap();
+    next.restore_persistent_objects(persistent).unwrap();
+    assert!(next.is_script_object(parent_slot));
+    assert_eq!(next.object_for_handle(parent).unwrap(), parent_object);
+    assert_eq!(next.object_for_handle(child).unwrap(), child_object);
+    assert_eq!(next.actor_states[&parent_slot].as_deref(), Some("UWindow"));
+    let instance = &next.instances[&parent_slot];
+    assert_eq!(
+        instance.get(&field(7)),
+        Some(&StoredValue::Object(Some(child_object)))
+    );
+    assert_eq!(instance.get(&field(8)), Some(&StoredValue::Object(None)));
+    assert_eq!(instance.get(&field(9)), Some(&StoredValue::Object(None)));
+    // A later object gets a fresh slot rather than a carried one.
+    let next_package = next.packages.load_path(&package_path).unwrap();
+    next.class_defaults
+        .insert(object_id(&next_package, 0), InstanceState::default());
+    let later = next
+        .construct_class_object(&ResolvedObject {
+            package: next_package,
+            export_index: 0,
+        })
+        .unwrap();
+    let later_object = next.object_for_handle(later).unwrap();
+    assert!(next.object_actors[&later_object] > parent_slot + 1);
+}

@@ -14,8 +14,8 @@ use glam::{Mat3, Quat, Vec3};
 use openhp1_audio::{AudioPlayer, SoundFlags};
 use openhp1_render::{Camera, DisplaySettings, RenderStats, Renderer, RendererSettings};
 use openhp1_runtime::{
-    ActorAction, ConsoleCommandAction, ConsoleCommandHost, ConsoleCommands, PlayerInput,
-    PlayerTravelState, PlayerView, ScriptRuntime, Value,
+    ActorAction, ConsoleCommandAction, ConsoleCommandHost, ConsoleCommands, PersistentObjects,
+    PlayerInput, PlayerTravelState, PlayerView, ScriptRuntime, Value,
 };
 use openhp1_scene::{
     LoadedScene, Rotator, apply_runtime_actions_with, initialize_runtime_with_console,
@@ -185,6 +185,7 @@ impl ApplicationHandler for GameApp {
                     let slot = saved.slot;
                     let mut debug_console = DeveloperConsole::new();
                     std::mem::swap(&mut debug_console, &mut graphics.debug_console);
+                    let persistent = graphics.runtime.take_persistent_objects();
                     // Some Windows configurations reject overlapping wgpu stacks for one window.
                     drop(graphics);
                     match Graphics::new_with_save(
@@ -192,6 +193,7 @@ impl ApplicationHandler for GameApp {
                         scene,
                         &saved.bytes,
                         graphics_settings,
+                        persistent,
                         self.load_frontend,
                     ) {
                         Ok(mut replacement) => {
@@ -223,6 +225,7 @@ impl ApplicationHandler for GameApp {
                     let session = graphics.game_ui.session();
                     let mut debug_console = DeveloperConsole::new();
                     std::mem::swap(&mut debug_console, &mut graphics.debug_console);
+                    let persistent = graphics.runtime.take_persistent_objects();
                     // Some Windows configurations reject overlapping wgpu stacks for one window.
                     drop(graphics);
                     match Graphics::new_with_settings(
@@ -231,6 +234,7 @@ impl ApplicationHandler for GameApp {
                         graphics_settings,
                         save_slot.is_some(),
                         travel.as_ref(),
+                        persistent,
                         self.load_frontend,
                     ) {
                         Ok(mut replacement) => {
@@ -603,8 +607,10 @@ fn initialize_saved_runtime(
     scene: &mut LoadedScene,
     console: ConsoleCommands,
     in_hub_flow: bool,
+    persistent: PersistentObjects,
 ) -> Result<(ScriptRuntime, usize)> {
-    let mut runtime = initialize_runtime_with_console(scene, console, in_hub_flow, |_| Ok(()))?;
+    let mut runtime =
+        initialize_runtime_with_console(scene, console, in_hub_flow, persistent, |_| Ok(()))?;
     let mut deferred_calls = 0;
     let actions = runtime.dispatch_player_event("Possess", &[])?;
     deferred_calls += apply_runtime_actions_with(scene, &mut runtime, actions, |_| Ok(()))?.1;
@@ -628,6 +634,7 @@ impl Graphics {
             renderer_override,
             false,
             None,
+            PersistentObjects::new(None),
             load_frontend,
         )
     }
@@ -638,6 +645,7 @@ impl Graphics {
         graphics_settings: GraphicsSettings,
         in_hub_flow: bool,
         travel: Option<&PlayerTravelState>,
+        persistent: PersistentObjects,
         load_frontend: FrontendLoader,
     ) -> Result<Self> {
         Self::new_inner(
@@ -648,6 +656,7 @@ impl Graphics {
             None,
             in_hub_flow,
             travel,
+            persistent,
             load_frontend,
         )
     }
@@ -657,6 +666,7 @@ impl Graphics {
         scene: LoadedScene,
         bytes: &[u8],
         graphics_settings: GraphicsSettings,
+        persistent: PersistentObjects,
         load_frontend: FrontendLoader,
     ) -> Result<Self> {
         Self::new_inner(
@@ -667,6 +677,7 @@ impl Graphics {
             None,
             true,
             None,
+            persistent,
             load_frontend,
         )
     }
@@ -679,6 +690,7 @@ impl Graphics {
         renderer_override: Option<RendererSettings>,
         in_hub_flow: bool,
         travel: Option<&PlayerTravelState>,
+        persistent: PersistentObjects,
         load_frontend: FrontendLoader,
     ) -> Result<Self> {
         let mut last_error = None;
@@ -732,13 +744,14 @@ impl Graphics {
             }
         };
         let (mut runtime, mut deferred_calls) = if saved.is_some() {
-            initialize_saved_runtime(&mut scene, console.clone(), in_hub_flow)?
+            initialize_saved_runtime(&mut scene, console.clone(), in_hub_flow, persistent)?
         } else {
             (
                 initialize_runtime_with_console(
                     &mut scene,
                     console.clone(),
                     in_hub_flow,
+                    persistent,
                     |action| play_audio_action(audio.as_mut(), action),
                 )?,
                 0,
@@ -2469,13 +2482,20 @@ mod tests {
         let settings = openhp1_package::GameProfile::HP1.settings();
         let mut source_scene = LoadedScene::load(map.clone(), &settings).unwrap();
         let source_console = ConsoleCommands::headless(&game_root, &settings).unwrap();
-        let (source, _) =
-            initialize_saved_runtime(&mut source_scene, source_console, true).unwrap();
+        let (source, _) = initialize_saved_runtime(
+            &mut source_scene,
+            source_console,
+            true,
+            PersistentObjects::new(None),
+        )
+        .unwrap();
         let snapshot = source.save_game("Maps/Lev_Tut2.unr").unwrap();
 
         let mut scene = LoadedScene::load(map, &settings).unwrap();
         let console = ConsoleCommands::headless(&game_root, &settings).unwrap();
-        let (mut runtime, _) = initialize_saved_runtime(&mut scene, console, true).unwrap();
+        let (mut runtime, _) =
+            initialize_saved_runtime(&mut scene, console, true, PersistentObjects::new(None))
+                .unwrap();
         let actions = runtime
             .restore_game("Maps/Lev_Tut2.unr", &snapshot)
             .unwrap();

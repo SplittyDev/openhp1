@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 
 use anyhow::{Context, Result};
 use glam::Vec3;
-use openhp1_runtime::{ActorAction, ConsoleCommandHost, PlayerTravelState, ScriptRuntime};
+use openhp1_runtime::{
+    ActorAction, ConsoleCommandHost, PersistentObjects, PlayerTravelState, ScriptRuntime,
+};
 use tracing::{info, warn};
 
 use crate::{LoadedScene, Rotator};
@@ -28,12 +30,14 @@ pub fn initialize_runtime_with(
     Ok(runtime)
 }
 
-/// Starts the map's runtime for a game session. The caller logs the player
-/// in and must then call [`resolve_player_game_state`] before HUD setup.
+/// Starts the map's runtime for a game session, with the objects the previous
+/// level's runtime left behind. The caller logs the player in and must then
+/// call [`resolve_player_game_state`] before HUD setup.
 pub fn initialize_runtime_with_console(
     scene: &mut LoadedScene,
     console: impl ConsoleCommandHost + 'static,
     in_hub_flow: bool,
+    persistent: PersistentObjects,
     external: impl FnMut(ActorAction) -> Result<()>,
 ) -> Result<ScriptRuntime> {
     let game_root = scene
@@ -43,6 +47,7 @@ pub fn initialize_runtime_with_console(
         .context("map path must be inside the game's Maps directory")?;
     let settings = scene.settings().clone();
     let mut runtime = ScriptRuntime::new(game_root, &settings)?;
+    runtime.restore_persistent_objects(persistent)?;
     runtime.set_console_command_host(console);
     runtime.set_in_hub_flow(in_hub_flow)?;
     initialize_runtime_after_creation(scene, &mut runtime, external, true)?;
@@ -55,6 +60,7 @@ pub fn initialize_runtime_with_console_unstarted(
     scene: &mut LoadedScene,
     console: impl ConsoleCommandHost + 'static,
     in_hub_flow: bool,
+    persistent: PersistentObjects,
 ) -> Result<ScriptRuntime> {
     let game_root = scene
         .path
@@ -63,6 +69,7 @@ pub fn initialize_runtime_with_console_unstarted(
         .context("map path must be inside the game's Maps directory")?;
     let settings = scene.settings().clone();
     let mut runtime = ScriptRuntime::new(game_root, &settings)?;
+    runtime.restore_persistent_objects(persistent)?;
     runtime.set_console_command_host(console);
     runtime.set_in_hub_flow(in_hub_flow)?;
     initialize_runtime_after_creation(scene, &mut runtime, |_| Ok(()), false)?;

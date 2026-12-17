@@ -122,6 +122,23 @@ and `bSpaceReleased`, and the shell's `bInHubFlow`) go to the script console
 once it exists, and to the host console's fields before that; those fields
 are copied onto the script console when it is built.
 
+### Objects that outlive a level
+
+`UGameEngine::LoadMap` replaces only the level: objects constructed with `new`
+live in the transient package, so the script console, its UWindow root, and
+its menus keep their state across travel and save loads. The shell rebuilds
+its runtime for each level, so it moves that state with
+`ScriptRuntime::take_persistent_objects` and
+`restore_persistent_objects` (`world/script_object.rs`), which must run
+before the new runtime constructs objects or hands out object handles.
+Carried objects keep their execution slots and names, their state, the
+viewport's fields, and the whole object-handle table, so values that hold
+handles stay valid. Latent state code of a carried object does not resume.
+The original's garbage collector nulls only references to pending-kill
+objects (`Core.dll` `0x1016ca60`) and keeps any other still-referenced object
+alive; the runtime drops the old level whole, so a carried reference to one
+of its actors, or to any runtime actor, reads as `None`.
+
 `ScriptRuntime::set_input_buttons` sets the player's `Button` bytes for the
 keys a frontend reads from `[Engine.Input]`: 1 while a held key's binding
 names the button directly or through an alias, as `UInput` executes `Button`,

@@ -17,8 +17,9 @@ pub use world::{
     ActorAction, AnimationChannelBinding, BossHealthUiState, BspDecalAttachment, CanvasTile,
     ConsoleCommandHost, ConsoleCommandResponse, DispatchError, DispatchResult, FluffyHeadUiState,
     HudGameKind, HudGameUiState, HudWarningUiState, ParticleColor, ParticleEmitter, ParticleFloat,
-    ParticleTexture, ParticleWind, PlayerLumos, PlayerMusic, PlayerTravelState, PlayerUiState,
-    RuntimeObject, ScriptConsole, ScriptRuntime, ScriptedTextureDraw, WeaponAttachment,
+    ParticleTexture, ParticleWind, PersistentObjects, PlayerLumos, PlayerMusic, PlayerTravelState,
+    PlayerUiState, RuntimeObject, ScriptConsole, ScriptRuntime, ScriptedTextureDraw,
+    WeaponAttachment,
 };
 
 pub(crate) use frame::{

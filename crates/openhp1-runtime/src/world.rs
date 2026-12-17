@@ -44,6 +44,7 @@ pub use actor::{
 pub use canvas::CanvasTile;
 pub use error::{DispatchError, DispatchResult};
 pub use host_console::ScriptConsole;
+pub use script_object::PersistentObjects;
 pub use scripted_texture::ScriptedTextureDraw;
 
 #[derive(Clone, Debug, PartialEq)]
