@@ -1,6 +1,9 @@
 use super::execution::{fields, local_fields};
 use super::*;
 
+/// Upper bound on `find_property`'s exact-spelling front cache.
+const FIELD_LOOKUP_LIMIT: usize = 16 * 1024;
+
 fn ini_string(value: &str) -> Option<String> {
     (!value.contains(['\r', '\n'])
         && value.trim() == value
@@ -1078,6 +1081,11 @@ impl ScriptRuntime {
             return Ok(lookup.field.clone());
         }
         let field = self.find_property_uncached(class, name, depth)?;
+        // Names built at run time arrive at fresh addresses. Start over when
+        // full so the cache stays bounded and frequently read names return.
+        if self.field_lookups.len() >= FIELD_LOOKUP_LIMIT {
+            self.field_lookups.clear();
+        }
         self.field_lookups.insert(
             fast_key,
             FieldLookup {
