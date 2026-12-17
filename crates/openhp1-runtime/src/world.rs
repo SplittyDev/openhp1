@@ -557,35 +557,35 @@ fn runtime_actor_id(actor: usize) -> ObjectId {
 
 fn host_player_id() -> ObjectId {
     ObjectId {
-        package: Arc::from("<host-player>"),
+        package: Arc::clone(&HOST_PLAYER),
         export_index: 0,
     }
 }
 
 fn host_console_id() -> ObjectId {
     ObjectId {
-        package: Arc::from("<host-console>"),
+        package: Arc::clone(&HOST_CONSOLE),
         export_index: 0,
     }
 }
 
 fn host_canvas_id() -> ObjectId {
     ObjectId {
-        package: Arc::from("<host-canvas>"),
+        package: Arc::clone(&HOST_CANVAS),
         export_index: 0,
     }
 }
 
 fn host_menu_book_id() -> ObjectId {
     ObjectId {
-        package: Arc::from("<host-menu-book>"),
+        package: Arc::clone(&HOST_MENU_BOOK),
         export_index: 0,
     }
 }
 
 fn host_quidditch_page_id() -> ObjectId {
     ObjectId {
-        package: Arc::from("<host-quidditch-page>"),
+        package: Arc::clone(&HOST_QUIDDITCH_PAGE),
         export_index: 0,
     }
 }
@@ -630,3 +630,16 @@ fn object_reference(index: i32) -> ObjectReference {
 #[cfg(test)]
 #[path = "world_tests.rs"]
 mod tests;
+
+// Shared package names for host-owned objects, so building their
+// `ObjectId`s does not allocate.
+static HOST_PLAYER: std::sync::LazyLock<Arc<str>> =
+    std::sync::LazyLock::new(|| Arc::from("<host-player>"));
+static HOST_CONSOLE: std::sync::LazyLock<Arc<str>> =
+    std::sync::LazyLock::new(|| Arc::from("<host-console>"));
+static HOST_CANVAS: std::sync::LazyLock<Arc<str>> =
+    std::sync::LazyLock::new(|| Arc::from("<host-canvas>"));
+static HOST_MENU_BOOK: std::sync::LazyLock<Arc<str>> =
+    std::sync::LazyLock::new(|| Arc::from("<host-menu-book>"));
+static HOST_QUIDDITCH_PAGE: std::sync::LazyLock<Arc<str>> =
+    std::sync::LazyLock::new(|| Arc::from("<host-quidditch-page>"));
