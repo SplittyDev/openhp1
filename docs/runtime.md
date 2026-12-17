@@ -129,6 +129,16 @@ values across latent `Sleep` and `FinishAnim` actions. `GotoState`,
 `GotoLabel`, and `Stop` operate on that retained frame rather than restarting
 the state body.
 
+Labels and state functions resolve through the state's `SuperField` chain.
+`UObject::GotoLabel` (HP2 `Core.dll` `0x10132960`) walks each super state's
+label table. `UObject::FindObjectField` (`0x1015da10`) consults the active
+state's linked function hash before the class's. The class's most derived
+state of the requested name starts the walk. An implicit override's super
+state is the parent class's state of that name; `state B extends A` names `A`.
+A state with no code of its own runs its super state's labels, as in HP2's
+`HPawn.stateLeadingActor`, which `extends patrol` and so drives cutscene
+`LeadActor` movement through `patrol`.
+
 Entering a different state restores that state's authored event probe mask.
 Runtime `Enable` and `Disable` changes last only for the current activation;
 re-entering a state must not inherit an event disabled during an earlier visit.

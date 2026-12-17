@@ -13638,3 +13638,157 @@ fn saved_pre_pivot_z_eases_walking_pawns_over_steps() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Builds a class whose `stateLeading` declares no code and `extends patrol`,
+/// the shape of HP2's `HPawn.stateLeadingActor`.
+fn synthetic_super_state_package() -> Vec<u8> {
+    const HEADER_SIZE: usize = 44;
+    let names: [&[u8]; 8] = [
+        b"Leader\0",
+        b"patrol\0",
+        b"stateLeading\0",
+        b"State\0",
+        b"Function\0",
+        b"Greet\0",
+        b"Begin\0",
+        b"None\0",
+    ];
+    // (class, outer, name): the class, the `State` and `Function` metaclasses,
+    // `Leader.patrol`, `Leader.stateLeading` and `Leader.patrol.Greet`.
+    let exports: [(u8, i32, u8); 6] = [
+        (0, 0, 0),
+        (0, 0, 3),
+        (0, 0, 4),
+        (2, 1, 1),
+        (2, 1, 2),
+        (3, 4, 5),
+    ];
+    let name_offset = HEADER_SIZE;
+    let export_offset = name_offset
+        + names
+            .iter()
+            .map(|name| name.len() + size_of::<u32>())
+            .sum::<usize>();
+    let mut bytes = Vec::new();
+    bytes.extend(openhp1_package::PACKAGE_MAGIC.to_le_bytes());
+    bytes.extend(61_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    for value in [
+        names.len() as i32,
+        name_offset as i32,
+        exports.len() as i32,
+        export_offset as i32,
+        0,
+        export_offset as i32,
+        0,
+        0,
+    ] {
+        bytes.extend(value.to_le_bytes());
+    }
+    for name in names {
+        bytes.extend(name);
+        bytes.extend(0_u32.to_le_bytes());
+    }
+    for (class, outer, name) in exports {
+        bytes.extend([class, 0]);
+        bytes.extend(outer.to_le_bytes());
+        bytes.push(name);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
+#[test]
+fn a_codeless_state_runs_its_super_states_labels_and_functions() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-super-state-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(&package_path, synthetic_super_state_package()).unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    runtime
+        .scripts
+        .insert(object_id(&package, 0), synthetic_class_script(0));
+
+    let state_script = |export_index, base_field, bytes: Vec<u8>, tokens| {
+        Arc::new(ScriptExport {
+            export_index,
+            class_name: "State".to_owned(),
+            base_field,
+            next_field: ObjectReference::None,
+            script_text: ObjectReference::None,
+            children: ObjectReference::None,
+            friendly_name: export_index,
+            line: 0,
+            text_position: 0,
+            bytecode: Bytecode {
+                version: 61,
+                raw_len: bytes.len(),
+                bytes,
+                tokens,
+            },
+            metadata: ScriptMetadata::State(openhp1_script::StateMetadata {
+                probe_mask: 0,
+                ignore_mask: 0,
+                label_table_offset: 0,
+                flags: 0,
+            }),
+        })
+    };
+    let token = |offset, opcode| Token {
+        offset,
+        depth: 0,
+        opcode,
+        call: None,
+    };
+    // `patrol`: `Begin: Stop`, then its label table.
+    let mut patrol = vec![0x08, 0x0c];
+    patrol.extend(6_i32.to_le_bytes());
+    patrol.extend(0_u32.to_le_bytes());
+    patrol.extend(7_i32.to_le_bytes());
+    patrol.extend(0_u32.to_le_bytes());
+    runtime.scripts.insert(
+        object_id(&package, 3),
+        state_script(
+            3,
+            ObjectReference::None,
+            patrol,
+            vec![token(0, 0x08), token(1, 0x0c)],
+        ),
+    );
+    // `stateLeading extends patrol` compiles to a lone `Stop` with no labels.
+    runtime.scripts.insert(
+        object_id(&package, 4),
+        state_script(
+            4,
+            ObjectReference::Export(3),
+            vec![0x08],
+            vec![token(0, 0x08)],
+        ),
+    );
+
+    let (state, offset) = runtime
+        .find_state_label(&class, "stateLeading", "Begin")
+        .unwrap()
+        .expect("the super state's Begin label");
+    assert_eq!((state.export_index, offset), (3, 0));
+    let function = runtime
+        .find_state_function(class, "stateLeading", "Greet", 0)
+        .unwrap()
+        .expect("the super state's function");
+    assert_eq!(function.export_index, 5);
+    fs::remove_dir_all(root).unwrap();
+}

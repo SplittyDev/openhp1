@@ -89,13 +89,25 @@ impl ScriptRuntime {
                         .name(export.object_name)
                         .eq_ignore_ascii_case(state_name)
             }) {
-                let state = ResolvedObject {
+                // `UObject::GotoLabel` (HP2 `Core.dll` `0x10132960`) searches
+                // the state's label table, then each super state's through
+                // `SuperField`: a state that `extends` another and declares no
+                // code of its own runs its parent's.
+                let mut state = ResolvedObject {
                     package: Arc::clone(&class.package),
                     export_index,
                 };
-                if let Some(target) = self.state_label(&state, label)? {
-                    return Ok(Some((state, target)));
+                for _ in 0..MAX_CALL_DEPTH {
+                    if let Some(target) = self.state_label(&state, label)? {
+                        return Ok(Some((state, target)));
+                    }
+                    let base_field = self.script(&state)?.base_field;
+                    match self.packages.resolve(&state.package, base_field)? {
+                        Some(base) => state = base,
+                        None => return Ok(None),
+                    }
                 }
+                return Err(DispatchError::CallDepth);
             }
             let Some(base) = self.base_class(&class)? else {
                 return Ok(None);
@@ -285,14 +297,18 @@ impl ScriptRuntime {
         Ok(function)
     }
 
-    fn find_state_function(
+    /// Finds `function_name` in the actor's state the way `UObject::FindFunction`
+    /// does: the class's most derived state named `state_name`, then each
+    /// super state through `SuperField` (an implicit override's super state is
+    /// the parent class's state of that name; `state A extends B` names `B`).
+    pub(super) fn find_state_function(
         &mut self,
         mut class: ResolvedObject,
         state_name: &str,
         function_name: &str,
         mut depth: usize,
     ) -> DispatchResult<Option<ResolvedObject>> {
-        loop {
+        let mut state = loop {
             if depth >= MAX_CALL_DEPTH {
                 return Err(DispatchError::CallDepth);
             }
@@ -305,8 +321,22 @@ impl ScriptRuntime {
                     && summary
                         .name(export.object_name)
                         .eq_ignore_ascii_case(state_name)
-            }) && let Some(function) = summary.exports.iter().position(|export| {
-                export.outer == ObjectReference::Export(state)
+            }) {
+                break ResolvedObject {
+                    package: class.package,
+                    export_index: state,
+                };
+            }
+            let Some(base) = self.base_class(&class)? else {
+                return Ok(None);
+            };
+            class = base;
+            depth += 1;
+        };
+        for _ in 0..MAX_CALL_DEPTH {
+            let summary = state.package.summary();
+            if let Some(function) = summary.exports.iter().position(|export| {
+                export.outer == ObjectReference::Export(state.export_index)
                     && summary
                         .class_name(export)
                         .is_some_and(|name| name.eq_ignore_ascii_case("Function"))
@@ -315,17 +345,17 @@ impl ScriptRuntime {
                         .eq_ignore_ascii_case(function_name)
             }) {
                 return Ok(Some(ResolvedObject {
-                    package: class.package,
+                    package: state.package,
                     export_index: function,
                 }));
             }
-
-            let Some(base) = self.base_class(&class)? else {
-                return Ok(None);
-            };
-            class = base;
-            depth += 1;
+            let base_field = self.script(&state)?.base_field;
+            match self.packages.resolve(&state.package, base_field)? {
+                Some(base) => state = base,
+                None => return Ok(None),
+            }
         }
+        Err(DispatchError::CallDepth)
     }
 
     pub(super) fn find_state(
