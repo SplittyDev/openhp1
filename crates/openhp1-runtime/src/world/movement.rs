@@ -1838,7 +1838,7 @@ impl ScriptRuntime {
                 };
             }
         }
-        if current.brush.is_some() {
+        if current.brush.is_some() && self.mover_trace.is_some() {
             let actor_hits = hits
                 .iter()
                 .map(|hit| {
@@ -2134,13 +2134,14 @@ impl ScriptRuntime {
             if actor == current.actor || self.destroyed.contains(&actor) {
                 continue;
             }
-            let other = self.collision_actors[actor].as_ref().unwrap().actor.clone();
+            // Reject by bounds before copying the candidate, as most are far away.
+            let other = &self.collision_actors[actor].as_ref().unwrap().actor;
             if (other.brush.is_some() && !collide_world)
                 || (other.brush.is_none() && !current.collide_actors)
             {
                 continue;
             }
-            let Some((other_location, other_extents)) = collision_actor_world_bounds(&other) else {
+            let Some((other_location, other_extents)) = collision_actor_world_bounds(other) else {
                 continue;
             };
             if other_location.x + other_extents.x < query_minimum.x
@@ -2151,6 +2152,7 @@ impl ScriptRuntime {
             {
                 continue;
             }
+            let other = other.clone();
             let own_base_blocks = !matches!(
                 evaluation,
                 MovementEvaluation::Real {
