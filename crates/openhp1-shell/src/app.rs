@@ -1398,13 +1398,16 @@ impl Graphics {
             }
             CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.device, &self.config);
+                self.submit_pending_writes();
                 return RenderOutcome::Continue;
             }
             CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
+                self.submit_pending_writes();
                 return RenderOutcome::Continue;
             }
             CurrentSurfaceTexture::Validation => {
                 self.last_error = Some("wgpu rejected the game surface".to_owned());
+                self.submit_pending_writes();
                 return RenderOutcome::Continue;
             }
         };
@@ -1771,6 +1774,14 @@ impl Graphics {
         } else {
             RenderOutcome::Continue
         }
+    }
+
+    /// Submits the buffer and texture writes queued this frame when no frame
+    /// is drawn. wgpu holds queued writes until the next submit, so a hidden
+    /// or occluded window would otherwise accumulate every frame's vertex
+    /// upload in memory.
+    fn submit_pending_writes(&self) {
+        self.queue.submit(std::iter::empty());
     }
 
     fn save_game(&mut self, slot: u32) -> Result<()> {
