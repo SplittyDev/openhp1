@@ -1379,7 +1379,6 @@ pub(in crate::world) fn update_touching_array(
 
 #[cfg(test)]
 mod animation_tests {
-    use std::collections::HashMap;
 
     use super::{
         LatentAction, ParticleColor, ParticleEmitter, StoredValue, Value, advance_animation_tween,
@@ -1448,7 +1447,7 @@ mod animation_tests {
     #[test]
     fn decodes_authored_particle_color_ranges() {
         let color = |red, green, blue| {
-            Value::Struct(HashMap::from([
+            Value::Struct(crate::value::StructFields::from_iter([
                 ("R".to_owned(), Value::Byte(red)),
                 ("G".to_owned(), Value::Byte(green)),
                 ("B".to_owned(), Value::Byte(blue)),
@@ -1456,10 +1455,12 @@ mod animation_tests {
             ]))
         };
         assert_eq!(
-            particle_color(Some(StoredValue::Value(Value::Struct(HashMap::from([
-                ("Base".to_owned(), color(1, 2, 3)),
-                ("Rand".to_owned(), color(4, 5, 6)),
-            ]))))),
+            particle_color(Some(StoredValue::Value(Value::Struct(
+                crate::value::StructFields::from_iter([
+                    ("Base".to_owned(), color(1, 2, 3)),
+                    ("Rand".to_owned(), color(4, 5, 6)),
+                ])
+            )))),
             ParticleColor {
                 base: [1, 2, 3, 0],
                 random: [4, 5, 6, 0],

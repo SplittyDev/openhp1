@@ -1023,7 +1023,7 @@ impl ScriptRuntime {
             };
             let (minimum, maximum) =
                 self.world_collision_box(actor, actor_class, instance, visual)?;
-            return Ok(Value::Struct(std::collections::HashMap::from([
+            return Ok(Value::Struct(crate::value::StructFields::from_iter([
                 ("Min".to_owned(), Value::Vector(minimum.to_array())),
                 ("Max".to_owned(), Value::Vector(maximum.to_array())),
             ])));

@@ -505,7 +505,7 @@ fn reads_and_writes_vector_struct_members() {
     );
     assert_eq!(frame.local(7), Some(&Value::Vector([1.0, 2.0, 42.0])));
 
-    let mut plane = Value::Struct(HashMap::new());
+    let mut plane = Value::Struct(crate::value::StructFields::default());
     StructMember::Z.set(&mut plane, Value::Float(42.0)).unwrap();
     assert_eq!(StructMember::Z.get(plane).unwrap(), Value::Float(42.0));
 
@@ -539,7 +539,7 @@ fn reads_and_writes_generic_struct_members() {
         tokens: Vec::new(),
     };
     let mut frame = Frame::new(&bytecode);
-    frame.set_local(7, Value::Struct(HashMap::new()));
+    frame.set_local(7, Value::Struct(crate::value::StructFields::default()));
     frame.set_struct_member(
         9,
         StructMember::Field {
@@ -553,7 +553,7 @@ fn reads_and_writes_generic_struct_members() {
     );
     assert_eq!(
         frame.local(7),
-        Some(&Value::Struct(HashMap::from([(
+        Some(&Value::Struct(crate::value::StructFields::from_iter([(
             "Base".to_owned(),
             Value::Float(42.0)
         )])))
@@ -1130,7 +1130,7 @@ fn context_reads_and_writes_remote_struct_members() {
                 remote
                     .get(&field)
                     .cloned()
-                    .unwrap_or_else(|| Value::Struct(HashMap::new())),
+                    .unwrap_or_else(|| Value::Struct(crate::value::StructFields::default())),
             )),
             FrameRequest::SetInstance {
                 receiver: 1,
@@ -1146,7 +1146,7 @@ fn context_reads_and_writes_remote_struct_members() {
     assert_eq!(result, Value::Float(42.0));
     assert_eq!(
         remote.get(&7),
-        Some(&Value::Struct(HashMap::from([(
+        Some(&Value::Struct(crate::value::StructFields::from_iter([(
             "Base".to_owned(),
             Value::Float(42.0)
         )])))

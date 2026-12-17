@@ -362,7 +362,7 @@ impl ScriptRuntime {
                         self.config_component(text, property, "Roll")?,
                     ])),
                     "Color" => {
-                        let mut values = std::collections::HashMap::new();
+                        let mut values = crate::value::StructFields::default();
                         for component in ["R", "G", "B", "A"] {
                             values.insert(
                                 component.to_owned(),
@@ -921,7 +921,7 @@ impl ScriptRuntime {
             return Err(DispatchError::CallDepth);
         }
         let metadata = ScriptExport::decode(&structure.package, structure.export_index)?;
-        let mut values = std::collections::HashMap::new();
+        let mut values = crate::value::StructFields::default();
         if let Some(base) = self
             .packages
             .resolve(&structure.package, metadata.base_field)?
@@ -1244,7 +1244,7 @@ impl ScriptRuntime {
                     match name {
                         "Vector" => Value::Vector([0.0; 3]),
                         "Rotator" => Value::Rotator([0; 3]),
-                        _ => Value::Struct(std::collections::HashMap::new()),
+                        _ => Value::Struct(crate::value::StructFields::default()),
                     }
                 } else {
                     self.zero_values.insert(id, None);

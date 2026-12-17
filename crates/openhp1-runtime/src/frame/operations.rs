@@ -49,7 +49,7 @@ impl StructMember {
             *target = match self {
                 Self::X | Self::Y | Self::Z => Value::Vector([0.0; 3]),
                 Self::Pitch | Self::Yaw | Self::Roll => Value::Rotator([0; 3]),
-                Self::Field { .. } => Value::Struct(HashMap::new()),
+                Self::Field { .. } => Value::Struct(crate::value::StructFields::default()),
             };
         }
         if let Self::Field { name, .. } = self {

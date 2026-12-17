@@ -2553,7 +2553,7 @@ mod iterator_tests {
             (object_id(&source, 0), "warpcoords".to_owned()),
             Some(warp_coords.clone()),
         );
-        let coords = std::collections::HashMap::from([
+        let coords = crate::value::StructFields::from_iter([
             ("Origin".to_owned(), Value::Vector([100.0, 200.0, 300.0])),
             ("XAxis".to_owned(), Value::Vector([0.0, 1.0, 0.0])),
             ("YAxis".to_owned(), Value::Vector([-1.0, 0.0, 0.0])),

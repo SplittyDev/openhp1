@@ -242,7 +242,7 @@ fn pawn_region_change_and_pain_countdown_match_engine_ordering() {
     for name in ["Region", "FootRegion", "HeadRegion"] {
         pawn_instance.insert(
             fields[name].clone(),
-            StoredValue::Value(Value::Struct(std::collections::HashMap::from([(
+            StoredValue::Value(Value::Struct(crate::value::StructFields::from_iter([(
                 "Zone".to_owned(),
                 Value::Object(0),
             )]))),
@@ -1228,7 +1228,7 @@ fn save_snapshot_runtime(root: &std::path::Path, value: i32) -> ScriptRuntime {
             (level, StoredValue::Object(None)),
             (
                 object_id(&package, 10),
-                StoredValue::Value(Value::Struct(std::collections::HashMap::from([(
+                StoredValue::Value(Value::Struct(crate::value::StructFields::from_iter([(
                     "Target".to_owned(),
                     Value::Object(1),
                 )]))),
@@ -2014,7 +2014,7 @@ fn save_config_native_persists_config_properties_without_mutating_default_ini() 
     );
     instance.insert(
         object_id(&package, 10),
-        StoredValue::Value(Value::Struct(std::collections::HashMap::from([
+        StoredValue::Value(Value::Struct(crate::value::StructFields::from_iter([
             ("R".to_owned(), Value::Byte(1)),
             ("G".to_owned(), Value::Byte(2)),
             ("B".to_owned(), Value::Byte(3)),
@@ -2057,7 +2057,7 @@ fn save_config_native_persists_config_properties_without_mutating_default_ini() 
     instance.insert(object_id(&package, 7), StoredValue::Value(Value::Byte(0)));
     instance.insert(
         object_id(&package, 10),
-        StoredValue::Value(Value::Struct(std::collections::HashMap::from([
+        StoredValue::Value(Value::Struct(crate::value::StructFields::from_iter([
             ("R".to_owned(), Value::Byte(5)),
             ("G".to_owned(), Value::Byte(6)),
             ("B".to_owned(), Value::Byte(7)),
@@ -2133,7 +2133,7 @@ fn save_config_native_persists_config_properties_without_mutating_default_ini() 
     assert_eq!(
         fresh_defaults.get(&object_id(&fresh_package, 10)),
         Some(&StoredValue::Value(Value::Struct(
-            std::collections::HashMap::from([
+            crate::value::StructFields::from_iter([
                 ("R".to_owned(), Value::Byte(5)),
                 ("G".to_owned(), Value::Byte(6)),
                 ("B".to_owned(), Value::Byte(7)),
@@ -4429,7 +4429,7 @@ fn outer_tick_dispatches_view_flash_once_but_physics_steps_do_not() {
         ),
         (
             fields["FlashFog"].clone(),
-            StoredValue::Value(Value::Struct(std::collections::HashMap::from([
+            StoredValue::Value(Value::Struct(crate::value::StructFields::from_iter([
                 ("X".to_owned(), Value::Float(0.1)),
                 ("Y".to_owned(), Value::Float(0.2)),
                 ("Z".to_owned(), Value::Float(0.3)),
@@ -13922,7 +13922,7 @@ fn particle_emitters_blend_immediate_superclass_defaults() {
         }
     }
     let float_param = |base, random| {
-        StoredValue::Value(Value::Struct(std::collections::HashMap::from([
+        StoredValue::Value(Value::Struct(crate::value::StructFields::from_iter([
             ("Base".to_owned(), Value::Float(base)),
             ("Rand".to_owned(), Value::Float(random)),
         ])))

@@ -1,4 +1,7 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+
+/// The members of a struct value by name.
+pub type StructFields = FxHashMap<String, Value>;
 
 use crate::{Error, Result};
 
@@ -15,7 +18,7 @@ pub enum Value {
     Object(i32),
     Vector([f32; 3]),
     Rotator([i32; 3]),
-    Struct(HashMap<String, Value>),
+    Struct(StructFields),
     Array(Vec<Value>),
 }
 
