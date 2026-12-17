@@ -97,6 +97,7 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
         start,
         RunSetup {
             load_frontend: frontend_loader::<F>(),
+            light_shaft_classes: F::LIGHT_SHAFT_CLASSES,
             save_dir,
         },
     ))?;

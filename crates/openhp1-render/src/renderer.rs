@@ -175,6 +175,7 @@ pub struct Renderer {
     lightmap_rectangles: Vec<AtlasRectangle>,
     lightmap_sampler: wgpu::Sampler,
     auto_uv: f32,
+    light_shaft_actors: Vec<usize>,
     stats: RenderStats,
     settings: RendererSettings,
     flash: FlashPass,
@@ -1046,6 +1047,7 @@ impl Renderer {
             lightmap_rectangles: lightmap_atlas.rectangles,
             lightmap_sampler,
             auto_uv: 0.0,
+            light_shaft_actors: Vec::new(),
             stats,
             settings,
             flash,
@@ -1104,6 +1106,17 @@ impl Renderer {
         true
     }
 
+    /// Names the actors whose translucent meshes are authored light shafts,
+    /// such as HP2's `LightRay` family, chosen by the game. Modern volumetrics
+    /// draw each recoverable shaft in the froxel volume and leave out its card
+    /// on frames that draw it; Classic is unchanged.
+    pub fn set_light_shaft_actors(&mut self, scene: &RenderScene, actors: Vec<usize>) {
+        if let Some(modern) = &mut self.modern {
+            modern.set_shaft_actors(scene, &actors);
+        }
+        self.light_shaft_actors = actors;
+    }
+
     pub fn update_scene(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
         if scene.textures.len() + 1 != self.textures.len()
             || self.coronas.is_some() != !scene.coronas.is_empty()
@@ -1160,6 +1173,8 @@ impl Renderer {
             self.settings,
         );
         renderer.auto_uv = auto_uv;
+        let light_shaft_actors = std::mem::take(&mut self.light_shaft_actors);
+        renderer.set_light_shaft_actors(scene, light_shaft_actors);
         if let (Some(replacement), Some(previous)) =
             (renderer.coronas.as_mut(), self.coronas.as_mut())
         {
@@ -1394,9 +1409,15 @@ impl Renderer {
                 self.auto_uv / AUTO_UV_PER_SECOND,
             );
         }
-        let main_plan = self
-            .submission
-            .plan(camera.position, &self.material_bindings);
+        let empty = std::collections::HashSet::new();
+        let omitted = self
+            .modern
+            .as_ref()
+            .and_then(ModernRenderer::froxel_shaft_actors)
+            .unwrap_or(&empty);
+        let main_plan =
+            self.submission
+                .plan_omitting(camera.position, &self.material_bindings, omitted);
         if !main_plan.indices.is_empty() {
             queue.write_buffer(
                 &self.blended_index_buffer,

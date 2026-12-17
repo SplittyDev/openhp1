@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use glam::Vec3;
 
@@ -87,6 +87,17 @@ impl SubmissionGeometry {
         camera_position: Vec3,
         bindings: &[MaterialBinding],
     ) -> SubmissionPlan {
+        self.plan_omitting(camera_position, bindings, &HashSet::new())
+    }
+
+    /// Plans the frame without the actors in `omitted`, such as authored light
+    /// shafts the Modern froxel volume draws in their place.
+    pub(super) fn plan_omitting(
+        &self,
+        camera_position: Vec3,
+        bindings: &[MaterialBinding],
+        omitted: &HashSet<usize>,
+    ) -> SubmissionPlan {
         let fallback = uses_fallback(&self.bsp_nodes, &self.triangle_nodes);
         let traversal = if fallback {
             (0..self.node_geometry.len()).collect()
@@ -168,7 +179,7 @@ impl SubmissionGeometry {
                 bindings,
             );
         }
-        self.push_actors(false, &mut plan, bindings);
+        self.push_actors(false, &mut plan, bindings, omitted);
         for (node, surface, indices) in list2.into_iter().rev() {
             plan.push_geometry(
                 surface,
@@ -179,7 +190,7 @@ impl SubmissionGeometry {
                 bindings,
             );
         }
-        self.push_actors(true, &mut plan, bindings);
+        self.push_actors(true, &mut plan, bindings, omitted);
         plan
     }
 
@@ -228,12 +239,11 @@ impl SubmissionGeometry {
         translucent_pass: bool,
         plan: &mut SubmissionPlan,
         bindings: &[MaterialBinding],
+        omitted: &HashSet<usize>,
     ) {
-        for actor in self
-            .actor_submissions
-            .iter()
-            .filter(|actor| actor.translucent_pass == translucent_pass)
-        {
+        for actor in self.actor_submissions.iter().filter(|actor| {
+            actor.translucent_pass == translucent_pass && !omitted.contains(&actor.actor_index)
+        }) {
             let start_triangle = actor.indices.start / 3;
             let triangles = self
                 .indices

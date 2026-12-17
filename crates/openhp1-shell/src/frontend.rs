@@ -18,6 +18,11 @@ pub trait Frontend: Sized + 'static {
     /// directory.
     const NEW_GAME_MAP: &'static str;
 
+    /// Classes whose actors are authored light shafts: translucent streak
+    /// meshes the Modern renderer may draw as volumetric shafts instead. The
+    /// shell resolves them to actor indices; shared crates never name them.
+    const LIGHT_SHAFT_CLASSES: &'static [&'static str] = &[];
+
     fn load(context: &egui::Context, load: FrontendLoad<'_>) -> Result<Self>;
 
     /// Whether a menu or other full-screen UI currently owns input.

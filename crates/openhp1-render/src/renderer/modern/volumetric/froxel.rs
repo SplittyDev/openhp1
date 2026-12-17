@@ -191,7 +191,7 @@ impl FroxelVolume {
     ) {
         let (_, portal_count) = shadow.froxel_portals();
         self.portal_count = portal_count;
-        let far = (camera.far.clamp(500.0, 3_000.0) * 0.5).min(1_500.0);
+        let far = froxel_far(camera);
         queue.write_buffer(
             &self.uniform,
             0,
@@ -473,6 +473,11 @@ fn composite_bind_group(
             },
         ],
     })
+}
+
+/// The froxel volume's far distance from the camera.
+pub(super) fn froxel_far(camera: &Camera) -> f32 {
+    (camera.far.clamp(500.0, 3_000.0) * 0.5).min(1_500.0)
 }
 
 #[cfg(test)]

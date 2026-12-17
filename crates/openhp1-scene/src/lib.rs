@@ -2,6 +2,7 @@
 
 mod actor;
 mod coordinates;
+mod light_shafts;
 mod loader;
 mod render;
 mod runtime;
@@ -10,6 +11,7 @@ mod window_masks;
 
 pub use actor::{SceneActor, SceneActorAnimation, SceneActorRenderRange, SceneObjectId};
 pub use coordinates::{render_to_unreal, unreal_to_render};
+pub use light_shafts::{LightShaft, StreakProfile, StreakProfiles, light_shaft, streak_profile};
 pub use loader::LoadedScene;
 pub use openhp1_map::{BspNode, LightVisibility, LightmapImage, Rotator, SkyZone, TriangleMesh};
 pub use openhp1_package::{GameProfile, GameSettings};
