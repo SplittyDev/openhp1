@@ -37,13 +37,14 @@ impl ScriptRuntime {
             script_object_names: HashMap::default(),
             class_unique: HashMap::default(),
             host_console_instance: HashMap::default(),
+            host_player_instance: InstanceState::default(),
             host_canvas: None,
             canvas_output: canvas::CanvasOutput::default(),
             canvas_fonts: HashMap::default(),
             scripted_texture_draws: Vec::new(),
             canvas_texture_flags: HashMap::default(),
             script_console: None,
-            console_root_created: false,
+            console_slot: None,
             class_defaults: HashMap::default(),
             class_relations: HashMap::default(),
             fields: HashMap::default(),
@@ -113,11 +114,8 @@ impl ScriptRuntime {
         self.console_command_host = Some(Box::new(host));
     }
 
-    pub fn set_in_hub_flow(&mut self, in_hub_flow: bool) {
-        self.host_console_instance.insert(
-            "binhubflow".to_owned(),
-            StoredValue::Value(Value::Bool(in_hub_flow)),
-        );
+    pub fn set_in_hub_flow(&mut self, in_hub_flow: bool) -> DispatchResult<()> {
+        self.set_console_flag("bInHubFlow", in_hub_flow)
     }
 
     pub fn set_collision(

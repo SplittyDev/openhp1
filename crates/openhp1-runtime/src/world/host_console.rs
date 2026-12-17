@@ -2,26 +2,23 @@
 //!
 //! By default calls on the console reach only the host bridges in
 //! `execution/dispatch.rs`. A frontend whose console is UnrealScript (HP2's
-//! `HPConsole`) opts in with [`ScriptRuntime::set_script_console`]; calls the
-//! bridges do not handle then run the configured console class's own script
-//! against one persistent console instance.
+//! `HPConsole`) opts in with [`ScriptRuntime::set_script_console`]. The
+//! runtime then constructs one object of the configured `[Engine.Engine]
+//! Console` class, which `Player.Console` returns, and sends it the events the
+//! engine sends a console:
+//!
+//! - `Tick(DeltaSeconds)` before the level ticks.
+//! - `PostRender(Canvas)` after the player's `PostRender`, as
+//!   `UGameEngine::Draw` (HP2 Engine.dll 0x103a8aa0) calls the native
+//!   `UConsole::PostRender` and then the event.
+//! - `KeyEvent(Key, Action, Delta)` and `KeyType(Key)` for each input event,
+//!   before the key bindings ([`ScriptRuntime::console_key_event`]).
 
 use super::*;
 
-/// The console functions a script-console frontend names. The console's
-/// UWindow half (its root window, menus, and `LaunchUWindow`) belongs to the
-/// frontend, so these stand in for the engine calls that would reach it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScriptConsole {
-    /// Runs once when the console first creates its UWindow root, such as
-    /// HP2's `HPConsole.SetupLanguage`, which `RenderUWindow` calls behind its
-    /// `bCreatedRoot` guard.
-    pub root_setup: String,
-    /// Runs each frame before the level ticks, as the engine's console
-    /// `Tick` event does: the part of `Tick` that does not drive UWindow, such
-    /// as HP2's `HPConsole.HandleFastForward`.
-    pub tick: String,
-}
+/// Marks a frontend whose console is the configured UnrealScript class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScriptConsole;
 
 impl ScriptRuntime {
     pub fn set_script_console(&mut self, console: Option<ScriptConsole>) {
@@ -42,96 +39,111 @@ impl ScriptRuntime {
             })
     }
 
-    /// Creates the console instance once: the class defaults with
-    /// `Viewport` set to the player's viewport (as `UConsole::_Init` does),
-    /// then the frontend's root setup function.
-    pub(super) fn create_console_root(
-        &mut self,
-        player: usize,
-    ) -> DispatchResult<Vec<ActorAction>> {
-        let mut actions = Vec::new();
-        if self.console_root_created {
-            return Ok(actions);
+    /// The execution slot of the script console, constructed on first use
+    /// with `Viewport` set to the player's viewport, as `UConsole::_Init`
+    /// links them. `None` when the frontend's console is not script.
+    pub(super) fn script_console_slot(&mut self) -> DispatchResult<Option<usize>> {
+        if self.script_console.is_none() {
+            return Ok(None);
         }
-        self.console_root_created = true;
-        let Some(script_console) = self.script_console.clone() else {
-            return Ok(actions);
-        };
+        if let Some(slot) = self.console_slot {
+            return Ok(Some(slot));
+        }
         let class = self.console_class()?;
-        let mut instance = self.load_class_defaults(&class, 0)?;
-        self.set_actor_stored(
+        let handle = self.construct_class_object(&class)?;
+        let object = self.object_for_handle(handle)?;
+        let slot = self.object_actors[&object];
+        let mut instance = self
+            .instances
+            .remove(&slot)
+            .ok_or(DispatchError::ActiveActorContext { actor: slot })?;
+        let mut result = self.set_actor_stored(
             &class,
             &mut instance,
             "Viewport",
             StoredValue::Object(Some(host_player_id())),
-        )
-        .map_err(|message| DispatchError::UnresolvedObject { message })?;
-        self.store_console_instance(instance, false)?;
-        if self
-            .run_console_function(player, &script_console.root_setup, &[], &mut actions)?
-            .is_none()
-        {
-            return Err(DispatchError::UnresolvedObject {
-                message: format!("the console has no function {}", script_console.root_setup),
-            });
+        );
+        // Values the host gave the console before it existed.
+        for (name, value) in std::mem::take(&mut self.host_console_instance) {
+            if result.is_ok() {
+                result = self.set_actor_stored(&class, &mut instance, &name, value);
+            }
         }
-        Ok(actions)
+        self.instances.insert(slot, instance);
+        result.map_err(|message| DispatchError::UnresolvedObject { message })?;
+        self.console_slot = Some(slot);
+        Ok(Some(slot))
     }
 
-    /// Runs the frontend's console tick function before the level ticks.
-    pub(super) fn tick_script_console(
-        &mut self,
-        actions: &mut Vec<ActorAction>,
-    ) -> DispatchResult<()> {
-        let (Some(player), Some(script_console)) = (self.player_actor, self.script_console.clone())
-        else {
+    /// Sets a console field the host owns. Before the console exists, or
+    /// when the frontend's console is not script, the value is kept for the
+    /// host console and carried onto the script console when it is built.
+    pub(super) fn set_console_flag(&mut self, field: &str, value: bool) -> DispatchResult<()> {
+        let Some(slot) = self.console_slot else {
+            self.host_console_instance.insert(
+                field.to_ascii_lowercase(),
+                StoredValue::Value(Value::Bool(value)),
+            );
             return Ok(());
         };
-        actions.extend(self.create_console_root(player)?);
-        if self
-            .run_console_function(player, &script_console.tick, &[], actions)?
-            .is_none()
-        {
-            return Err(DispatchError::UnresolvedObject {
-                message: format!("the console has no function {}", script_console.tick),
-            });
-        }
-        Ok(())
+        let class = self
+            .execution_class_id(slot)
+            .ok_or(DispatchError::UnregisteredActor { actor: slot })?;
+        let class = self.resolved_object(&class)?;
+        let mut instance = self
+            .instances
+            .remove(&slot)
+            .ok_or(DispatchError::ActiveActorContext { actor: slot })?;
+        let result = self.set_actor_value(&class, &mut instance, field, Value::Bool(value));
+        self.instances.insert(slot, instance);
+        result.map_err(|message| DispatchError::UnresolvedObject { message })
     }
 
-    /// Runs the console class's script function `name` against the console
-    /// instance, or returns `None` when the console is not script-backed or
-    /// has no such function.
-    pub(super) fn run_console_function(
+    /// The handle `Player.Console` reads as: the script console when there
+    /// is one, otherwise the host console bridge.
+    pub(super) fn console_handle(&mut self) -> DispatchResult<i32> {
+        match self.script_console_slot()? {
+            Some(slot) => {
+                let object = self
+                    .actor_objects
+                    .get(&slot)
+                    .cloned()
+                    .ok_or(DispatchError::UnregisteredActor { actor: slot })?;
+                self.object_handle(object)
+            }
+            None => self.object_handle(host_console_id()),
+        }
+    }
+
+    /// Sends the script console the event `name`, honoring its state, and
+    /// returns the event's value. `None` when there is no script console or
+    /// it does not handle the event.
+    pub(super) fn console_event(
         &mut self,
-        actor: usize,
         name: &str,
         arguments: &[Value],
         actions: &mut Vec<ActorAction>,
     ) -> DispatchResult<Option<Value>> {
-        if self.script_console.is_none() {
-            return Ok(None);
-        }
-        let class = self.console_class()?;
-        let Some(function) = self.find_function(
-            ResolvedObject {
-                package: Arc::clone(&class.package),
-                export_index: class.export_index,
-            },
-            name,
-            0,
-        )?
-        else {
+        let Some(slot) = self.script_console_slot()? else {
             return Ok(None);
         };
-        let mut instance = InstanceState::default();
-        for (name, value) in self.host_console_instance.clone() {
-            if let Some(field) = self.find_property(&class, &name, 0)? {
-                instance.insert(field, value);
-            }
-        }
+        let class = self
+            .execution_class_id(slot)
+            .ok_or(DispatchError::UnregisteredActor { actor: slot })?;
+        let class = self.resolved_object(&class)?;
+        let lookup = ResolvedObject {
+            package: Arc::clone(&class.package),
+            export_index: class.export_index,
+        };
+        let Some(function) = self.find_actor_function(slot, lookup, name, 0)? else {
+            return Ok(None);
+        };
+        let mut instance = self
+            .instances
+            .remove(&slot)
+            .ok_or(DispatchError::ActiveActorContext { actor: slot })?;
         let result = self.execute_function(
-            actor,
+            slot,
             &class,
             &function,
             arguments,
@@ -139,29 +151,96 @@ impl ScriptRuntime {
             actions,
             0,
         );
-        self.store_console_instance(instance, true)?;
+        self.instances.insert(slot, instance);
         result.map(Some)
     }
 
-    /// Keeps the console's fields by name, where the host bridges and field
-    /// reads through `Player.Console` find them.
-    fn store_console_instance(
+    /// Sends the console's `Tick` event, which the engine does before the
+    /// level ticks.
+    pub(super) fn tick_script_console(
         &mut self,
-        instance: InstanceState,
-        replace: bool,
+        delta_time: f32,
+        actions: &mut Vec<ActorAction>,
     ) -> DispatchResult<()> {
-        for (field, value) in instance {
-            let field = self.resolved_object(&field)?;
-            let summary = field.package.summary();
-            let name = summary
-                .name(summary.exports[field.export_index].object_name)
-                .to_ascii_lowercase();
-            if replace {
-                self.host_console_instance.insert(name, value);
-            } else {
-                self.host_console_instance.entry(name).or_insert(value);
-            }
-        }
+        self.console_event("Tick", &[Value::Float(delta_time)], actions)?;
         Ok(())
+    }
+
+    /// Runs the console's half of the overlay pass on `canvas`, a
+    /// `width` x `height` frame. The native `UConsole::PostRender` (HP2
+    /// Engine.dll 0x103941b0) stores the frame size in `FrameX` and `FrameY`
+    /// and sets `bDrewWorld` to `!bNoDrawWorld` before the event runs.
+    pub(super) fn render_script_console(
+        &mut self,
+        canvas: &Value,
+        width: u32,
+        height: u32,
+        actions: &mut Vec<ActorAction>,
+    ) -> DispatchResult<()> {
+        let Some(slot) = self.script_console_slot()? else {
+            return Ok(());
+        };
+        let class = self
+            .execution_class_id(slot)
+            .ok_or(DispatchError::UnregisteredActor { actor: slot })?;
+        let class = self.resolved_object(&class)?;
+        let mut instance = self
+            .instances
+            .remove(&slot)
+            .ok_or(DispatchError::ActiveActorContext { actor: slot })?;
+        let result = (|| {
+            self.set_actor_value(&class, &mut instance, "FrameX", Value::Float(width as f32))?;
+            self.set_actor_value(&class, &mut instance, "FrameY", Value::Float(height as f32))?;
+            let no_draw_world = self.actor_bool(&class, &instance, "bNoDrawWorld")?;
+            self.set_actor_value(
+                &class,
+                &mut instance,
+                "bDrewWorld",
+                Value::Bool(!no_draw_world),
+            )
+        })();
+        self.instances.insert(slot, instance);
+        result.map_err(|message| DispatchError::UnresolvedObject { message })?;
+        self.console_event("PostRender", std::slice::from_ref(canvas), actions)?;
+        Ok(())
+    }
+
+    /// Offers an input event to the script console, as `UEngine::InputEvent`
+    /// (HP2 Engine.dll 0x1039c2f0) does before the key bindings, and reports
+    /// whether the console handled it. `key` is an `EInputKey` and `action`
+    /// an `EInputAction`. A handled event does not reach the bindings, though
+    /// the engine still lets the input system see a handled release.
+    pub fn console_key_event(
+        &mut self,
+        key: u8,
+        action: u8,
+        delta: f32,
+    ) -> DispatchResult<(bool, Vec<ActorAction>)> {
+        let mut actions = Vec::new();
+        let handled = self.console_event(
+            "KeyEvent",
+            &[Value::Byte(key), Value::Byte(action), Value::Float(delta)],
+            &mut actions,
+        )?;
+        Ok((
+            handled.is_some_and(|value| value.truthy().unwrap_or(false)),
+            actions,
+        ))
+    }
+
+    /// Offers a typed character to the script console's `KeyType` event and
+    /// reports whether the console handled it.
+    pub fn console_key_type(&mut self, key: u8) -> DispatchResult<(bool, Vec<ActorAction>)> {
+        let mut actions = Vec::new();
+        let handled = self.console_event("KeyType", &[Value::Byte(key)], &mut actions)?;
+        Ok((
+            handled.is_some_and(|value| value.truthy().unwrap_or(false)),
+            actions,
+        ))
+    }
+
+    /// Reports whether the frontend's console is script.
+    pub fn has_script_console(&self) -> bool {
+        self.script_console.is_some()
     }
 }

@@ -246,6 +246,9 @@ pub struct ScriptRuntime {
     script_object_names: HashMap<usize, String>,
     class_unique: HashMap<ObjectId, u32>,
     host_console_instance: HashMap<String, StoredValue>,
+    /// Fields of the player's viewport (`Player`) other than the `Actor` and
+    /// `Console` the host links, such as `bShowWindowsMouse`.
+    host_player_instance: InstanceState,
     /// The viewport's `Canvas`: its `Engine.Canvas` class and instance. It is
     /// rebuilt for each frame's overlay pass and never saved.
     host_canvas: Option<(ObjectId, InstanceState)>,
@@ -258,10 +261,9 @@ pub struct ScriptRuntime {
     /// Glyphs the `ScriptedTexture` natives drew during the current
     /// `RenderTexture` event.
     scripted_texture_draws: Vec<scripted_texture::ScriptedTextureDraw>,
-    /// The console function that runs when its UWindow root is first created,
-    /// and whether it has run.
+    /// Whether the console is script, and its constructed object's slot.
     script_console: Option<ScriptConsole>,
-    console_root_created: bool,
+    console_slot: Option<usize>,
     class_defaults: HashMap<ObjectId, InstanceState>,
     class_relations: HashMap<(ObjectId, ObjectId), bool>,
     fields: HashMap<(ObjectId, String), Option<ObjectId>>,

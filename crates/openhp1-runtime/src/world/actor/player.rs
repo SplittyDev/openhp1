@@ -1448,7 +1448,7 @@ impl ScriptRuntime {
             .instances
             .remove(&actor)
             .ok_or(DispatchError::ActiveActorContext { actor })?;
-        let result = (|| {
+        let result: DispatchResult<()> = (|| {
             for (name, value) in [
                 ("aBaseX", Value::Float(input.base_x)),
                 ("aBaseY", Value::Float(input.base_y)),
@@ -1484,36 +1484,23 @@ impl ScriptRuntime {
             Ok(())
         })();
         self.instances.insert(actor, instance);
-        if result.is_ok() {
-            self.player_alt_fire_pressed |= input.alt_fire_pressed;
-            if input.alt_fire_pressed {
-                self.host_console_instance.insert(
-                    "bspacereleased".to_owned(),
-                    StoredValue::Value(Value::Bool(false)),
-                );
-            }
-            if input.alt_fire_released {
-                self.host_console_instance.insert(
-                    "bspacereleased".to_owned(),
-                    StoredValue::Value(Value::Bool(true)),
-                );
-            }
-            if input.space_pressed {
-                self.player_space_pressed = true;
-                self.host_console_instance.insert(
-                    "bspacepressed".to_owned(),
-                    StoredValue::Value(Value::Bool(true)),
-                );
-            }
-            if input.space_released {
-                self.player_space_pressed = false;
-                self.host_console_instance.insert(
-                    "bspacepressed".to_owned(),
-                    StoredValue::Value(Value::Bool(false)),
-                );
-            }
+        result?;
+        self.player_alt_fire_pressed |= input.alt_fire_pressed;
+        if input.alt_fire_pressed {
+            self.set_console_flag("bSpaceReleased", false)?;
         }
-        result
+        if input.alt_fire_released {
+            self.set_console_flag("bSpaceReleased", true)?;
+        }
+        if input.space_pressed {
+            self.player_space_pressed = true;
+            self.set_console_flag("bSpacePressed", true)?;
+        }
+        if input.space_released {
+            self.player_space_pressed = false;
+            self.set_console_flag("bSpacePressed", false)?;
+        }
+        Ok(())
     }
 
     pub(super) fn player_is_carrying_actor(&mut self) -> DispatchResult<bool> {

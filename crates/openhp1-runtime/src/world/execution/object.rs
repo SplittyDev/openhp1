@@ -373,7 +373,7 @@ impl ScriptRuntime {
         if context_object.as_ref() == Some(&host_player_id())
             && field_name.eq_ignore_ascii_case("Console")
         {
-            return self.object_handle(host_console_id()).map(Value::Object);
+            return self.console_handle().map(Value::Object);
         }
         // `Viewport.Actor`: the pawn the player's viewport possesses.
         if context_object.as_ref() == Some(&host_player_id())
@@ -382,6 +382,15 @@ impl ScriptRuntime {
             && let Some(object) = self.actor_objects.get(&player).cloned()
         {
             return self.object_handle(object).map(Value::Object);
+        }
+        if context_object.as_ref() == Some(&host_player_id()) {
+            return match self.host_player_instance.get(&field).cloned() {
+                Some(value) => self.frame_value(&value),
+                None => {
+                    let field = self.resolved_object(&field)?;
+                    Ok(self.zero_field_value(&field)?.unwrap_or(Value::None))
+                }
+            };
         }
         if context_object.as_ref() == Some(&host_console_id())
             && field_name.eq_ignore_ascii_case("menuBook")
@@ -636,6 +645,10 @@ impl ScriptRuntime {
             if object == host_console_id() {
                 self.host_console_instance
                     .insert(field_name.to_ascii_lowercase(), value);
+                return Ok(());
+            }
+            if object == host_player_id() {
+                self.host_player_instance.insert(field, value);
                 return Ok(());
             }
             if object == host_canvas_id() {

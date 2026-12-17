@@ -88,21 +88,39 @@ instance state. Desktop Space and wand press/release edges update the same
 host calls and ordinary context field access therefore share one receiver.
 
 A frontend whose console is UnrealScript (HP2's `HPConsole`) opts in with
-`ScriptRuntime::set_script_console` (`world/host_console.rs`). Calls on
-`Player.Console` that no host bridge handles then run the configured
-`[Engine.Engine] Console` class's own function against those same fields.
-The console's `Viewport` is the host player, whose `Actor` is the player
-pawn, as `UConsole::_Init` links them. The console's UWindow half (its root
-window and menus) belongs to the frontend, so the frontend names two
-functions that stand in for the engine's calls into the rest:
+`ScriptRuntime::set_script_console` (`world/host_console.rs`). The runtime then
+constructs the configured `[Engine.Engine] Console` class as an object (see
+"Constructed objects") on first use, with `Viewport` set to the host player,
+whose `Actor` is the player pawn, as `UConsole::_Init` links them.
+`Player.Console` reads as that object, and the engine's calls into it run its
+script:
 
-- `root_setup` runs once, where `RenderUWindow` first creates its root (HP2:
-  `SetupLanguage`, which picks the HUD's fonts).
-- `tick` runs at the start of each runtime tick, where the engine ticks the
-  console before the level (HP2: `HandleFastForward`). `HPConsole.Tick`
-  calls `LaunchUWindow` on its first call, then `HandleFastForward`, then
-  `Root.Tick`; its `UWindow` state's `Tick` calls the global one and
-  `Root.Tick` again. Only `HandleFastForward` is not UWindow's.
+- `Tick(DeltaTime)` at the start of each runtime tick, before the level, as
+  `UGameEngine::Tick` ticks the console. `HPConsole.Tick` launches UWindow on
+  its first call, then runs `HandleFastForward` and `Root.Tick`.
+- `PostRender(Canvas)` after the player's `PostRender` in the Canvas pass, as
+  `UGameEngine::Draw` (HP2 `Engine.dll` `0x103a8aa0`) orders them. The native
+  `UConsole::PostRender` (`0x103941b0`) first stores the frame size in
+  `FrameX` and `FrameY` and sets `bDrewWorld` to `!bNoDrawWorld`.
+- `KeyEvent(Key, Action, Delta)` and `KeyType(Key)` through
+  `ScriptRuntime::console_key_event` and `console_key_type`, which
+  `UEngine::InputEvent` (`0x1039c2f0`) offers the console before the key
+  bindings. The shell does not route its input there yet.
+
+Each event runs in the console's current state, so `WindowConsole`'s
+`UWindow` state handles them while a menu is up. HP2's `RenderUWindow` builds
+the UWindow root and the `FEBook` menus on its first call and then closes the
+book (`menuBook.bGamePlaying = True; menuBook.CloseBook()`), so a level starts
+without a menu; Esc reaches `FEBook.EscFromConsole`, which opens the in-game
+page. What opens the main page when the original first boots `Startup.unr`
+is not established: no shipped script or DLL path reopens it, and HP2's
+`Game.exe` is encrypted. Travel to `startup.unr` opens it through
+`harry.LoadLevel`, `TriggerChangeLevel`, and `FEBook.WindowDone`.
+
+Host writes to console fields (the Space and wand edges into `bSpacePressed`
+and `bSpaceReleased`, and the shell's `bInHubFlow`) go to the script console
+once it exists, and to the host console's fields before that; those fields
+are copied onto the script console when it is built.
 
 `ScriptRuntime::set_input_buttons` sets the player's `Button` bytes for the
 keys a frontend reads from `[Engine.Input]`: 1 while a held key's binding
@@ -845,9 +863,11 @@ object graph; stale source-map object identities are never copied.
 Before travelling, the player receives `PreClientTravel` once. Native
 `APlayerPawn::execClientTravel` (HP2 `Engine.dll` `0x10414890`) sends it when
 the pawn has a `Player`. A standalone `GameInfo.ProcessServerTravel` sends it to
-the local player instead of calling `ClientTravel`. The host console's
-`ChangeLevel` stands in for `HPConsole.ChangeLevel` → `Level.ServerTravel`, so
-it sends `PreClientTravel` before its host action. HP2's
+the local player instead of calling `ClientTravel`. Without a script
+console, the host console's `ChangeLevel` stands in for
+`HPConsole.ChangeLevel` → `Level.ServerTravel`, so it sends `PreClientTravel`
+before its host action; HP2's script console runs `HPConsole.ChangeLevel`
+itself. HP2's
 `harry.PreClientTravel` stores `Level.LevelEnterText` up to its first `.` as
 the travel property `PreviousLevelName`. `UGameEngine::LoadMap` (HP2
 `0x103a5c56`-`0x103a5cf4`, HP1 `0x1039cc04`) fills an empty

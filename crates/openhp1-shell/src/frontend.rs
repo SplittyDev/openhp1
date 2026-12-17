@@ -36,9 +36,8 @@ pub trait Frontend: Sized + 'static {
         false
     }
 
-    /// Whether the configured console class's script runs, and the
-    /// functions that stand in for its UWindow half; see
-    /// `ScriptRuntime::set_script_console`.
+    /// Whether the configured console class's script runs as the viewport
+    /// console; see `ScriptRuntime::set_script_console`.
     fn script_console(&self) -> Option<ScriptConsole> {
         None
     }

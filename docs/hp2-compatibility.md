@@ -305,11 +305,13 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
   runs `HPHud.PostRender`, which draws the cutscene borders and subtitles,
   `StatusManager`'s counters, the spell selector, and the other item
   managers. Known gaps:
-  - The console's own pass (`HPConsole.PostRender`, which runs the UWindow
-    root, menus, and level info) is not run. Its one effect the HUD depends
-    on, `SetupLanguage` filling the console's `Local*Font`s, runs once
-    against the configured console class on the first pass; the HP2 frontend
-    names that function.
+  - `HPConsole` runs as a script object (see the console notes in
+    `docs/runtime.md`): its `Tick` and `PostRender` build the UWindow root
+    and the `FEBook` menus, and the console survives travel. The shell does
+    not route keys or the mouse to `HPConsole.KeyEvent` yet, so the menus
+    cannot be opened in a game build; its own pause menu still answers Esc.
+    What shows the main menu when the original first boots `Startup.unr` is
+    not established.
 - Enter skips cutscenes through HP2's own script (see the console notes in
   `docs/runtime.md`). Each `CutScene` is skipped separately, so the Willow
   intro, whose last command starts a second cutscene, needs Enter again or

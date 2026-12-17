@@ -117,7 +117,7 @@ impl ScriptRuntime {
             tiles: Vec::new(),
         };
         let canvas = Value::Object(self.object_handle(host_canvas_id())?);
-        let mut actions = self.create_console_root(player)?;
+        let mut actions = Vec::new();
         if let Some(reset) = self.find_function(
             ResolvedObject {
                 package: Arc::clone(&canvas_class.package),
@@ -152,8 +152,9 @@ impl ScriptRuntime {
             Path::new(class.package.as_ref()),
             class.export_index,
             "PostRender",
-            &[canvas],
+            std::slice::from_ref(&canvas),
         )?);
+        self.render_script_console(&canvas, width, height, &mut actions)?;
         Ok((std::mem::take(&mut self.canvas_output.tiles), actions))
     }
 

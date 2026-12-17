@@ -44,7 +44,7 @@ pub fn initialize_runtime_with_console(
     let settings = scene.settings().clone();
     let mut runtime = ScriptRuntime::new(game_root, &settings)?;
     runtime.set_console_command_host(console);
-    runtime.set_in_hub_flow(in_hub_flow);
+    runtime.set_in_hub_flow(in_hub_flow)?;
     initialize_runtime_after_creation(scene, &mut runtime, external, true)?;
     Ok(runtime)
 }
@@ -64,7 +64,7 @@ pub fn initialize_runtime_with_console_unstarted(
     let settings = scene.settings().clone();
     let mut runtime = ScriptRuntime::new(game_root, &settings)?;
     runtime.set_console_command_host(console);
-    runtime.set_in_hub_flow(in_hub_flow);
+    runtime.set_in_hub_flow(in_hub_flow)?;
     initialize_runtime_after_creation(scene, &mut runtime, |_| Ok(()), false)?;
     Ok(runtime)
 }

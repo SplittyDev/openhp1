@@ -34,16 +34,10 @@ impl Frontend for GameUi {
         true
     }
 
-    /// `HPConsole` is script. `RenderUWindow` calls `SetupLanguage` once,
-    /// when it first creates its root window; it picks the HUD's
-    /// `Local*Font`s. `HPConsole.Tick` launches UWindow on its first call,
-    /// then runs `HandleFastForward`, which finishes cutscene skips, and ticks
-    /// the root window; only `HandleFastForward` is not UWindow's.
+    /// `HPConsole` runs as the viewport console: it launches UWindow and its
+    /// FEBook menus, finishes cutscene skips, and owns save and load.
     fn script_console(&self) -> Option<ScriptConsole> {
-        Some(ScriptConsole {
-            root_setup: "SetupLanguage".to_owned(),
-            tick: "HandleFastForward".to_owned(),
-        })
+        Some(ScriptConsole)
     }
 
     fn take_action(&mut self) -> Option<FrontendAction> {

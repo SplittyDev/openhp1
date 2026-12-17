@@ -1672,14 +1672,14 @@ fn player_console_and_menu_bridges_emit_authored_host_actions() {
         .packages
         .load_path(system.join("HubFlow.u"))
         .unwrap();
-    runtime.set_in_hub_flow(false);
+    runtime.set_in_hub_flow(false).unwrap();
     assert_eq!(
         runtime
             .context_field_value(7, console_handle, &hub_flow, 2, &instance)
             .unwrap(),
         Value::Bool(false)
     );
-    runtime.set_in_hub_flow(true);
+    runtime.set_in_hub_flow(true).unwrap();
     assert_eq!(
         runtime
             .context_field_value(7, console_handle, &hub_flow, 2, &instance)
