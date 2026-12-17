@@ -37,7 +37,7 @@ use self::{
     audio_device::{AudioDevice, audio_settings},
     console::DeveloperConsole,
     graphics_settings::window_size,
-    key_axes::{KeyAxes, KeyButtons},
+    key_axes::{BoundInput, KeyAxes, KeyButtons},
     presentation::Presentation,
 };
 pub use self::{
@@ -1932,10 +1932,10 @@ impl Graphics {
         for (key, down) in (0..=u8::MAX).zip(self.input.keys_down()) {
             self.runtime.set_key_down(key, down);
         }
-        let buttons = self
-            .input
-            .key_buttons
-            .held(|key| self.input.keys.contains(&key));
+        let buttons = self.input.key_buttons.held(|input| match input {
+            BoundInput::Key(key) => self.input.keys.contains(&key),
+            BoundInput::Mouse(button) => self.input.buttons.contains(&button),
+        });
         self.runtime
             .set_script_console(self.game_ui.script_console());
         match self

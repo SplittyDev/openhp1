@@ -1,7 +1,7 @@
 //! Movement axes and input buttons for held keys, resolved from the active
 //! `[Engine.Input]` bindings the way UE1's `UInput` executes them.
 
-use winit::keyboard::KeyCode;
+use winit::{event::MouseButton, keyboard::KeyCode};
 
 /// `UInput::ReadInput` scales keyboard axis presses by 20 before
 /// `PlayerInput` reads them.
@@ -190,11 +190,28 @@ const KEYBOARD_KEYS: [(KeyCode, &str); 58] = [
     (KeyCode::F6, "F6"),
 ];
 
-/// The `Button` commands bound to keyboard keys. `UInput` sets a button's
-/// byte while a key that names it, directly or through an alias, is held.
+/// A key or mouse button whose `[Engine.Input]` binding can name buttons.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum BoundInput {
+    Key(KeyCode),
+    Mouse(MouseButton),
+}
+
+/// `EInputKey` names of the mouse buttons. `UInput` executes their bindings
+/// like any key's: HP2 binds `LeftMouse=AltFire | Button bBroomAction |
+/// Button bVendorReply`, and the trade box reads `bVendorReply`.
+const MOUSE_BUTTONS: [(MouseButton, &str); 3] = [
+    (MouseButton::Left, "LeftMouse"),
+    (MouseButton::Right, "RightMouse"),
+    (MouseButton::Middle, "MiddleMouse"),
+];
+
+/// The `Button` commands bound to keys and mouse buttons. `UInput` sets a
+/// button's byte while an input that names it, directly or through an alias,
+/// is held.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct KeyButtons {
-    keys: Vec<(KeyCode, Vec<String>)>,
+    keys: Vec<(BoundInput, Vec<String>)>,
     names: Vec<String>,
 }
 
@@ -206,9 +223,15 @@ impl KeyButtons {
             .collect::<Vec<_>>();
         let keys = KEYBOARD_KEYS
             .iter()
-            .filter_map(|&(key, name)| {
+            .map(|&(key, name)| (BoundInput::Key(key), name))
+            .chain(
+                MOUSE_BUTTONS
+                    .iter()
+                    .map(|&(button, name)| (BoundInput::Mouse(button), name)),
+            )
+            .filter_map(|(input, name)| {
                 let buttons = binding_buttons(&lookup(name)?, &aliases);
-                (!buttons.is_empty()).then_some((key, buttons))
+                (!buttons.is_empty()).then_some((input, buttons))
             })
             .collect::<Vec<_>>();
         let mut names = Vec::<String>::new();
@@ -221,7 +244,7 @@ impl KeyButtons {
     }
 
     /// Every bound button with whether a held key sets it.
-    pub(super) fn held(&self, held: impl Fn(KeyCode) -> bool) -> Vec<(String, bool)> {
+    pub(super) fn held(&self, held: impl Fn(BoundInput) -> bool) -> Vec<(String, bool)> {
         self.names
             .iter()
             .map(|name| {
@@ -381,9 +404,16 @@ mod tests {
             ("Enter", "button bSkipCutScene"),
             ("Ctrl", "Jump | Button bBroomAction"),
             ("Q", "Button bDrinkWiggenwell"),
+            (
+                "LeftMouse",
+                "AltFire | Button bBroomAction | Button bVendorReply",
+            ),
         ];
         let buttons = KeyButtons::from_config(config(&entries));
-        let held = buttons.held(|key| key == KeyCode::Enter || key == KeyCode::ControlRight);
+        let held = buttons.held(|input| {
+            input == BoundInput::Key(KeyCode::Enter)
+                || input == BoundInput::Key(KeyCode::ControlRight)
+        });
         assert_eq!(
             held,
             [
@@ -391,8 +421,12 @@ mod tests {
                 ("bSpellBallAction".to_owned(), true),
                 ("bBroomAction".to_owned(), true),
                 ("bDrinkWiggenwell".to_owned(), false),
+                ("bVendorReply".to_owned(), false),
             ]
         );
+        let clicked = buttons.held(|input| input == BoundInput::Mouse(MouseButton::Left));
+        assert!(clicked.contains(&("bVendorReply".to_owned(), true)));
+        assert!(clicked.contains(&("bBroomAction".to_owned(), true)));
     }
 
     #[test]

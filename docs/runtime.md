@@ -177,7 +177,13 @@ keys a frontend reads from `[Engine.Input]`: 1 while a held key's binding
 names the button directly or through an alias, as `UInput` executes `Button`,
 otherwise 0. Buttons the player class does not declare as byte properties are
 ignored, and the explicit fields of `set_player_input`, called after it, take
-precedence. HP2 binds `Enter=button bSkipCutScene`; while `myHUD` is in cut
+precedence. The shell reads keyboard keys and the `LeftMouse`, `RightMouse`,
+and `MiddleMouse` bindings: HP2 binds `LeftMouse=AltFire | Button
+bBroomAction | Button bVendorReply`, and the trade box's
+`VendorManager.VendorTransaction.PlayerInput` accepts Yes or No only while
+`bVendorReply` is 1 and the console cursor is over that button.
+`HPConsole.KeyEvent` returns false for a left-mouse press, so the click
+reaches the bindings. HP2 binds `Enter=button bSkipCutScene`; while `myHUD` is in cut
 scene mode, `harry.PlayerInput` then calls `HPConsole.StartFastForward`, which
 fast-forwards every playing `CutScene`, and `HandleFastForward` restores
 normal play once none is still fast-forwarding.
