@@ -1999,28 +1999,58 @@ impl LoadedScene {
     pub fn tick_textures(&mut self, delta_time: f32) -> Result<(Vec<usize>, bool)> {
         let mut changed = Vec::new();
         let animations = &mut self.water_animations;
-        for water in &mut animations.water {
-            if water.animation.tick(delta_time) {
-                animations
-                    .pixels
-                    .insert(water.id.clone(), water.animation.indices().to_vec());
-                if let Some(texture) = water.texture {
-                    self.render.textures[texture].rgba =
-                        water.animation.rgba(&water.palette, water.masked)?;
-                    changed.push(texture);
-                }
+        // Each water and fire texture simulates only its own state, so they
+        // step in parallel; their pixels and images are applied in order.
+        let waters = {
+            use rayon::prelude::*;
+            animations
+                .water
+                .par_iter_mut()
+                .map(|water| {
+                    water.animation.tick(delta_time).then(|| {
+                        let rgba = water
+                            .texture
+                            .map(|_| water.animation.rgba(&water.palette, water.masked));
+                        (water.animation.indices().to_vec(), rgba)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        for (water, stepped) in animations.water.iter().zip(waters) {
+            let Some((pixels, rgba)) = stepped else {
+                continue;
+            };
+            animations.pixels.insert(water.id.clone(), pixels);
+            if let (Some(texture), Some(rgba)) = (water.texture, rgba) {
+                self.render.textures[texture].rgba = rgba?;
+                changed.push(texture);
             }
         }
-        for fire in &mut animations.fire {
-            if fire.animation.tick(delta_time) {
-                animations
-                    .pixels
-                    .insert(fire.id.clone(), fire.animation.indices().to_vec());
-                for subscriber in &fire.subscribers {
-                    self.render.textures[subscriber.texture].rgba =
-                        fire.animation.rgba(&fire.palette, subscriber.masked)?;
-                    changed.push(subscriber.texture);
-                }
+        let fires = {
+            use rayon::prelude::*;
+            animations
+                .fire
+                .par_iter_mut()
+                .map(|fire| {
+                    fire.animation.tick(delta_time).then(|| {
+                        let images = fire
+                            .subscribers
+                            .iter()
+                            .map(|subscriber| fire.animation.rgba(&fire.palette, subscriber.masked))
+                            .collect::<Vec<_>>();
+                        (fire.animation.indices().to_vec(), images)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        for (fire, stepped) in animations.fire.iter().zip(fires) {
+            let Some((pixels, images)) = stepped else {
+                continue;
+            };
+            animations.pixels.insert(fire.id.clone(), pixels);
+            for (subscriber, rgba) in fire.subscribers.iter().zip(images) {
+                self.render.textures[subscriber.texture].rgba = rgba?;
+                changed.push(subscriber.texture);
             }
         }
         for animation in &mut animations.generic {
