@@ -1337,7 +1337,9 @@ deterministic headless host. A runtime without either host leaves the named
 native unimplemented rather than inventing an empty result.
 
 `FLUSH` uses the shared writable settings overlay and never writes installed
-INI files. `SaveGame N` stores `Saves/saveN.usa` below that same directory;
+INI files. `SaveGame N` stores `Saves/saveN.usa` below that same directory,
+or below `Saves/Slot<n>` when the game was started with `--save-slot <n>`
+(see `docs/hp2-compatibility.md`);
 `open` and `start` with a save name restore it. `Snap N` and `Shot` are queued
 for game-surface BMP capture. The shipped call sites discard the asynchronous
 action result, so later readback/file errors remain game diagnostics.

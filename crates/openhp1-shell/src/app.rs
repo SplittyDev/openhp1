@@ -70,10 +70,18 @@ pub(crate) enum StartSlot {
     New { slot: u32 },
 }
 
+/// What stays the same for every level of one game run.
+pub(crate) struct RunSetup {
+    pub(crate) load_frontend: FrontendLoader,
+    /// The folder that holds this run's saves, such as `Saves`, or a save
+    /// slot's own folder below it.
+    pub(crate) save_dir: PathBuf,
+}
+
 pub(crate) struct GameApp {
     scene: Option<LoadedScene>,
     graphics: Option<Graphics>,
-    load_frontend: FrontendLoader,
+    setup: RunSetup,
     renderer_override: Option<RendererSettings>,
     /// The save slot the first scene loads from or starts a new game in.
     start: Option<StartSlot>,
@@ -85,12 +93,12 @@ impl GameApp {
         scene: LoadedScene,
         renderer_override: Option<RendererSettings>,
         start: Option<StartSlot>,
-        load_frontend: FrontendLoader,
+        setup: RunSetup,
     ) -> Self {
         Self {
             scene: Some(scene),
             graphics: None,
-            load_frontend,
+            setup,
             renderer_override,
             start,
             next_redraw: None,
@@ -139,14 +147,14 @@ impl ApplicationHandler for GameApp {
                     scene,
                     slot,
                     self.renderer_override.take(),
-                    self.load_frontend,
+                    &self.setup,
                 ),
                 Some(StartSlot::Load { slot, bytes }) => Graphics::new_from_save(
                     Arc::new(window),
                     scene,
                     &bytes,
                     self.renderer_override.take(),
-                    self.load_frontend,
+                    &self.setup,
                 )
                 .map(|mut graphics| {
                     graphics.last_save_slot = Some(slot);
@@ -156,7 +164,7 @@ impl ApplicationHandler for GameApp {
                     Arc::new(window),
                     scene,
                     self.renderer_override.take(),
-                    self.load_frontend,
+                    &self.setup,
                 ),
             });
         match result {
@@ -225,7 +233,7 @@ impl ApplicationHandler for GameApp {
                         &saved.bytes,
                         graphics_settings,
                         persistent,
-                        self.load_frontend,
+                        &self.setup,
                     ) {
                         Ok(mut replacement) => {
                             replacement.last_save_slot = Some(slot);
@@ -266,7 +274,7 @@ impl ApplicationHandler for GameApp {
                         save_slot.is_some(),
                         travel.as_ref(),
                         persistent,
-                        self.load_frontend,
+                        &self.setup,
                     ) {
                         Ok(mut replacement) => {
                             replacement.last_save_slot = save_slot;
@@ -705,7 +713,7 @@ impl Graphics {
         window: Arc<Window>,
         scene: LoadedScene,
         renderer_override: Option<RendererSettings>,
-        load_frontend: FrontendLoader,
+        setup: &RunSetup,
     ) -> Result<Self> {
         Self::new_inner(
             window,
@@ -716,7 +724,7 @@ impl Graphics {
             false,
             None,
             PersistentObjects::new(None),
-            load_frontend,
+            setup,
         )
     }
 
@@ -728,7 +736,7 @@ impl Graphics {
         scene: LoadedScene,
         slot: u32,
         renderer_override: Option<RendererSettings>,
-        load_frontend: FrontendLoader,
+        setup: &RunSetup,
     ) -> Result<Self> {
         let mut graphics = Self::new_inner(
             window,
@@ -739,7 +747,7 @@ impl Graphics {
             true,
             None,
             PersistentObjects::new(None),
-            load_frontend,
+            setup,
         )?;
         graphics.last_save_slot = Some(slot);
         if let Err(error) = graphics.save_game(slot) {
@@ -755,7 +763,7 @@ impl Graphics {
         scene: LoadedScene,
         bytes: &[u8],
         renderer_override: Option<RendererSettings>,
-        load_frontend: FrontendLoader,
+        setup: &RunSetup,
     ) -> Result<Self> {
         Self::new_inner(
             window,
@@ -766,7 +774,7 @@ impl Graphics {
             true,
             None,
             PersistentObjects::new(None),
-            load_frontend,
+            setup,
         )
     }
 
@@ -777,7 +785,7 @@ impl Graphics {
         in_hub_flow: bool,
         travel: Option<&PlayerTravelState>,
         persistent: PersistentObjects,
-        load_frontend: FrontendLoader,
+        setup: &RunSetup,
     ) -> Result<Self> {
         Self::new_inner(
             window,
@@ -788,7 +796,7 @@ impl Graphics {
             in_hub_flow,
             travel,
             persistent,
-            load_frontend,
+            setup,
         )
     }
 
@@ -798,7 +806,7 @@ impl Graphics {
         bytes: &[u8],
         graphics_settings: GraphicsSettings,
         persistent: PersistentObjects,
-        load_frontend: FrontendLoader,
+        setup: &RunSetup,
     ) -> Result<Self> {
         Self::new_inner(
             window,
@@ -809,7 +817,7 @@ impl Graphics {
             true,
             None,
             persistent,
-            load_frontend,
+            setup,
         )
     }
 
@@ -822,7 +830,7 @@ impl Graphics {
         in_hub_flow: bool,
         travel: Option<&PlayerTravelState>,
         persistent: PersistentObjects,
-        load_frontend: FrontendLoader,
+        setup: &RunSetup,
     ) -> Result<Self> {
         let mut last_error = None;
         let game_root = scene
@@ -861,7 +869,7 @@ impl Graphics {
         }
         let display_settings = graphics_settings.display();
         let screenshot_dir = settings.dir().join("Screenshots");
-        let save_dir = settings.dir().join("Saves");
+        let save_dir = setup.save_dir.clone();
         let (audio_device, audio_settings) = audio_settings(&scene);
         let mut audio = match AudioPlayer::new(
             audio_settings.music_volume,
@@ -1019,7 +1027,7 @@ impl Graphics {
             Some(device.limits().max_texture_dimension_2d as usize),
         );
         let egui_renderer = egui_wgpu::Renderer::new(&device, config.format, Default::default());
-        let game_ui = load_frontend(
+        let game_ui = (setup.load_frontend)(
             &egui_context,
             FrontendLoad {
                 game_root: &game_root,

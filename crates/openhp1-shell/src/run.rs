@@ -20,7 +20,7 @@ use winit::event_loop::EventLoop;
 
 use crate::{
     Frontend,
-    app::{GameApp, StartSlot},
+    app::{GameApp, RunSetup, StartSlot},
     frontend::frontend_loader,
 };
 
@@ -36,9 +36,10 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
         Some(root) => open_game_installation(&settings, root),
         None => resolve_game_installation(&settings),
     };
+    let save_dir = save_dir(&settings, options.save_slot);
     let save = match options.save {
         Some(slot) => {
-            let path = settings.dir().join("Saves").join(format!("save{slot}.usa"));
+            let path = save_dir.join(format!("save{slot}.usa"));
             let bytes = fs::read(&path)
                 .with_context(|| format!("could not read saved game {}", path.display()))?;
             let map = ScriptRuntime::saved_game_map(&bytes)
@@ -94,9 +95,25 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
         scene,
         options.renderer,
         start,
-        frontend_loader::<F>(),
+        RunSetup {
+            load_frontend: frontend_loader::<F>(),
+            save_dir,
+        },
     ))?;
     Ok(())
+}
+
+/// The folder that holds a run's saves: `Saves` in the settings folder, or
+/// its `Slot<n>` folder for save slot `n`. HP2's `Core.dll`
+/// `appSetSaveSlotDir` (`0x101566e0`) builds the same `SavePath * "Slot<n>"`
+/// for the retail launcher's `-SAVESLOT=<n>`, and the engine's numbered saves
+/// are written inside it.
+fn save_dir(settings: &GameSettings, save_slot: Option<u32>) -> PathBuf {
+    let saves = settings.dir().join("Saves");
+    match save_slot {
+        Some(slot) => saves.join(format!("Slot{slot}")),
+        None => saves,
+    }
 }
 
 fn init_logging(settings: &GameSettings) -> Result<PathBuf> {
@@ -146,6 +163,7 @@ struct Options {
     game_dir: Option<PathBuf>,
     save: Option<u32>,
     new_game: Option<u32>,
+    save_slot: Option<u32>,
     renderer: Option<RendererSettings>,
 }
 
@@ -159,6 +177,7 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
         game_dir: None,
         save: None,
         new_game: None,
+        save_slot: None,
         renderer: None,
     };
     let mut arguments = arguments.into_iter();
@@ -192,6 +211,16 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
             options.save = Some(slot);
             continue;
         }
+        if argument == "--save-slot" {
+            let slot = arguments
+                .next()
+                .context("--save-slot requires a save slot")?
+                .to_str()
+                .and_then(|slot| slot.parse().ok())
+                .context("--save-slot requires a numeric save slot")?;
+            options.save_slot = Some(slot);
+            continue;
+        }
         if argument == "--new-game" {
             let slot = arguments
                 .next()
@@ -217,7 +246,7 @@ fn options_from(arguments: impl IntoIterator<Item = OsString>) -> Result<Options
         } else {
             bail!(
                 "usage: [--game-dir <game folder>] [--level <map path>] [--save <slot>] \
-                 [--new-game <slot>] \
+                 [--new-game <slot>] [--save-slot <slot>] \
                  [--renderer=classic|modern] \
                  [--tone-mapper=agx|reinhard|aces] [--ambient-occlusion=off|ssao|xegtao] \
                  [--anti-aliasing=off|fxaa|smaa]"
@@ -288,6 +317,27 @@ mod tests {
                 OsString::from("0"),
             ])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn save_slots_select_their_own_folder() {
+        let options = options_from([
+            OsString::from("--save-slot"),
+            OsString::from("2"),
+            OsString::from("--save"),
+            OsString::from("0"),
+        ])
+        .unwrap();
+        assert_eq!(options.save_slot, Some(2));
+        assert_eq!(options.save, Some(0));
+        assert!(options_from([OsString::from("--save-slot"), OsString::from("x")]).is_err());
+
+        let settings = GameSettings::new(GameProfile::HP2, "/settings");
+        assert_eq!(save_dir(&settings, None), Path::new("/settings/Saves"));
+        assert_eq!(
+            save_dir(&settings, Some(2)),
+            Path::new("/settings/Saves/Slot2")
         );
     }
 
