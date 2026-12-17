@@ -315,13 +315,32 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     `bE3DemoMode` off it lists levels from its `LevelList` defaults, and
     `ChangePageNamed("load")` names no page. `FEBook.SaveSelectedSlot` and
     `LoadSelectedSlot` are empty. Saving is automatic, to slot 0, and
-    `harry.stateDead` reloads it with `LoadGame 0`. New and saved games
-    start from `openhp2-launcher`, which offers six slots (0 through 5) as
-    the retail launcher does and passes `--new-game` or `--save`. The
-    script's own `SaveGame 0` and `LoadGame 0` still name slot 0, so a game
-    started in another slot saves there on level changes but the script's
-    autosave and death reload use slot 0. How retail `Game.exe` maps its
-    launcher slot onto the script's slot 0 is not established.
+    `harry.stateDead` reloads it with `LoadGame 0`. Retail keeps one game
+    per save-slot folder instead of numbering saves:
+    - The retail launcher's slots are 1 through 6. Its main-menu code loops
+      `for (i = 1; i < 7; i++)` and builds `SavePath * "Slot" + "%d"`, then
+      looks for `Save0.usa` and the `Save0.bmp` thumbnail in each folder.
+      `SavePath` is `../Save` in the shipped `Default.ini`, so the folders
+      are `Save\Slot1` to `Save\Slot6`. This was read from an unprotected
+      `Game.exe`; the retail one's code is SafeDisc-encrypted.
+    - The launcher starts the game with `-SAVESLOT=<n>`, plus
+      ` -LOADGAME=0` for a saved game. A new game starts with `PrivetDr.unr`.
+      `Default.ini` `[FrontEnd]` holds `UseSaveSlot=0`.
+    - `Core.dll` `appSetSaveSlotDir(int)` (`0x101566e0`) stores
+      `GSys->SavePath * ("Slot" + n)` at `GSys + 0x40`, and
+      `appSaveSlotDir` (`0x101566c0`) returns it, or an empty string when
+      no slot is set.
+    - `Engine.dll` formats `%s\Save%i.usa` with that folder as `%s`, for
+      example in `UGameEngine::SaveGame` (`0x103ab717`-`0x103ab729`).
+      `SaveGame 0` and `LoadGame 0` therefore name `Save0.usa` inside the
+      chosen slot's folder.
+
+    OpenHP2 does not model this yet. `openhp2-launcher` offers slots 0
+    through 5 as `Saves/save<n>.usa` and passes `--new-game` or `--save`.
+    The script's `SaveGame 0` and `LoadGame 0` still write and read
+    `Saves/save0.usa`, so a game started in another slot loses its
+    autosaves and death reloads to slot 0.
+
     What shows the main menu when the original first boots `Startup.unr` is
     not established.
 - Enter skips cutscenes through HP2's own script (see the console notes in
