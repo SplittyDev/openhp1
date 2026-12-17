@@ -53,6 +53,7 @@ impl ScriptRuntime {
             fields: HashMap::default(),
             field_key_scratch: String::new(),
             field_lookups: HashMap::default(),
+            tick_dependency_fields: HashMap::default(),
             resolved_references: HashMap::default(),
             packages_by_source: HashMap::default(),
             zero_values: HashMap::default(),

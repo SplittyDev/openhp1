@@ -170,9 +170,46 @@ impl ScriptRuntime {
     /// Reads an actor reference that `AActor::Tick` follows before ticking
     /// `actor`. Classes without the property, such as HP1's actors without
     /// `TickParent`, have no such dependency.
-    fn tick_dependency(&mut self, actor: usize, name: &str) -> DispatchResult<Option<usize>> {
-        match self.actor_instance_property(actor, name)? {
-            Some(StoredValue::Object(Some(object))) => Ok(self.object_actors.get(&object).copied()),
+    fn tick_dependency(
+        &mut self,
+        actor: usize,
+        name: &'static str,
+    ) -> DispatchResult<Option<usize>> {
+        let Some(class) = self.actor_classes.get(&actor) else {
+            return Ok(None);
+        };
+        if !self.instances.contains_key(&actor) {
+            return Ok(None);
+        }
+        // Every actor reads these few fields each tick; look each class's
+        // field up once.
+        let key = (class.clone(), name);
+        let field = match self.tick_dependency_fields.get(&key) {
+            Some(field) => field.clone(),
+            None => {
+                let class = self.resolved_object(&key.0)?;
+                let field = self.find_property(&class, name, 0)?;
+                self.tick_dependency_fields.insert(key, field.clone());
+                field
+            }
+        };
+        let Some(field) = field else {
+            return Ok(None);
+        };
+        let stored = self
+            .instances
+            .get(&actor)
+            .and_then(|instance| instance.get(&field));
+        let default;
+        let value = match stored {
+            Some(value) => Some(value),
+            None => {
+                default = self.default_field_value(&field)?;
+                default.as_ref()
+            }
+        };
+        match value {
+            Some(StoredValue::Object(Some(object))) => Ok(self.object_actors.get(object).copied()),
             Some(StoredValue::Object(None)) | None => Ok(None),
             Some(value) => Err(DispatchError::UnresolvedObject {
                 message: format!("actor property {name} is {value:?}"),

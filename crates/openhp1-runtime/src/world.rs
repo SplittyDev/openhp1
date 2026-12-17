@@ -280,6 +280,8 @@ pub struct ScriptRuntime {
     /// package's address, export, and the name's address and length. Hits
     /// are confirmed against the stored package path and name.
     field_lookups: HashMap<(usize, usize, usize, usize), FieldLookup>,
+    /// `tick_dependency` fields by actor class and property name.
+    tick_dependency_fields: HashMap<(ObjectId, &'static str), Option<ObjectId>>,
     resolved_references: HashMap<(Arc<str>, i32), Option<ObjectId>>,
     /// Loaded packages by `ObjectId` source path, so resolving an object
     /// skips the package store's file-stem lookup.
