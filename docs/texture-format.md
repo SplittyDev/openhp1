@@ -139,9 +139,13 @@ column are never written. `TextSize` (native 476, `0x10427fb0`) sums glyph
 widths and takes the tallest glyph height.
 
 OpenHP1 decodes `ScriptedTexture`, builds the `PostLoad` image with the
-source palette, and ports `BestMatch` and the masked-colour `DrawTile` branch.
-The other `DrawTile` branches, `DrawText` (native 472), the script `DrawTile`
-(473), and `ReplaceTexture` (475) are not ported.
+source palette, and ports `BestMatch` and the masked-colour `DrawTile` branch;
+[`runtime.md`](runtime.md#scripted-textures) describes the event and the text
+natives. The other `DrawTile` branches, `DrawText` (native 472), the script
+`DrawTile` (473), and `ReplaceTexture` (475) are not ported. Both text natives
+first look a character up in the font's remap map when it has entries (font
+`+0x4c`); OpenHP1 does not decode that map, and every HP2 bitmap font ends in
+zero bytes after `CharactersPerPage`.
 
 ## Macro and detail attachments
 

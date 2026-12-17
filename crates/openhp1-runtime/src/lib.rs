@@ -18,7 +18,7 @@ pub use world::{
     ConsoleCommandHost, ConsoleCommandResponse, DispatchError, DispatchResult, FluffyHeadUiState,
     HudGameKind, HudGameUiState, HudWarningUiState, ParticleColor, ParticleEmitter, ParticleFloat,
     ParticleTexture, ParticleWind, PlayerLumos, PlayerMusic, PlayerTravelState, PlayerUiState,
-    RuntimeObject, ScriptConsole, ScriptRuntime, WeaponAttachment,
+    RuntimeObject, ScriptConsole, ScriptRuntime, ScriptedTextureDraw, WeaponAttachment,
 };
 
 pub(crate) use frame::{

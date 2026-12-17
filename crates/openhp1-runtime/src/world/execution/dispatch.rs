@@ -555,6 +555,16 @@ impl ScriptRuntime {
             }
             return Ok(CallOutput::value(Value::None));
         }
+        if let FunctionCall::Native(index) = call
+            && scripted_texture::is_scripted_texture_native(index)
+            && !self.object_actors.contains_key(&object)
+        {
+            let outputs = self.scripted_texture_native(&object, index, arguments)?;
+            return Ok(CallOutput {
+                value: Value::None,
+                outputs,
+            });
+        }
         let Some(actor) = self.object_actors.get(&object).copied() else {
             let resolved = self.resolved_object(&object)?;
             let export = &resolved.package.summary().exports[resolved.export_index];

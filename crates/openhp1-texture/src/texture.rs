@@ -14,6 +14,13 @@ pub struct MipLevel {
     pub indices: Vec<u8>,
 }
 
+impl MipLevel {
+    /// Expands the mip's palette indices to RGBA8 (see [`Texture::rgba`]).
+    pub fn rgba(&self, palette: &Palette, masked: bool) -> Result<Vec<u8>> {
+        rgba(&self.indices, palette, masked)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Texture {
     pub palette: ObjectReference,

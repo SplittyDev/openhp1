@@ -36,6 +36,7 @@ use crate::{
 mod lumos;
 mod runtime_display;
 mod runtime_light;
+mod scripted_texture;
 
 const NOT_FOR_SERVER: u32 = 0x0020_0000;
 pub struct LoadedScene {
@@ -2523,6 +2524,9 @@ struct TextureAnimations {
     generic: Vec<AnimatedGenericTexture>,
     attachments: Vec<AnimatedSurfaceAttachments>,
     pixels: HashMap<SceneObjectId, Vec<u8>>,
+    scripted: Vec<scripted_texture::AnimatedScriptedTexture>,
+    /// First mips of the font pages scripted textures draw glyphs from.
+    scripted_pages: HashMap<SceneObjectId, Option<Arc<openhp1_texture::MipLevel>>>,
 }
 
 struct AnimatedSurfaceAttachments {
@@ -5874,6 +5878,7 @@ fn append_texture_image(
             glass_dimensions: [ice.glass.width, ice.glass.height],
         });
     }
+    scripted_texture::register_scripted_texture(water_animations, decoded, index, masked)?;
     if follow_generic && let Some(animation) = &decoded.generic {
         water_animations.generic.push(animated_generic_texture(
             decoded.id.clone(),

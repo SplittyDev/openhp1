@@ -29,6 +29,7 @@ mod movement;
 mod native;
 mod physics;
 mod save;
+mod scripted_texture;
 mod state;
 
 pub use action::{
@@ -42,6 +43,7 @@ pub use actor::{
 pub use canvas::CanvasTile;
 pub use error::{DispatchError, DispatchResult};
 pub use host_console::ScriptConsole;
+pub use scripted_texture::ScriptedTextureDraw;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BspDecalAttachment {
@@ -244,6 +246,9 @@ pub struct ScriptRuntime {
     canvas_fonts: HashMap<ObjectId, Option<Arc<canvas::CanvasFont>>>,
     /// `PolyFlags` of textures drawn on the Canvas.
     canvas_texture_flags: HashMap<ObjectId, u32>,
+    /// Glyphs the `ScriptedTexture` natives drew during the current
+    /// `RenderTexture` event.
+    scripted_texture_draws: Vec<scripted_texture::ScriptedTextureDraw>,
     /// The console function that runs when its UWindow root is first created,
     /// and whether it has run.
     script_console: Option<ScriptConsole>,

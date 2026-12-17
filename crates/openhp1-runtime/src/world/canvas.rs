@@ -590,7 +590,10 @@ impl ScriptRuntime {
     }
 
     /// The decoded font an object handle names, or `None` for no font.
-    fn canvas_font(&mut self, font: &ObjectId) -> DispatchResult<Option<Arc<CanvasFont>>> {
+    pub(super) fn canvas_font(
+        &mut self,
+        font: &ObjectId,
+    ) -> DispatchResult<Option<Arc<CanvasFont>>> {
         if let Some(font) = self.canvas_fonts.get(font) {
             return Ok(font.clone());
         }
@@ -836,11 +839,24 @@ impl CanvasOutput {
 
 /// A `Font` with each page's texture resolved to a runtime object.
 pub(super) struct CanvasFont {
-    font: openhp1_texture::Font,
-    pages: Vec<Option<RuntimeObject>>,
+    pub(super) font: openhp1_texture::Font,
+    pub(super) pages: Vec<Option<RuntimeObject>>,
 }
 
 impl CanvasFont {
+    /// The page texture and glyph the `ScriptedTexture` text natives use
+    /// (`0x10427a90`, `0x10427fb0`): page `code / CharactersPerPage`, glyph
+    /// `code % CharactersPerPage`, without the Canvas's lowercase fallback.
+    pub(super) fn scripted_glyph(
+        &self,
+        code: u32,
+    ) -> Option<(Option<RuntimeObject>, openhp1_texture::FontCharacter)> {
+        let per_page = self.font.characters_per_page.max(1);
+        let page = usize::try_from(code / per_page).ok()?;
+        let (_, character) = self.font.character(code)?;
+        Some((self.pages.get(page).cloned().flatten(), character))
+    }
+
     /// The glyph for a character code (`0x1039000f`): page
     /// `code / CharactersPerPage`, glyph `code % CharactersPerPage`. A
     /// zero-width lowercase letter falls back to its uppercase glyph.

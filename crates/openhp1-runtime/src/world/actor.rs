@@ -36,6 +36,7 @@ impl ScriptRuntime {
             host_canvas: None,
             canvas_output: canvas::CanvasOutput::default(),
             canvas_fonts: HashMap::default(),
+            scripted_texture_draws: Vec::new(),
             canvas_texture_flags: HashMap::default(),
             script_console: None,
             console_root_created: false,

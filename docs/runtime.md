@@ -1119,6 +1119,29 @@ Natives (`world/canvas.rs`, addresses in HP2 `Engine.dll`):
   not widen the result. `StrLen` wraps at `ClipX`; `TextSize` sets `ClipX` to 32767. Both
   leave `CurX`/`CurY` (and `TextSize` `ClipX`) truncated.
 
+## Scripted textures
+
+`UScriptedTexture::Tick` (HP2 `Engine.dll` `0x10426780`) restores a
+`ScriptedTexture`'s source image and calls `NotifyActor.RenderTexture(self)`.
+Script sets `NotifyActor` at runtime: HP2's `CeremonySTextures.BeginPlay`
+assigns itself to the four house-points plaques in `Entryhall_hub`, and its
+`RenderTexture` draws each house's score with `TextSize` and
+`DrawColoredText` in `Console.IntMedFont`, which `HPConsole.SetupLanguage`
+sets to `BigInkFont`.
+
+The texture is an ordinary object instance in the runtime, so `NotifyActor`
+and `Tex == stexGryffindor` use the same object identity as the actor's
+properties. Each rendered frame the shell asks the scene for its scripted
+textures, runs `ScriptRuntime::render_scripted_texture` for each, and has the
+scene redraw the returned glyphs over the source image
+(`LoadedScene::draw_scripted_texture`). Natives 476 (`TextSize`) and 474
+(`DrawColoredText`) are implemented in `world/scripted_texture.rs`; a call on
+a texture of native 472, 473, or 475 is an error. Retail ticks a texture only
+when it is drawn at a new time (`UTexture::Update`, `0x1042f9d0`); OpenHP1
+ticks every scripted texture the scene uses once per frame whether or not it
+is visible, which differs only for `RenderTexture` script with effects other
+than drawing.
+
 ## Console commands and saved games
 
 The shipped Engine metadata declares `Actor.ConsoleCommand(string)` and

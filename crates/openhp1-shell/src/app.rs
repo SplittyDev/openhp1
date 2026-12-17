@@ -1589,7 +1589,8 @@ impl Graphics {
             self.last_error = Some(format!("animation pose sync failed: {error:#}"));
         }
         match self.scene.tick_textures(delta_time) {
-            Ok((changed, materials_changed)) => {
+            Ok((mut changed, materials_changed)) => {
+                changed.extend(self.tick_scripted_textures());
                 if materials_changed {
                     self.renderer
                         .reload_scene(&self.device, &self.queue, &self.scene.render);
@@ -1604,6 +1605,32 @@ impl Graphics {
             }
             Err(error) => self.last_error = Some(format!("texture animation failed: {error:#}")),
         }
+    }
+
+    /// Runs each scripted texture's `RenderTexture` event and redraws it, as
+    /// `UScriptedTexture::Tick` does when the texture is drawn. Returns the
+    /// scene textures that changed.
+    fn tick_scripted_textures(&mut self) -> Vec<usize> {
+        let mut changed = Vec::new();
+        for texture in self.scene.scripted_textures() {
+            let draws = match self.runtime.render_scripted_texture(&texture) {
+                Ok((draws, actions)) => {
+                    self.apply_actions(actions);
+                    draws
+                }
+                Err(error) => {
+                    self.last_error = Some(format!("RenderTexture failed: {error}"));
+                    Vec::new()
+                }
+            };
+            match self.scene.draw_scripted_texture(&texture, &draws) {
+                Ok(textures) => changed.extend(textures),
+                Err(error) => {
+                    self.last_error = Some(format!("scripted texture failed: {error:#}"));
+                }
+            }
+        }
+        changed
     }
 
     fn update_runtime(&mut self, delta_time: f32, input: PlayerInput) {
