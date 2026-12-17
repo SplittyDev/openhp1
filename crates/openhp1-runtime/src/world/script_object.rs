@@ -28,8 +28,10 @@ impl ScriptRuntime {
             .cloned()
     }
 
-    /// Reports whether `slot` belongs to an object constructed with `new`.
-    pub(super) fn is_script_object(&self, slot: usize) -> bool {
+    /// Reports whether `slot`, such as an action's actor, belongs to an
+    /// object constructed with `new` rather than to an actor. Such a slot
+    /// names no scene actor.
+    pub fn is_script_object(&self, slot: usize) -> bool {
         self.script_objects.contains_key(&slot)
     }
 

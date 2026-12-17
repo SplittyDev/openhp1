@@ -200,7 +200,10 @@ pub fn apply_runtime_actions_with(
     let mut bone_positions_changed = false;
     let mut actions = VecDeque::from(actions);
     while let Some(action) = actions.pop_front() {
-        scene.ensure_runtime_actor(action.actor());
+        // A constructed object's execution slot names no scene actor.
+        if !runtime.is_script_object(action.actor()) {
+            scene.ensure_runtime_actor(action.actor());
+        }
         match action {
             ActorAction::PlayAnimation {
                 actor,
