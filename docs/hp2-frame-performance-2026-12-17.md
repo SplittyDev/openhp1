@@ -151,10 +151,24 @@ Stage medians after this round: script tick 8.4 ms, animation 1.3 ms,
 vertex update 2.7 ms. These runs again had an occluded window, so
 render encoding and submit were not measured.
 
-The vertex refresh still converts and compares all 470k scene vertices
-each frame, because material and opacity changes can reach static
-vertices. Skipping unchanged ones would need the scene to report which
-vertex ranges changed.
+Skipping unchanged vertices in the refresh did not pay off. Two versions
+were tried:
+
+- Marking the world BSP prefix as static. In Grandstaircase_hub that
+  covers only 43.5k of the 469k vertices; most of the unchanged ones
+  belong to static actor meshes, whose ranges share the scene's many
+  actor writers.
+- Keeping a renderer-side copy of each vertex's position, normal, color
+  and surface, and reconverting only 4k (or 1k) chunks whose inputs,
+  surface materials or opacity overrides changed. It needs no scene
+  contract. A real run that compared it with a full refresh every frame
+  found no difference, and it skipped 44% of the chunks. The vertex
+  update stage still measured 2.79 ms (1k chunks: 2.85 ms) against
+  2.72 ms without it.
+
+The stage's time is mostly the roughly 168k animated vertices that are
+converted and copied into the upload every frame, not the comparison of
+the static ones.
 
 ## Remaining profile before the culling round
 
