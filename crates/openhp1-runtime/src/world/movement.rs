@@ -38,7 +38,8 @@ enum TraceHitKind {
 /// Whether `ULevel::SingleLineCheck` (HP2 `0x103b6437`-`0x103b661b`) stops at
 /// an actor hit for `TraceFlags` 7 (`TRACE_Pawns | TRACE_Movers |
 /// TRACE_Level`) from a non-brush source. Past the class checks it inlines
-/// `Source->IsBlockedBy(Hit)` and keeps a blocked hit under `TRACE_Level`.
+/// `Source->IsBlockedBy(Hit)` and keeps a blocked hit under `TRACE_Pawns`
+/// (bit `0x1`); an unblocked one would need `TRACE_Others`.
 fn find_base_trace_accepts(
     kind: TraceHitKind,
     source: &CollisionActor,
