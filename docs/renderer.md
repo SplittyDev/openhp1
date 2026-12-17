@@ -230,12 +230,10 @@ haze in the room as the camera moves, lets nearer air attenuate farther
 scattering, and removes the camera-facing translucent-prism appearance. See
 [`research/window-volumetric-lighting.md`](research/window-volumetric-lighting.md)
 for the production-engine comparison and staged design.
-HP2 authors its own fake shafts as translucent `LightRay` meshes rather than
-window data. A game frontend names such classes (`LIGHT_SHAFT_CLASSES`); with
-volumetric lighting on, Modern recovers each actor's shaft from its mesh and
-skin, injects it as an unshadowed froxel portal with its own direction and
-length, and omits the actor's card on frames that draw the shaft. On those
-maps, name-classified windows stop emitting synthetic-sun shafts. See
+A game frontend can turn these synthetic window and sky shafts off
+(`Frontend::WINDOW_SHAFTS`, applied through `Renderer::set_window_shafts`).
+HP2 does, because it authors its own shafts as translucent `LightRay` actors
+that every renderer draws as retail's cards; see
 [`hp2-light-shafts.md`](hp2-light-shafts.md).
 
 In the composite view, each window's affine texture mapping is also projected

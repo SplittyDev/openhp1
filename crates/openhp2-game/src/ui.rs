@@ -14,10 +14,10 @@ impl Frontend for GameUi {
     // beside `-LOADGAME=` for a saved game.
     const NEW_GAME_MAP: &'static str = "PrivetDr.unr";
 
-    // HGame.u's LightRay family: static, lit, all-PF_Translucent streak meshes
-    // that retail draws as fake sunbeams. SecretLightRays is left out because
-    // its ribbons share no single shaft axis. See docs/hp2-light-shafts.md.
-    const LIGHT_SHAFT_CLASSES: &'static [&'static str] = &["LightRay", "LightRayBig", "ChLightRay"];
+    // HP2 authors its fake sunbeams as LightRay actors (HGame.u), drawn as
+    // retail's translucent cards, and places none on maps such as the Grounds.
+    // See docs/hp2-light-shafts.md.
+    const WINDOW_SHAFTS: bool = false;
 
     fn load(_context: &egui::Context, _load: FrontendLoad<'_>) -> Result<Self> {
         Ok(Self)

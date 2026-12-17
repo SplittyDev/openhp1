@@ -1,14 +1,11 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     mem::size_of,
 };
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
-use openhp1_scene::{
-    LightShaft, RenderScene, StreakProfiles, SurfaceMode, TextureImage, TransmissionMask,
-    light_shaft,
-};
+use openhp1_scene::{RenderScene, SurfaceMode, TextureImage, TransmissionMask};
 use wgpu::util::DeviceExt;
 
 use crate::{Camera, VolumetricDebugView, VolumetricTuning, unreal_to_render};
@@ -24,9 +21,6 @@ const MAX_SHADOW_DIRECTIONS: usize = 4;
 const MAX_VISIBLE_PORTALS: usize = 128;
 const MAX_MOTES_PER_PORTAL: u32 = 128;
 const SHAFT_END_SCALE: f32 = 1.5;
-/// Scales an authored light shaft's display-space actor lighting times skin
-/// luminance into the window portals' unit-peak color range.
-const AUTHORED_SHAFT_ENERGY: f32 = 120.0;
 const SHAFT_SHADER: &str = concat!(
     include_str!("../../../shaders/modern/volumetric_noise.wgsl"),
     include_str!("../../../shaders/modern/sky_shafts.wgsl"),
@@ -132,12 +126,11 @@ pub(super) struct DirectionalShadow {
     shadow_sampler: wgpu::Sampler,
     occlusion: ShaftOcclusion,
     portals: Vec<PortalTriangle>,
-    shaft_actors: Vec<usize>,
-    shaft_profiles: StreakProfiles,
-    authored_portals: Vec<(usize, PortalTriangle)>,
-    froxel_shaft_actors: HashSet<usize>,
     froxel_portal_buffer: wgpu::Buffer,
     froxel_portal_count: u32,
+    /// Whether the game wants synthetic-sun shafts from sky openings and
+    /// classified windows at all; see `Renderer::set_window_shafts`.
+    window_shafts: bool,
     light_view_projections: [[[f32; 4]; 4]; MAX_SHADOW_DIRECTIONS],
     vertex_buffer: wgpu::Buffer,
     vertices: Vec<ShadowVertex>,
@@ -429,17 +422,25 @@ impl DirectionalShadow {
             shadow_sampler,
             occlusion,
             portals,
-            shaft_actors: Vec::new(),
-            shaft_profiles: StreakProfiles::default(),
-            authored_portals: Vec::new(),
-            froxel_shaft_actors: HashSet::new(),
             froxel_portal_buffer,
             froxel_portal_count: 0,
+            window_shafts: true,
             light_view_projections: [[[0.0; 4]; 4]; MAX_SHADOW_DIRECTIONS],
             vertex_buffer,
             vertices,
             enabled,
             tuning,
+        }
+    }
+
+    pub(super) fn set_window_shafts(&mut self, scene: &RenderScene, enabled: bool) {
+        self.window_shafts = enabled;
+        self.enabled = enabled && sky_exposed(scene);
+        if !self.enabled {
+            self.froxel_portal_count = 0;
+            for slice in &mut self.slices {
+                slice.portal_count = 0;
+            }
         }
     }
 
@@ -481,12 +482,10 @@ impl DirectionalShadow {
         scene: &RenderScene,
     ) -> Option<Vec<ShadowChangeBounds>> {
         let vertices = shadow_vertices(scene);
-        let authored_portals =
-            authored_shaft_portals(scene, &self.shaft_actors, &mut self.shaft_profiles);
         let portals = shaft_portals(scene, &self.aperture_layers, self.tuning.shaft_tilt_degrees);
         if vertices.len() != self.vertices.len()
             || portals.len() != self.portals.len()
-            || sky_exposed(scene) != self.enabled
+            || (self.window_shafts && sky_exposed(scene)) != self.enabled
         {
             return None;
         }
@@ -499,25 +498,7 @@ impl DirectionalShadow {
         }
         self.vertices = vertices;
         self.portals = portals;
-        self.authored_portals = authored_portals;
         Some(changes)
-    }
-
-    /// Selects the actors whose authored shafts feed the froxel volume. The
-    /// renderer receives indices only; the game chooses the classes.
-    pub(super) fn set_shaft_actors(&mut self, scene: &RenderScene, actors: &[usize]) {
-        self.shaft_actors = actors.to_vec();
-        self.authored_portals =
-            authored_shaft_portals(scene, &self.shaft_actors, &mut self.shaft_profiles);
-    }
-
-    pub(super) fn invalidate_shaft_textures(&mut self, changed: &[usize]) {
-        self.shaft_profiles.invalidate(changed);
-    }
-
-    /// Actors whose authored shafts entered this frame's froxel volume.
-    pub(super) fn froxel_shaft_actors(&self) -> &HashSet<usize> {
-        &self.froxel_shaft_actors
     }
 
     pub(super) fn prepare(
@@ -528,92 +509,10 @@ impl DirectionalShadow {
         viewport_size: [u32; 2],
         elapsed_time: f32,
     ) {
-        self.froxel_shaft_actors.clear();
-        let mut froxel_portals = Vec::with_capacity(MAX_VISIBLE_PORTALS);
-        if self.enabled {
-            self.prepare_windows(
-                queue,
-                camera,
-                aspect,
-                viewport_size,
-                elapsed_time,
-                &mut froxel_portals,
-            );
+        if !self.enabled {
+            return;
         }
-        self.prepare_authored(camera, aspect, &mut froxel_portals);
-        self.froxel_portal_count = froxel_portals.len() as u32;
-        if !froxel_portals.is_empty() {
-            queue.write_buffer(
-                &self.froxel_portal_buffer,
-                0,
-                bytemuck::cast_slice(&froxel_portals),
-            );
-        }
-    }
-
-    /// Fills the remaining froxel portal budget with the nearest authored
-    /// shafts in view. A shaft enters whole or not at all.
-    fn prepare_authored(
-        &mut self,
-        camera: &Camera,
-        aspect: f32,
-        froxel_portals: &mut Vec<PortalTriangle>,
-    ) {
-        let view_projection = camera.view_projection(aspect);
-        // A shaft wholly beyond the froxel volume would draw nothing while its
-        // card is left out, so it keeps its card instead.
-        let far = super::froxel::froxel_far(camera);
-        let mut visible = self
-            .authored_portals
-            .iter()
-            .filter(|(_, portal)| {
-                let length = authored_length(*portal);
-                portal_in_view(*portal, view_projection, length)
-                    && portal_volume_points(*portal, length)
-                        .iter()
-                        .any(|point| point.distance(camera.position) <= far)
-            })
-            .collect::<Vec<_>>();
-        visible.sort_by(|left, right| {
-            portal_distance_squared(left.1, camera.position)
-                .total_cmp(&portal_distance_squared(right.1, camera.position))
-                .then(left.0.cmp(&right.0))
-        });
-        let mut actors = Vec::new();
-        for (actor, _) in &visible {
-            if !actors.contains(actor) {
-                actors.push(*actor);
-            }
-        }
-        for actor in actors {
-            let portals = self
-                .authored_portals
-                .iter()
-                .filter(|(owner, _)| *owner == actor)
-                .map(|(_, portal)| *portal)
-                .collect::<Vec<_>>();
-            if froxel_portals.len() + portals.len() > MAX_VISIBLE_PORTALS {
-                break;
-            }
-            froxel_portals.extend(portals);
-            self.froxel_shaft_actors.insert(actor);
-        }
-    }
-
-    fn prepare_windows(
-        &mut self,
-        queue: &wgpu::Queue,
-        camera: &Camera,
-        aspect: f32,
-        viewport_size: [u32; 2],
-        elapsed_time: f32,
-        froxel_portals: &mut Vec<PortalTriangle>,
-    ) {
-        let authored_shafts = !self.authored_portals.is_empty();
-        let candidates = portal_candidates(&self.portals, camera, aspect)
-            .into_iter()
-            .filter(|(_, portal)| window_portal_emits(portal, authored_shafts))
-            .collect::<Vec<_>>();
+        let candidates = portal_candidates(&self.portals, camera, aspect);
         self.occlusion.prepare(
             queue,
             camera,
@@ -632,6 +531,7 @@ impl DirectionalShadow {
             .map(|(_, portal)| portal)
             .collect::<Vec<_>>();
         let groups = portal_direction_groups(&visible);
+        let mut froxel_portals = Vec::with_capacity(visible.len());
         for slice in &mut self.slices {
             slice.portal_count = 0;
         }
@@ -659,6 +559,14 @@ impl DirectionalShadow {
             slice.portal_count = portals.len();
             self.light_view_projections[slice_index] = uniform.light_view_projection;
             froxel_portals.extend(portals);
+        }
+        self.froxel_portal_count = froxel_portals.len() as u32;
+        if !froxel_portals.is_empty() {
+            queue.write_buffer(
+                &self.froxel_portal_buffer,
+                0,
+                bytemuck::cast_slice(&froxel_portals),
+            );
         }
     }
 
@@ -1329,66 +1237,6 @@ fn shaft_portals(
         .collect()
 }
 
-/// Where a map authors its own shafts, they replace the synthetic-sun shafts
-/// of name-classified windows; fake-backdrop sky openings, whose `color.w` is
-/// zero, keep theirs.
-fn window_portal_emits(portal: &PortalTriangle, authored_shafts: bool) -> bool {
-    !authored_shafts || portal.color[3] == 0.0
-}
-
-fn authored_shaft_portals(
-    scene: &RenderScene,
-    actors: &[usize],
-    profiles: &mut StreakProfiles,
-) -> Vec<(usize, PortalTriangle)> {
-    actors
-        .iter()
-        .filter_map(|&actor| Some((actor, light_shaft(scene, actor, profiles)?)))
-        .flat_map(|(actor, shaft)| authored_portal_pair(shaft).map(|portal| (actor, portal)))
-        .collect()
-}
-
-/// An authored shaft's bright-end cross-section as two portal triangles. The
-/// froxel shader reads `uv_b.w` as the extrusion length and `uv_c.w` as the
-/// mark that skips the sun shadow, which retail's unshadowed cards never had.
-fn authored_portal_pair(shaft: LightShaft) -> [PortalTriangle; 2] {
-    let origin = unreal_to_render(shaft.origin);
-    let axis = unreal_to_render(shaft.axis).normalize();
-    let [first, second] = shaft.half_extents.map(unreal_to_render);
-    let corner = |u: f32, v: f32| origin + first * (2.0 * u - 1.0) + second * (2.0 * v - 1.0);
-    let color = (shaft.color * shaft.skin_luminance * AUTHORED_SHAFT_ENERGY).extend(0.0);
-    let triangle = |points: [(f32, f32); 3]| {
-        let [a, b, c] = points.map(|(u, v)| corner(u, v));
-        // Wind so the normal opposes the shaft, as a window's does.
-        let ((a, b, c), points) = if (b - a).cross(c - a).dot(axis) > 0.0 {
-            ((a, c, b), [points[0], points[2], points[1]])
-        } else {
-            ((a, b, c), points)
-        };
-        let uv = |(u, v): (f32, f32), w: f32, length: f32| [u, v, w, length];
-        PortalTriangle {
-            a: a.extend(1.0).to_array(),
-            b: b.extend(1.0).to_array(),
-            c: c.extend(1.0).to_array(),
-            color: color.to_array(),
-            direction: axis.extend(0.0).to_array(),
-            uv_a: uv(points[0], 0.0, 1.0),
-            uv_b: uv(points[1], 0.0, shaft.length),
-            uv_c: uv(points[2], 0.0, 1.0),
-            center_scale: origin.extend(1.0).to_array(),
-            uv_bounds: [0.0, 0.0, 1.0, 1.0],
-        }
-    };
-    [
-        triangle([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]),
-        triangle([(1.0, 1.0), (0.0, 1.0), (1.0, 0.0)]),
-    ]
-}
-
-fn authored_length(portal: PortalTriangle) -> f32 {
-    portal.uv_b[3]
-}
-
 fn shaft_lightmap_tint(scene: &RenderScene, triangle: &[u32]) -> Vec3 {
     let Some(lightmap) = triangle
         .first()
@@ -1439,7 +1287,7 @@ fn portal_candidates(
         .enumerate()
         .filter(|(_, portal)| {
             camera_on_interior_side(**portal, camera.position)
-                && portal_in_view(**portal, view_projection, shaft_length(camera.far))
+                && portal_in_view(**portal, view_projection, camera.far)
         })
         .map(|(index, portal)| (index, *portal))
         .collect::<Vec<_>>();
@@ -1472,11 +1320,11 @@ fn camera_on_interior_side(portal: PortalTriangle, camera_position: Vec3) -> boo
     normal.dot(camera_position - a) < 0.0
 }
 
-fn portal_in_view(portal: PortalTriangle, view_projection: Mat4, length: f32) -> bool {
+fn portal_in_view(portal: PortalTriangle, view_projection: Mat4, view_distance: f32) -> bool {
     let mut minimum = Vec3::splat(f32::INFINITY);
     let mut maximum = Vec3::splat(f32::NEG_INFINITY);
     let mut front_points = 0;
-    for point in portal_volume_points(portal, length) {
+    for point in portal_volume_points(portal, shaft_length(view_distance)) {
         let clip = view_projection * point.extend(1.0);
         if clip.w <= 0.001 {
             continue;
@@ -1626,26 +1474,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn authored_portals_face_against_their_shaft_and_carry_its_length() {
-        let shaft = LightShaft {
-            origin: Vec3::new(0.0, 0.0, 100.0),
-            axis: Vec3::new(0.8, 0.0, -0.6),
-            length: 300.0,
-            half_extents: [Vec3::new(0.0, 40.0, 0.0), Vec3::new(18.0, 0.0, 24.0)],
-            color: Vec3::ONE,
-            skin_luminance: 0.1,
-        };
-        let axis = unreal_to_render(shaft.axis).normalize();
-        for portal in authored_portal_pair(shaft) {
-            let [a, b, c] = [portal.a, portal.b, portal.c].map(|p| glam::Vec4::from(p).truncate());
-            assert!((b - a).cross(c - a).dot(axis) < 0.0);
-            assert_eq!(authored_length(portal), 300.0);
-            assert_eq!(portal.uv_c[3], 1.0, "authored mark skips the sun shadow");
-            assert_eq!(portal.color[3], 0.0, "no surface projection");
-        }
-    }
-
     fn scene(mode: SurfaceMode, sky: bool) -> RenderScene {
         RenderScene {
             mesh: TriangleMesh {
@@ -1685,70 +1513,6 @@ mod tests {
     }
 
     #[test]
-    fn authored_shafts_silence_classified_windows_but_not_sky_openings() {
-        let mut window = scene(SurfaceMode::Opaque, false);
-        window.surface_materials[0].volumetric_source = true;
-        let window = shaft_portals(&window, &HashMap::new(), 20.0)[0];
-        let sky = shaft_portals(&scene(SurfaceMode::Backdrop, false), &HashMap::new(), 20.0)[0];
-
-        assert!(window_portal_emits(&window, false));
-        assert!(!window_portal_emits(&window, true));
-        assert!(window_portal_emits(&sky, true));
-    }
-
-    #[test]
-    fn sheared_streak_sheets_shine_along_their_streaks() {
-        // A sheet whose streaks (lines of constant U) descend at 30 degrees,
-        // with U sheared along them so the V gradient points elsewhere.
-        let descent = Vec3::new(30f32.to_radians().cos(), 0.0, -30f32.to_radians().sin());
-        let point = |u: f32, v: f32| {
-            Vec3::new(0.0, 0.0, 400.0) + u * (Vec3::Y * 64.0 + descent * 40.0) + v * descent * 168.0
-        };
-        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
-        let mut scene = scene(SurfaceMode::Translucent, false);
-        scene.mesh.positions = corners.map(|(u, v)| point(u, v)).to_vec();
-        scene.mesh.texture_coordinates =
-            corners.map(|(u, v)| Vec2::new(u * 16.0, v * 32.0)).to_vec();
-        scene.mesh.lightmap_coordinates = vec![Vec2::ZERO; 4];
-        scene.mesh.normals = vec![Vec3::X; 4];
-        scene.mesh.vertex_colors = vec![Vec3::splat(2.0); 4];
-        scene.mesh.vertex_lightmaps = vec![None; 4];
-        scene.mesh.vertex_surfaces = vec![0; 4];
-        scene.mesh.indices = vec![0, 1, 2, 2, 3, 0];
-        scene.mesh.triangle_surfaces = vec![0, 0];
-        scene.surface_materials[0].texture = Some(0);
-        // Vertical streaks that fade toward V = 1.
-        let mut rgba = Vec::new();
-        for y in 0..32u32 {
-            for x in 0..16u32 {
-                let value = if x % 4 == 0 { 255 - (y * 7) as u8 } else { 0 };
-                rgba.extend([value, value, value, 255]);
-            }
-        }
-        scene.textures = vec![TextureImage {
-            width: 16,
-            height: 32,
-            logical_width: 16,
-            logical_height: 32,
-            rgba,
-            mips: Vec::new(),
-        }];
-        scene.actor_submissions = vec![openhp1_scene::ActorSubmission {
-            actor_index: 7,
-            indices: 0..6,
-            translucent_pass: true,
-        }];
-
-        let shaft = light_shaft(&scene, 7, &mut StreakProfiles::default()).unwrap();
-        assert!(shaft.axis.dot(descent) > 0.999, "{:?}", shaft.axis);
-        assert!((shaft.length - 208.0).abs() < 0.01);
-        assert!(shaft.origin.z > 399.0);
-        let portals = authored_shaft_portals(&scene, &[7], &mut StreakProfiles::default());
-        assert_eq!(portals.len(), 2);
-        assert!(portals.iter().all(|(actor, _)| *actor == 7));
-    }
-
-    #[test]
     fn sky_shafts_require_an_authored_or_classified_aperture() {
         assert!(!sky_exposed(&scene(SurfaceMode::Opaque, true)));
         assert!(sky_exposed(&scene(SurfaceMode::Backdrop, false)));
@@ -1775,20 +1539,16 @@ mod tests {
             center_scale: [0.0, 0.0, 0.0, 1.0],
             uv_bounds: [0.0; 4],
         };
-        assert!(portal_in_view(
-            portal(Vec3::ZERO),
-            Mat4::IDENTITY,
-            shaft_length(1.0)
-        ));
+        assert!(portal_in_view(portal(Vec3::ZERO), Mat4::IDENTITY, 1.0));
         assert!(!portal_in_view(
             portal(Vec3::new(3.0, 0.0, 0.0)),
             Mat4::IDENTITY,
-            shaft_length(1.0),
+            1.0,
         ));
         assert!(!portal_in_view(
             portal(Vec3::new(0.0, 0.0, -2.0)),
             Mat4::IDENTITY,
-            shaft_length(1.0),
+            1.0,
         ));
     }
 
@@ -1807,7 +1567,7 @@ mod tests {
             uv_bounds: [0.0; 4],
         };
 
-        assert!(portal_in_view(portal, Mat4::IDENTITY, shaft_length(4.0)));
+        assert!(portal_in_view(portal, Mat4::IDENTITY, 4.0));
     }
 
     #[test]

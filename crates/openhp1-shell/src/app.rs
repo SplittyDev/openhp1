@@ -73,9 +73,8 @@ pub(crate) enum StartSlot {
 /// What stays the same for every level of one game run.
 pub(crate) struct RunSetup {
     pub(crate) load_frontend: FrontendLoader,
-    /// The game's authored light-shaft classes; see
-    /// [`crate::Frontend::LIGHT_SHAFT_CLASSES`].
-    pub(crate) light_shaft_classes: &'static [&'static str],
+    /// See [`crate::Frontend::WINDOW_SHAFTS`].
+    pub(crate) window_shafts: bool,
     /// The folder that holds this run's saves, such as `Saves`, or a save
     /// slot's own folder below it.
     pub(crate) save_dir: PathBuf,
@@ -630,9 +629,8 @@ struct Graphics {
     config: SurfaceConfiguration,
     presentation: Presentation,
     renderer: Renderer,
-    /// Actors of the game's light-shaft classes, reapplied whenever the
-    /// renderer is rebuilt.
-    light_shaft_actors: Vec<usize>,
+    /// Reapplied whenever the renderer is rebuilt.
+    window_shafts: bool,
     camera: Camera,
     scene: LoadedScene,
     runtime: ScriptRuntime,
@@ -1017,8 +1015,8 @@ impl Graphics {
             presentation.size(),
             graphics_settings.renderer,
         );
-        let light_shaft_actors = scene.actors_with_classes(setup.light_shaft_classes);
-        renderer.set_light_shaft_actors(&scene.render, light_shaft_actors.clone());
+        let window_shafts = setup.window_shafts;
+        renderer.set_window_shafts(&scene.render, window_shafts);
         let far = (renderer.bounds().radius().max(100.0) * 10.0).max(10_000.0);
         let camera = camera_from_player_view(
             player_view,
@@ -1058,7 +1056,7 @@ impl Graphics {
             config,
             presentation,
             renderer,
-            light_shaft_actors,
+            window_shafts,
             camera,
             scene,
             runtime,
@@ -1645,7 +1643,7 @@ impl Graphics {
                 settings.renderer,
             );
             self.renderer
-                .set_light_shaft_actors(&self.scene.render, self.light_shaft_actors.clone());
+                .set_window_shafts(&self.scene.render, self.window_shafts);
         } else if resolution_changed {
             self.renderer.resize(&self.device, self.presentation.size());
         }

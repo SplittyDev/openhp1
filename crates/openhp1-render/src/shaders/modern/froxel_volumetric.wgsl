@@ -96,10 +96,7 @@ fn portal_light(portal: PortalTriangle, position: vec3<f32>, view_direction: vec
         direction,
         inverse_determinant,
     );
-    // Authored shafts carry their own length in `uv_b.w` and set `uv_c.w`;
-    // window portals extrude to the froxel range.
-    let authored = portal.uv_c.w > 0.5;
-    let extrusion_length = select(settings.distance_density.y, portal.uv_b.w, authored);
+    let extrusion_length = settings.distance_density.y;
     if prism.z <= 0.0 || prism.z >= extrusion_length {
         return vec3(0.0);
     }
@@ -138,10 +135,7 @@ fn portal_light(portal: PortalTriangle, position: vec3<f32>, view_direction: vec
         + edge_ab * source_coordinates.x
         + edge_ac * source_coordinates.y
         + direction * prism.z;
-    var visibility = 1.0;
-    if !authored {
-        visibility = sun_visibility(shadow_position, i32(portal.uv_a.z + 0.5));
-    }
+    let layer = i32(portal.uv_a.z + 0.5);
     let phase = volumetric_henyey_greenstein(
         dot(direction, -view_direction),
         settings.shaft.x,
@@ -152,7 +146,7 @@ fn portal_light(portal: PortalTriangle, position: vec3<f32>, view_direction: vec
         settings.shaft.y,
     )
         * aperture_transmission(aperture_uv, i32(portal.direction.w + 0.5))
-        * visibility
+        * sun_visibility(shadow_position, layer)
         * surface_coverage
         * end_fade
         * phase

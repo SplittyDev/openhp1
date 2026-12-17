@@ -1,9 +1,9 @@
 # HP2 light shafts
 
 This note records how the original Harry Potter and the Chamber of Secrets
-(HP2) fakes volumetric light shafts, how OpenHP1 currently draws them, and a
-proposal for driving the Modern renderer's volumetric shafts from that authored
-data. All evidence comes from the shipped HP2 packages and binaries, read-only.
+(HP2) fakes volumetric light shafts, how OpenHP1 draws them, and why the
+Modern renderer keeps retail's cards instead of replacing them with volumetric
+shafts. All evidence comes from the shipped HP2 packages and binaries, read-only.
 No texture pixels or per-actor dumps are kept in the repository.
 
 ## What HP2 authors
@@ -156,138 +156,60 @@ renderer draws the triangles with `SurfaceMode::Translucent` (`One`,
   0.6 wall would contribute only a few hundredths after that conversion. If
   so, every translucent surface in Modern is affected, not only rays. It is
   recorded here without a fix.
-- **Modern froxel window shafts** do not use this data. They follow
-  name-classified window textures (`is_window_texture_name`) and the synthetic
-  indoor-sun direction. In `Entryhall_hub` and `Grandstaircase_hub`, texture
-  names such as `EntWindows_GS` and `window13_GS` contain `window`. A plain
-  name search finds none in `GreatHall_G` or `Ch4Spongify`. With volumetric
-  lighting on, at an `Entryhall_hub` test camera, the window shafts add only
-  faint haze near the windows, and the ray cards stay faint.
+- **Modern synthetic window and sky shafts are off for HP2.** The HP2
+  frontend sets `Frontend::WINDOW_SHAFTS` to `false`, so Modern volumetrics
+  add no synthetic-sun shafts through fake-backdrop sky surfaces or
+  name-classified windows. Retail draws shafts only where `LightRay` actors
+  stand, and those draw as cards in every renderer. Volumetric lighting still
+  adds HP2's authored fog volumes and fog zones, and Modern's halos around
+  visible light sources. HP1 keeps synthetic shafts.
 
-## Proposal: drive Modern shafts from LightRay data
+## Why synthetic shafts are off in HP2
 
-This is the design as proposed; the implementation section below records
-where it differs (direction from the skin's streak coordinate rather than a
-principal axis, no shadowing or motes, and windows suppressed per map).
+With synthetic shafts on, HP2 maps show shafts retail never drew:
 
-What the authored data provides:
+- `Grounds_Night` has no `LightRay` actors. Its synthetic sources were 275
+  triangles of the fake-backdrop night sky (`SkyBox.Night.night_03_DN`) and 32
+  triangles of `GroundsHub.doors.HogWindow1_GH1`, which counts as a window by
+  name; only `HP_Outside` textures are excluded from that rule. They put a
+  hard-edged lit volume in the castle door arch and slabs of sky light over
+  the towers, at night. Those 307 triangles compete for the 128 nearest
+  froxel portals, so the lit set changed as the player moved; a 40-unit
+  sidestep was enough to add a slab.
+- In `Entryhall_hub` and `Grandstaircase_hub`, name-classified windows add
+  synthetic shafts beside the authored `LightRay` cards.
 
-- **Volume.** The ray mesh, transformed by the actor's existing location,
-  rotation, and `DrawScale` transform. The transformed triangles bound an
-  oriented prism. This reuses the scene loader's skeletal-mesh transform, so
-  the mirrored-Y and rotator rules stay in their single existing place.
-- **Direction.** Retail encodes it in the geometry: for `LightRay` and
-  `LightRayBig`, the shared descending local-Y axis; for `ChLightRay`, the
-  frustum's Z axis from the narrow end to the wide end. A single generic rule
-  is the principal long axis of the transformed triangles, oriented toward the
-  skin's bright, narrow end. `SecretLightRays` has no single axis and would
-  stay a card. This replaces the synthetic indoor sun for these shafts.
-- **Colour and intensity.** The actor's existing vertex-lighting result (zone
-  ambient, nearby lights, `AmbientGlow`, `ScaleGlow`), times the skin's mean
-  brightness along the axis. This is the same quantity retail adds to the
-  frame.
-- **Aperture.** If a back-trace confirms that a window surface sits at the
-  bright end, that surface could provide cross-section shape and stained-glass
-  colour. Otherwise the prism alone defines the volume.
+Excluding the Grounds package or texture by name would be an asset-name
+workaround. The shipped data instead says where HP2 wants shafts: only at its
+`LightRay` actors.
 
-How Classic and Modern would differ:
+## Tried and withdrawn: volumetric shafts from LightRay data
 
-- **Classic** stays as it is: retail's translucent cards, unchanged.
-- **Modern with volumetrics off** must keep drawing the cards, ideally after
-  checking and fixing the translucency issue above so they match Classic.
-- **Modern with volumetrics on** injects each ray's prism into the existing
-  froxel volume as a directional source with its own direction, and stops
-  drawing that actor's card so the ray is not counted twice. Directional
-  shadowing, density noise, and motes apply as they do for window shafts. A
-  name-classified window that also has a ray at its bright end should emit
-  once. Shaft energy should be calibrated against Classic's cards, not
-  today's faint Modern cards.
+Commit `c459d1f` replaced each ray card with a froxel shaft when Modern
+volumetrics were on. The HP2 frontend named the classes (`LightRay`,
+`LightRayBig`, `ChLightRay`; `SecretLightRays` has no single axis). Each
+shaft's direction came from the iso-lines of the skin's cross-streak texture
+coordinate, its bright end from the skin's luminance centroid, and its colour
+from the actor's vertex lighting times the skin's mean luminance. That
+recovered the authored 29° to 37° descents, so the geometry is sound.
 
-### How rays are identified
+The result looked worse than retail. A shaft keeps only direction, extent and
+mean colour, so it became an untextured grey prism with hard edges instead of
+the skin's soft streaks. Where rays overlap, the volume integrates through
+every prism and became much denser than the cards (in `Ch6WizardCard`, mean
+region brightness 151 against Classic's 83). In playtesting the user
+preferred retail's cards, so the conversion was reverted.
 
-Mesh flags alone do not isolate rays. In HP2, meshes whose triangles are all
-`PF_Translucent` include not only the four ray meshes but also
-`skThunderCloudsMesh`, `skWindCloudMesh`, `skAragogStickyWebMesh`,
-`skAragogAttackMesh`, and `skDiffindoWeb1Mesh` to `skDiffindoWeb3Mesh`. In
-HP1 they include `spellProj`, `Tele2`, `PotionBeakerMesh`, and
-`RememberAllMesh`.
+Mesh flags alone would not have identified rays: all-`PF_Translucent` meshes
+in HP2 also include `skThunderCloudsMesh`, `skWindCloudMesh`, the Aragog webs,
+and `skDiffindoWeb1Mesh` to `skDiffindoWeb3Mesh`. Adding zero collision and
+`bRelevantInSoftwareRenderer=False`, which among `HGame.u`'s 827 classes only
+`LightRay` and seven non-translucent forest plants set, selects exactly the
+`LightRay` family, but as a heuristic rather than a retail rule.
 
-Class defaults narrow this. Among the 827 classes in `HGame.u`, only
-`LightRay` and seven forest plant classes (`ForestFlower`, `ForestFern*`,
-`ForestBush`) set `bRelevantInSoftwareRenderer=False`. None of the plants
-uses an all-translucent mesh. The web and cloud classes keep collision
-(`DiffindoWeb*` 50 units; `WindCloud` and `ThunderClouds` inherit actor
-collision), while `LightRay` zeroes it. In shipped HP2, all three properties
-together (all-translucent static mesh, zero collision, not relevant to the
-software renderer) select exactly the `LightRay` family, but that is a
-heuristic rather than a retail rule, and HP1 has no such property.
+## Still open
 
-The project owner chose an explicit class list. The HP2 frontend names
-`LightRay`, `LightRayBig`, and `ChLightRay` in
-`Frontend::LIGHT_SHAFT_CLASSES`; shared crates never name them. HP1 names
-none. `SecretLightRays` is left out because its ribbons share no single axis:
-the derivation below finds a horizontal 64-unit axis for it.
-
-## Implementation (Modern volumetrics)
-
-The shell resolves the frontend's classes to actor indices
-(`LoadedScene::actors_with_classes`) and hands them to
-`Renderer::set_light_shaft_actors`, again whenever the renderer is rebuilt.
-The renderer never sees class names. Classic and Modern with volumetrics off
-ignore the list, and their output was byte-identical before and after this
-change in an `Entryhall_hub` test frame.
-
-`openhp1_scene::light_shaft` recovers one shaft per actor from its drawn
-triangles, with no per-class rules:
-
-- **Skin profile.** The skin's luminance anisotropy gives the streak axis in
-  texture space (one image axis must vary at least 1.2 times as much as the
-  other), and its luminance centroid gives the bright end.
-- **Direction.** Per triangle, the streak direction is the iso-line of the
-  across-streak texture coordinate (`normal × grad(across)`), oriented by the
-  streak gradient toward the dim end. Directions are area-weighted, and an
-  actor whose directions do not agree (coherence below 0.8) gets no shaft.
-  This recovers 29° to 37° descents for the Entryhall and Grandstaircase rays,
-  matching the mesh slopes above.
-- **Volume.** Vertices projected on the axis give the bright-end origin, the
-  length, and the cross-section half-extents.
-- **Colour.** The area-weighted vertex colour (the actor's existing lighting,
-  including `AmbientGlow`) times the skin's mean luminance.
-
-Each shaft becomes two froxel portal triangles at its bright-end cross-section,
-facing against the shaft. They carry their own extrusion length in `uv_b.w` and
-an authored mark in `uv_c.w`, which makes the froxel shader skip the
-synthetic-sun shadow; retail's cards are unshadowed. Colour alpha is zero, so
-they add no surface projection. They fill the 128-triangle froxel budget after
-windows, nearest first, whole actor or nothing, and are not used for the
-sky-shaft slices, occlusion queries, or motes.
-
-On frames where an actor's shaft made the froxel list, the scene pass leaves
-out that actor's translucent card, so the ray is not counted twice. Elsewhere
-the card still draws. On maps with recovered authored shafts,
-name-classified windows no longer emit their synthetic-sun shafts (in
-`Entryhall_hub` 123 window triangles otherwise filled the budget), while
-fake-backdrop sky openings keep theirs.
-
-Shaft energy (`AUTHORED_SHAFT_ENERGY`) is calibrated by eye and by the mean
-8-bit brightness of a screen region around the rays, compared with Classic's
-cards at three test cameras: `Entryhall_hub` 113 against Classic's 122 (94
-with volumetrics and no authored shafts), `Grandstaircase_hub` 136 against
-114, and `Ch6WizardCard` 151 against 83. A volume integrates over the view
-path through each prism, while a card adds once, so where several rays
-overlap, as in Ch6WizardCard's clustered rays, the result is much denser than
-Classic. Retail captures have not been compared.
-
-A shaft also needs both of its portal triangles to fit the froxel budget and
-part of its prism inside the froxel range
-(`froxel_far`); otherwise its card draws. In Ch6WizardCard, 115 rays exceed
-the budget, so the farther ones stay faint cards and switch as the camera
-moves.
-
-Still open:
-
-- Modern's faint translucent cards (above) are unchanged, so a ray outside
-  the froxel range or budget still draws faintly.
-- `Adv4Greenhouse`'s `god1` mover sheets are not rays and are not converted.
-- `Adv12Chamber` does not load yet (a world-model decode error unrelated to
-  rays), so its rays are untested.
+- Modern draws translucent cards, including the rays, fainter than Classic
+  (see above). Whether this matches retail has not been checked.
+- How Classic draws HP2's authored fog volumes compared with retail has not
+  been checked.

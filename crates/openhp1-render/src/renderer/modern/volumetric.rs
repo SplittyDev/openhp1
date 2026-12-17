@@ -215,13 +215,8 @@ impl VolumetricRenderer {
         self.shadow.set_tuning(tuning);
     }
 
-    pub(super) fn set_shaft_actors(&mut self, scene: &RenderScene, actors: &[usize]) {
-        self.shadow.set_shaft_actors(scene, actors);
-    }
-
-    /// Actors whose authored shafts this frame's froxel volume draws.
-    pub(super) fn froxel_shaft_actors(&self) -> &HashSet<usize> {
-        self.shadow.froxel_shaft_actors()
+    pub(super) fn set_window_shafts(&mut self, scene: &RenderScene, enabled: bool) {
+        self.shadow.set_window_shafts(scene, enabled);
     }
 
     pub(super) fn resize(
@@ -272,7 +267,6 @@ impl VolumetricRenderer {
     }
 
     pub(super) fn update_textures(&mut self, textures: &[TextureImage], changed: &[usize]) -> bool {
-        self.shadow.invalidate_shaft_textures(changed);
         if changed
             .iter()
             .any(|index| self.texture_colors.contains_key(index))

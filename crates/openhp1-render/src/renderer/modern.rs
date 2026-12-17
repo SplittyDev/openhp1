@@ -308,18 +308,10 @@ impl ModernRenderer {
         }
     }
 
-    pub(super) fn set_shaft_actors(&mut self, scene: &RenderScene, actors: &[usize]) {
+    pub(super) fn set_window_shafts(&mut self, scene: &RenderScene, enabled: bool) {
         if let Some(volumetrics) = &mut self.volumetrics {
-            volumetrics.set_shaft_actors(scene, actors);
+            volumetrics.set_window_shafts(scene, enabled);
         }
-    }
-
-    /// Actors whose authored shafts the froxel volume draws this frame, so the
-    /// scene pass leaves out their translucent cards.
-    pub(super) fn froxel_shaft_actors(&self) -> Option<&std::collections::HashSet<usize>> {
-        self.volumetrics
-            .as_ref()
-            .map(|volumetrics| volumetrics.froxel_shaft_actors())
     }
 
     pub(super) fn update_scene(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
