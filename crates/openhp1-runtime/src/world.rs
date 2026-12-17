@@ -239,6 +239,8 @@ pub struct ScriptRuntime {
     /// Each class's resolved `SuperField`; class hierarchies never change
     /// once packages load.
     base_classes: HashMap<ObjectId, Option<ObjectId>>,
+    /// Names of each class and its ancestors, nearest first.
+    class_names: HashMap<ObjectId, Arc<[Box<str>]>>,
     instances: HashMap<usize, InstanceState>,
     object_instances: HashMap<ObjectId, (ObjectId, InstanceState)>,
     /// Classes of the non-Actor objects script constructed with `new`, by

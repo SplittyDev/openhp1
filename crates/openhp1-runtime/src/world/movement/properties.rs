@@ -143,24 +143,39 @@ impl ScriptRuntime {
         class: &ResolvedObject,
         name: &str,
     ) -> DispatchResult<bool> {
+        let id = object_id(&class.package, class.export_index);
+        if let Some(names) = self.class_names.get(&id) {
+            return Ok(names.iter().any(|class| class.eq_ignore_ascii_case(name)));
+        }
+        // Walk the chain as before so a match short of an unresolvable base
+        // still answers; cache only a fully resolved chain.
         let mut class = ResolvedObject {
             package: Arc::clone(&class.package),
             export_index: class.export_index,
         };
+        let mut names: Vec<Box<str>> = Vec::new();
+        let mut found = false;
         for _ in 0..MAX_CALL_DEPTH {
             let summary = class.package.summary();
-            if summary
-                .name(summary.exports[class.export_index].object_name)
-                .eq_ignore_ascii_case(name)
-            {
-                return Ok(true);
-            }
-            let Some(base) = self.base_class(&class)? else {
-                return Ok(false);
+            let class_name = summary.name(summary.exports[class.export_index].object_name);
+            found |= class_name.eq_ignore_ascii_case(name);
+            names.push(Box::from(class_name));
+            let base = match self.base_class(&class) {
+                Ok(base) => base,
+                Err(_) if found => return Ok(true),
+                Err(error) => return Err(error),
+            };
+            let Some(base) = base else {
+                self.class_names.insert(id, names.into());
+                return Ok(found);
             };
             class = base;
         }
-        Err(DispatchError::CallDepth)
+        if found {
+            Ok(true)
+        } else {
+            Err(DispatchError::CallDepth)
+        }
     }
 
     pub(in crate::world) fn required_actor_property(
