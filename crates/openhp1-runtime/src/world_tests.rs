@@ -5689,6 +5689,14 @@ fn set_base_excludes_level_from_based_actors_and_standing_count() {
         FunctionLookup::new(class_id.clone(), None, "BaseChange", 0),
         Some(base_change),
     );
+    let end_state = object_id(&package, 4);
+    runtime
+        .scripts
+        .insert(end_state.clone(), log_event_script(4, "EndState"));
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "EndState", 0),
+        Some(end_state),
+    );
     runtime.function_lookups.insert(
         FunctionLookup::new(class_id.clone(), None, "Destroyed", 0),
         None,
@@ -5924,6 +5932,12 @@ fn set_base_excludes_level_from_based_actors_and_standing_count() {
     assert_eq!(
         actions,
         vec![
+            // `ULevel::DestroyActor` sends EndState before detaching the base.
+            ActorAction::Log {
+                actor: 1,
+                message: "EndState".to_owned(),
+                tag: None,
+            },
             ActorAction::Log {
                 actor: 1,
                 message: "0".to_owned(),

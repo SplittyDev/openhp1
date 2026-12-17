@@ -744,6 +744,25 @@ impl ScriptRuntime {
             Some(StoredValue::Value(Value::Bool(false))) | None => {}
             Some(value) => return Err(format!("Destroy property bDeleteMe is {value:?}")),
         }
+        // `ULevel::DestroyActor` sends `EndState` to the actor's current
+        // state before anything else and stops if the actor was destroyed
+        // during it (HP2 `Engine.dll` 0x103b0ee0..0x103b0f44; HP1 likewise).
+        self.call_actor_event(
+            actor,
+            actor_class,
+            instance,
+            "EndState",
+            Vec::new(),
+            actions,
+        )?;
+        if self.destroyed.contains(&actor)
+            || matches!(
+                instance.get(&field),
+                Some(StoredValue::Value(Value::Bool(true)))
+            )
+        {
+            return Ok(true);
+        }
         instance.insert(field, StoredValue::Value(Value::Bool(true)));
         self.set_actor_base(actor, actor_class, instance, None, actions, true)?;
         self.tick_functions.remove(&actor);

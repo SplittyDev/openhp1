@@ -555,6 +555,16 @@ per-emitter random stream and explicitly starts each chaos timer at zero.
 Native actor destruction marks `bDeleteMe` and dispatches the authored
 `Destroyed` event before removing the actor, allowing effects such as HP1's
 targeting reticle to destroy their child emitters.
+Before any of that, `ULevel::DestroyActor` sends `EndState` (name 214) to the
+actor's current state when it probes it, and returns at once if the actor
+was destroyed during that call (HP2 `Engine.dll` `0x103b0ee0`..`0x103b0f44`,
+after `Modify` and before `SetBase(None)`; HP1's `UnLevAct.cpp` path is the
+same, and its unwind label names the call `EndState`). HP2 pickups depend on
+it: `HProp.PickupProp` ends in `Destroy` without leaving the state, and
+`FinalStar`, `ChallengeStar`, `Boomslang`, and `Bicorn` do their pickup work
+in `PickupProp.EndState`. `FinalStar`'s ends the challenge
+(`ChallengeScoreManager.PickedUpFinalStar`) and fires the event that starts
+the level's end cutscene.
 
 ## Movement and spawning
 
