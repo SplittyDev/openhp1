@@ -4,7 +4,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -291,6 +291,24 @@ pub struct PackageStore {
     default_ini: PathBuf,
     language: String,
     available_languages: Vec<String>,
+    /// Config values already read, by (config name, section, key), with the
+    /// file stamps they were read under.
+    config_cache: Mutex<HashMap<(String, String, String), CachedConfigValues>>,
+}
+
+struct CachedConfigValues {
+    files: Vec<PathBuf>,
+    stamps: Vec<Option<FileStamp>>,
+    values: Vec<String>,
+}
+
+/// Modification time and length; a file whose stamp is unchanged is not
+/// read again.
+type FileStamp = (Option<SystemTime>, u64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok(), metadata.len()))
 }
 
 impl PackageStore {
@@ -391,6 +409,7 @@ impl PackageStore {
             default_ini: ini_path,
             language,
             available_languages,
+            config_cache: Mutex::new(HashMap::new()),
         })
     }
 
@@ -400,20 +419,54 @@ impl PackageStore {
             .next()
     }
 
+    fn forget_config_values(&self) {
+        if let Ok(mut cache) = self.config_cache.lock() {
+            cache.clear();
+        }
+    }
+
     pub fn config_values(&self, config_name: &str, section: &str, key: &str) -> Vec<String> {
+        // Scripts read config every tick; reuse a value while none of the
+        // files it was resolved from has changed size or modification time.
+        let cache_key = (config_name.to_owned(), section.to_owned(), key.to_owned());
+        if let Ok(cache) = self.config_cache.lock()
+            && let Some(cached) = cache.get(&cache_key)
+            && cached
+                .files
+                .iter()
+                .zip(&cached.stamps)
+                .all(|(path, stamp)| file_stamp(path) == *stamp)
+        {
+            return cached.values.clone();
+        }
         let Ok(files) = self.config_files(config_name) else {
             return Vec::new();
         };
-        for path in std::iter::once(&files.destination).chain(files.fallbacks.iter()) {
+        let files = std::iter::once(files.destination)
+            .chain(files.fallbacks)
+            .collect::<Vec<_>>();
+        let stamps = files.iter().map(|path| file_stamp(path)).collect();
+        let mut values = Vec::new();
+        for path in &files {
             let Ok(contents) = fs::read_to_string(path) else {
                 continue;
             };
-            let values = ini_values(&contents, section, key);
+            values = ini_values(&contents, section, key);
             if !values.is_empty() {
-                return values;
+                break;
             }
         }
-        Vec::new()
+        if let Ok(mut cache) = self.config_cache.lock() {
+            cache.insert(
+                cache_key,
+                CachedConfigValues {
+                    files,
+                    stamps,
+                    values: values.clone(),
+                },
+            );
+        }
+        values
     }
 
     /// Writes only derived user configuration files. Package files and INI
@@ -422,6 +475,7 @@ impl PackageStore {
         if entries.is_empty() {
             return Ok(());
         }
+        self.forget_config_values();
         let files = self.config_files(config_name)?;
         let mut contents = None;
         for path in std::iter::once(&files.destination).chain(files.fallbacks.iter()) {
@@ -446,6 +500,7 @@ impl PackageStore {
     }
 
     pub fn remove_config_section(&self, config_name: &str, section: &str) -> ResolveResult<()> {
+        self.forget_config_values();
         let destination = self.config_files(config_name)?.destination;
         let contents = match fs::read_to_string(&destination) {
             Ok(contents) => contents,
@@ -2223,6 +2278,28 @@ mod tests {
         assert_eq!(store.localize("Menu", "all", "Title"), "English");
         assert_eq!(store.localize("Menu", "all", "Only"), "Shared");
         assert_eq!(store.localize("Menu", "all", "Missing"), "");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn config_values_reread_a_changed_file() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("openhp1-config-cache-{unique}"));
+        let system = root.join("System");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+        let name = format!("CacheProbe{unique}");
+        let path = system.join(format!("{name}.ini"));
+        fs::write(&path, "[Section]\nKey=1\n").unwrap();
+        let store = super::PackageStore::scan_game_root(&root, &crate::GameProfile::HP1.settings())
+            .unwrap();
+        assert_eq!(store.config_values(&name, "Section", "Key"), ["1"]);
+        assert_eq!(store.config_values(&name, "Section", "Key"), ["1"]);
+        fs::write(&path, "[Section]\nKey=22\n").unwrap();
+        assert_eq!(store.config_values(&name, "Section", "Key"), ["22"]);
         fs::remove_dir_all(root).unwrap();
     }
 
