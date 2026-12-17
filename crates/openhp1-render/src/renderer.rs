@@ -2462,7 +2462,7 @@ fn display_gamma(brightness: f32) -> f32 {
 /// walk runs in parallel chunks with an identical result.
 fn refresh_scene_vertices(vertices: &mut [Vertex], scene: &RenderScene) -> DirtyVertexSpans {
     use rayon::prelude::*;
-    const CHUNK: usize = 16 * 1024;
+    const CHUNK: usize = 4 * 1024;
     let spans = vertices
         .par_chunks_mut(CHUNK)
         .enumerate()
