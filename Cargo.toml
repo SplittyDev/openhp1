@@ -57,3 +57,9 @@ lto = "off"
 
 [profile.dev.package."*"]
 codegen-units = 128
+
+# Release speed with line tables, so profilers such as `sample` or Instruments
+# name functions: `cargo build --profile profiling -p openhp2-game`.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"

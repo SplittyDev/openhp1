@@ -1,0 +1,56 @@
+# HP2 frame performance: 2026-12-17
+
+## Scope
+
+This investigation profiled the game executable in HP2 `Grandstaircase_hub`
+(2,790 actors, about 470k scene vertices, about 2,800 draw calls) from a
+player save. It covers the shell frame, runtime tick, scene update, and
+renderer. Gameplay semantics were not changed: every runtime change removes
+repeated work or caches immutable data, and parallel work only touches
+per-item state with results applied in the original order.
+
+## Method
+
+- CPU samples come from macOS `sample <pid> 8` on the running game. Compare
+  each function's share of the main thread's samples. Raw sample counts
+  differ between runs, so comparing them directly is misleading.
+- Frame time is the average of the shell's `frame_time_ms` over 120 frames.
+  It was logged temporarily and never committed.
+- Measure with release-speed code. The `dev` profile (`opt-level = 2`) leaves
+  wgpu and objc2 debug checks on. In this map those checks made a dev frame
+  about 38.6 ms against 25-28 ms in release. They also inflated the GPU
+  command-encoding share. Use `cargo build --profile profiling -p openhp2-game`
+  for release speed with function names in profiles.
+- Run the game under a memory cap whenever it reads the local corpus.
+
+## Findings
+
+The game is limited by one fully busy main thread. CPU and GPU totals look
+low because the other cores are idle. In order of cost removed:
+
+| Commit | Change |
+| --- | --- |
+| `12e7105` | `tick_dependency` cloned an actor's whole instance property map to read one property, five times per actor per frame (about 18% of the main thread) |
+| `d91e58e`, `2cbf275`, `50c8a60` | Scene vertices were rebuilt and uploaded whole every frame. The renderer now compares in parallel, uploads only changed spans, and uploads only the 32-byte per-frame fields |
+| `8daf083`, `a6e0d22`, `59158de` | Runtime lookups re-resolved base classes, re-derived package file stems, lowercased property keys, hashed full package paths, and re-walked class chains on every call |
+| `e262394`, `84ad366` | Animated actor posing and water and fire textures now run in parallel with `rayon` |
+| `3926c3f`, `ca445f4`, `c1ee549`, `f3f5219` | A runtime action rebuilt one actor's render every few seconds. Each rebuild appended a new mesh block and changed material bindings, forcing a full renderer reload of about 100 ms. Blocks are now reused, binding changes rebuild only material bind groups, and a geometry rebuild keeps textures and pipelines |
+
+The dev-build frame went from about 67 ms to about 38.6 ms. After the
+changes, the release build runs at 25-28 ms in the same save.
+
+## Remaining profile
+
+Shares of the main thread in the dev build after these changes:
+
+- Actor tick, about 40%: physics about 17%, script events about 12%, pawn
+  pain about 4%, tick dependencies about 4%. What remains is interpreter and
+  collision work. Larger gains need structural changes, such as slot-indexed
+  actor properties instead of hash maps.
+- GPU command encoding of about 2,800 draws, about 14% (inflated in dev
+  builds). Draw batching would reduce it.
+- Draw planning, about 3.5%, and actor posing, about 4%.
+
+Ticking actors in parallel is not an option: `AActor::Tick` order,
+`TickParent` dependencies, and cross-actor script effects must match
+`Engine.dll` exactly.
