@@ -935,9 +935,15 @@ import the same function sends the player's `TravelPreAccept`, then
 `0x103b2a7c`; HP1's `SpawnPlayActor` has the same sequence). Every map start
 runs them, travel or not: HP2's `harry.TravelPostAccept` spawns his
 `baseWand` when his inventory is empty. This preserves HP1's
-beans, house points, wizard-card array, health, and quest flags. Actor-valued
-travel properties are omitted until the runtime can remap the complete travel
-object graph; stale source-map object identities are never copied.
+beans, house points, wizard-card array, health, and quest flags. Retail
+matches each destination property to a saved one by name
+(HP2 `0x103b27a4..0x103b289d`): an object property whose class derives from
+`AActor` (`0x105de700`) takes the travelling actor of the same name, and every
+other property, class references included, goes through the property's
+`ImportText`. The runtime therefore copies references to package objects
+outside the old level, such as the spell classes in HP2's `harry.SpellBook`.
+Actor-valued travel properties are omitted until the runtime can remap the
+travelling actors; references to the old level's objects are never copied.
 `LevelInfo.ServerTravel` uses the same host action.
 
 Before travelling, the player receives `PreClientTravel` once. Native

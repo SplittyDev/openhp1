@@ -72,27 +72,50 @@ pub struct PlayerTravelState {
     properties: Vec<(String, StoredValue)>,
 }
 
-fn portable_travel_value(value: &StoredValue) -> bool {
-    match value {
-        StoredValue::Value(value) => portable_value(value),
-        StoredValue::Array(values) => values.iter().all(portable_travel_value),
-        StoredValue::Name(_) => true,
-        StoredValue::Object(_) | StoredValue::UnresolvedObject(_) | StoredValue::SelfObject => {
-            false
+impl ScriptRuntime {
+    /// Whether a travel value can cross to the next level. Retail exports
+    /// travel properties as text and imports them on the new level's player
+    /// by object name, so references to package objects such as classes
+    /// survive (HP2's `harry.SpellBook` is a travel array of spell classes),
+    /// while references to the old level's actors cannot.
+    fn portable_travel_value(&self, value: &StoredValue) -> bool {
+        match value {
+            StoredValue::Value(value) => self.portable_value(value),
+            StoredValue::Array(values) => {
+                values.iter().all(|value| self.portable_travel_value(value))
+            }
+            StoredValue::Name(_) => true,
+            StoredValue::Object(None) => true,
+            StoredValue::Object(Some(object)) => self.portable_travel_object(object),
+            StoredValue::UnresolvedObject(_) | StoredValue::SelfObject => false,
         }
     }
-}
 
-fn portable_value(value: &Value) -> bool {
-    match value {
-        Value::Object(_) => false,
-        Value::Struct(values) => values.values().all(portable_value),
-        Value::Array(values) => values.iter().all(portable_value),
-        _ => true,
+    fn portable_value(&self, value: &Value) -> bool {
+        match value {
+            Value::Object(0) => true,
+            // Handles keep their numbers in the next level's runtime.
+            Value::Object(handle) if *handle > 0 => usize::try_from(*handle - 1)
+                .ok()
+                .and_then(|index| self.handle_objects.get(index))
+                .is_some_and(|object| self.portable_travel_object(object)),
+            Value::Object(_) => false,
+            Value::Struct(values) => values.values().all(|value| self.portable_value(value)),
+            Value::Array(values) => values.iter().all(|value| self.portable_value(value)),
+            _ => true,
+        }
     }
-}
 
-impl ScriptRuntime {
+    /// A package object outside the level: not one of the level's actors,
+    /// a spawned actor, or a host object.
+    fn portable_travel_object(&self, object: &ObjectId) -> bool {
+        !object.package.starts_with('<')
+            && self
+                .level_package
+                .as_deref()
+                .is_none_or(|level| level != object.package.as_ref())
+    }
+
     pub fn player_travel_state(&mut self) -> DispatchResult<PlayerTravelState> {
         let actor = self.player_actor.ok_or(DispatchError::MissingPlayer)?;
         let class = self
@@ -109,10 +132,8 @@ impl ScriptRuntime {
         let mut properties = Vec::new();
         for property in self.class_properties_with_flags(&class, PROPERTY_TRAVEL)? {
             if let Some(value) = self.instance_property(&class, &instance, &property.name)?
-                && portable_travel_value(&value)
+                && self.portable_travel_value(&value)
             {
-                // ponytail: HP1's persistent counters and cards are value-only. Add travel-object
-                // graph remapping if shipped gameplay proves inventory actors must cross maps.
                 properties.push((property.name, value));
             }
         }

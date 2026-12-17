@@ -1614,6 +1614,44 @@ fn player_travel_state_copies_only_compiled_travel_properties() {
         runtime.instances[&7][&object_id(&package, 7)],
         StoredValue::Object(None)
     );
+
+    // A package object outside the level, such as a spell class in HP2's
+    // `harry.SpellBook`, travels by name, also through a held handle.
+    runtime.level_package = Some(Arc::from("Maps/Other.unr"));
+    let handle = runtime.object_handle(object_id(&package, 15)).unwrap();
+    runtime.instances.get_mut(&7).unwrap().insert(
+        object_id(&package, 3),
+        StoredValue::Array(vec![
+            StoredValue::Object(Some(object_id(&package, 15))),
+            StoredValue::Value(Value::Object(handle)),
+            StoredValue::Object(None),
+        ]),
+    );
+    let travel = runtime.player_travel_state().unwrap();
+    runtime
+        .instances
+        .get_mut(&7)
+        .unwrap()
+        .insert(object_id(&package, 3), StoredValue::Object(None));
+    runtime.restore_player_travel_state(&travel).unwrap();
+    assert!(matches!(
+        &runtime.instances[&7][&object_id(&package, 3)],
+        StoredValue::Array(values) if values.len() == 3
+    ));
+
+    // A reference to one of the level's own objects does not travel.
+    runtime.level_package = Some(Arc::clone(&package.summary().source));
+    let travel = runtime.player_travel_state().unwrap();
+    runtime
+        .instances
+        .get_mut(&7)
+        .unwrap()
+        .insert(object_id(&package, 3), StoredValue::Object(None));
+    runtime.restore_player_travel_state(&travel).unwrap();
+    assert_eq!(
+        runtime.instances[&7][&object_id(&package, 3)],
+        StoredValue::Object(None)
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -4026,6 +4064,7 @@ fn spawn_bytecode_uses_bsp_find_spot_before_allocating_a_handle() {
         .set_actor_animation_sequences(channel_actor, Vec::new())
         .unwrap();
     assert!(runtime.animation_sequences[&channel_actor].contains_key("attack"));
+
     fs::remove_dir_all(root).unwrap();
 }
 
