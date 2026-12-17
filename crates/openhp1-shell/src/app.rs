@@ -19,7 +19,8 @@ use openhp1_runtime::{
 };
 use openhp1_scene::{
     LoadedScene, Rotator, apply_runtime_actions_with, initialize_runtime_with_console,
-    render_to_unreal, resolve_player_game_state, unreal_to_render,
+    initialize_runtime_with_console_unstarted, render_to_unreal, resolve_player_game_state,
+    unreal_to_render,
 };
 use tracing::error;
 use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration};
@@ -638,19 +639,49 @@ struct Graphics {
     screen_flash: [f32; 4],
 }
 
+/// Starts a saved game's map and restores `saved` into it.
+///
+/// A save that keeps spawned actors holds the whole level, as retail's save
+/// package does. Retail's `UGameEngine::LoadMap` spawns no `GameInfo` while
+/// `LevelInfo.Game` is set and skips `InitGame` and the begin-play events for
+/// a level that has begun play (HP2 `Engine.dll` `0x103a698e`, `0x103a6bbd`),
+/// then logs the player in: `GameInfo.Login` returns the saved `PlayerPawn`
+/// that has no `Player`, and `SpawnPlayActor` possesses it and sends the
+/// accept events. Older saves leave spawned actors out, so their map starts
+/// normally and the saved state is laid over the rebuilt player.
 fn initialize_saved_runtime(
     scene: &mut LoadedScene,
     console: ConsoleCommands,
     in_hub_flow: bool,
     persistent: PersistentObjects,
+    map: &str,
+    saved: &[u8],
+    mut external: impl FnMut(ActorAction) -> Result<()>,
 ) -> Result<(ScriptRuntime, usize)> {
+    let mut deferred_calls = 0;
+    if ScriptRuntime::saved_game_keeps_spawned_actors(saved)? {
+        let mut runtime =
+            initialize_runtime_with_console_unstarted(scene, console, in_hub_flow, persistent)?;
+        let actions = runtime.restore_game(map, saved)?;
+        deferred_calls +=
+            apply_runtime_actions_with(scene, &mut runtime, actions, &mut external)?.1;
+        let actions = runtime.dispatch_player_event("Possess", &[])?;
+        deferred_calls +=
+            apply_runtime_actions_with(scene, &mut runtime, actions, &mut external)?.1;
+        deferred_calls += resolve_player_game_state(scene, &mut runtime, None, &mut external)?;
+        let actions = runtime.initialize_player_hud()?;
+        deferred_calls +=
+            apply_runtime_actions_with(scene, &mut runtime, actions, &mut external)?.1;
+        return Ok((runtime, deferred_calls));
+    }
     let mut runtime =
         initialize_runtime_with_console(scene, console, in_hub_flow, persistent, |_| Ok(()))?;
-    let mut deferred_calls = 0;
     let actions = runtime.dispatch_player_event("Possess", &[])?;
     deferred_calls += apply_runtime_actions_with(scene, &mut runtime, actions, |_| Ok(()))?.1;
     let actions = runtime.initialize_player_hud()?;
     deferred_calls += apply_runtime_actions_with(scene, &mut runtime, actions, |_| Ok(()))?.1;
+    let actions = runtime.restore_game(map, saved)?;
+    deferred_calls += apply_runtime_actions_with(scene, &mut runtime, actions, external)?.1;
     Ok((runtime, deferred_calls))
 }
 
@@ -800,8 +831,17 @@ impl Graphics {
                 None
             }
         };
-        let (mut runtime, mut deferred_calls) = if saved.is_some() {
-            initialize_saved_runtime(&mut scene, console.clone(), in_hub_flow, persistent)?
+        let (mut runtime, mut deferred_calls) = if let Some(saved) = saved {
+            let map = map_identifier(&scene.path, &game_root)?;
+            initialize_saved_runtime(
+                &mut scene,
+                console.clone(),
+                in_hub_flow,
+                persistent,
+                &map,
+                saved,
+                |action| play_audio_action(audio.as_mut(), action),
+            )?
         } else {
             (
                 initialize_runtime_with_console(
@@ -817,15 +857,7 @@ impl Graphics {
         let player = runtime
             .player_actor()
             .context("the map has no registered PlayerPawn actor")?;
-        if let Some(saved) = saved {
-            let map = map_identifier(&scene.path, &game_root)?;
-            let actions = runtime.restore_game(&map, saved)?;
-            deferred_calls +=
-                apply_runtime_actions_with(&mut scene, &mut runtime, actions, |action| {
-                    play_audio_action(audio.as_mut(), action)
-                })?
-                .1;
-        } else {
+        if saved.is_none() {
             let possessed = (|| -> Result<()> {
                 let actions = runtime.dispatch_player_event("Possess", &[])?;
                 deferred_calls +=
@@ -2658,24 +2690,34 @@ mod tests {
         let settings = openhp1_package::GameProfile::HP1.settings();
         let mut source_scene = LoadedScene::load(map.clone(), &settings).unwrap();
         let source_console = ConsoleCommands::headless(&game_root, &settings).unwrap();
-        let (source, _) = initialize_saved_runtime(
+        let mut source = initialize_runtime_with_console(
             &mut source_scene,
             source_console,
             true,
             PersistentObjects::new(None),
+            |_| Ok(()),
         )
         .unwrap();
+        let actions = source.dispatch_player_event("Possess", &[]).unwrap();
+        apply_runtime_actions_with(&mut source_scene, &mut source, actions, |_| Ok(())).unwrap();
+        resolve_player_game_state(&mut source_scene, &mut source, None, |_| Ok(())).unwrap();
+        let actions = source.initialize_player_hud().unwrap();
+        apply_runtime_actions_with(&mut source_scene, &mut source, actions, |_| Ok(())).unwrap();
         let snapshot = source.save_game("Maps/Lev_Tut2.unr").unwrap();
 
         let mut scene = LoadedScene::load(map, &settings).unwrap();
         let console = ConsoleCommands::headless(&game_root, &settings).unwrap();
-        let (mut runtime, _) =
-            initialize_saved_runtime(&mut scene, console, true, PersistentObjects::new(None))
-                .unwrap();
-        let actions = runtime
-            .restore_game("Maps/Lev_Tut2.unr", &snapshot)
-            .unwrap();
-        apply_runtime_actions_with(&mut scene, &mut runtime, actions, |_| Ok(())).unwrap();
+        let (mut runtime, _) = initialize_saved_runtime(
+            &mut scene,
+            console,
+            true,
+            PersistentObjects::new(None),
+            "Maps/Lev_Tut2.unr",
+            &snapshot,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(scene.actors.len(), source_scene.actors.len());
 
         let hoop_actors = scene
             .actors

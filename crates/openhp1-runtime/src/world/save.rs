@@ -7,7 +7,10 @@ use super::state::set_event_disabled;
 use super::*;
 
 const MAGIC: [u8; 4] = *b"OHPS";
-const VERSION: u16 = 2;
+// Version 3 keeps actors that script spawned, as retail's save package
+// keeps every actor of the level; versions 1 and 2 left them out.
+const VERSION: u16 = 3;
+const SPAWNED_ACTORS_VERSION: u16 = 3;
 const MAX_SAVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ITEMS: usize = 1_000_000;
 const MAX_DEPTH: usize = 64;
@@ -108,6 +111,7 @@ struct SavedAnimationChannel {
 
 #[derive(Clone, Debug)]
 struct SavedRuntime {
+    version: u16,
     map: String,
     random_state: u32,
     player_alt_fire_pressed: bool,
@@ -143,7 +147,7 @@ impl ScriptRuntime {
         let mut actors = self
             .actor_objects
             .iter()
-            .filter(|(_, object)| object.package.as_ref() != "<runtime>")
+            .filter(|(actor, _)| !self.transient_actor(**actor))
             .map(|(&actor, object)| {
                 self.save_actor(
                     actor,
@@ -227,6 +231,7 @@ impl ScriptRuntime {
             .collect::<Vec<_>>();
         player_probe_touching.sort_unstable();
         let snapshot = SavedRuntime {
+            version: VERSION,
             map: map.to_owned(),
             random_state: self.random_state,
             player_alt_fire_pressed: self.player_alt_fire_pressed,
@@ -262,6 +267,14 @@ impl ScriptRuntime {
     /// save without resolving any original package bytes.
     pub fn saved_game_map(bytes: &[u8]) -> DispatchResult<String> {
         Ok(read_runtime(bytes)?.map)
+    }
+
+    /// Whether a save keeps the actors script spawned. Such a save restores
+    /// into a map registered without game construction or begin-play events,
+    /// as retail's `UGameEngine::LoadMap` skips both for a level that has
+    /// already begun play; older saves restore over a freshly started map.
+    pub fn saved_game_keeps_spawned_actors(bytes: &[u8]) -> DispatchResult<bool> {
+        Ok(read_runtime(bytes)?.version >= SPAWNED_ACTORS_VERSION)
     }
 
     fn save_actor(
@@ -314,13 +327,28 @@ impl ScriptRuntime {
 
     fn restore_snapshot(&mut self, snapshot: SavedRuntime) -> DispatchResult<Vec<ActorAction>> {
         let mut snapshot = snapshot;
-        discard_transient_actors(&mut snapshot);
+        let keeps_spawned = snapshot.version >= SPAWNED_ACTORS_VERSION;
+        discard_transient_actors(&mut snapshot, keeps_spawned);
+        // Constructed script objects outlive the level and are never saved.
+        // Older saves also leave out spawned actors, which the host rebuilt.
         let transient = self
             .actor_objects
             .iter()
-            .filter(|(_, object)| object.package.as_ref() == "<runtime>")
+            .filter(|(actor, object)| {
+                object.package.as_ref() == "<runtime>"
+                    && (!keeps_spawned || self.transient_actor(**actor))
+            })
             .map(|(&actor, _)| actor)
             .collect::<BTreeSet<_>>();
+        if keeps_spawned
+            && self.actor_objects.iter().any(|(&actor, object)| {
+                object.package.as_ref() == "<runtime>" && !self.transient_actor(actor)
+            })
+        {
+            return Err(save_error(
+                "a save with spawned actors restores into a map that has not begun play",
+            ));
+        }
         let mut authored = BTreeMap::new();
         for (&actor, object) in &self.actor_objects {
             if transient.contains(&actor) {
@@ -332,6 +360,11 @@ impl ScriptRuntime {
         for saved in &snapshot.actors {
             if targets.insert(saved.actor, 0usize).is_some() {
                 return Err(save_error("snapshot has duplicate actor indices"));
+            }
+            if saved.object.package == "<runtime>" {
+                self.restore_spawned_actor(saved)?;
+                targets.insert(saved.actor, saved.actor);
+                continue;
             }
             let actor = authored
                 .remove(&saved.object)
@@ -505,6 +538,7 @@ impl ScriptRuntime {
             .actor_objects
             .keys()
             .copied()
+            .filter(|&actor| !self.transient_actor(actor))
             .max()
             .and_then(|actor| actor.checked_add(1))
             .ok_or(DispatchError::ObjectLimit)?;
@@ -538,6 +572,11 @@ impl ScriptRuntime {
         }
 
         let mut actions = Vec::new();
+        for saved in &snapshot.actors {
+            if saved.object.package == "<runtime>" {
+                actions.push(self.spawned_scene_action(saved.actor)?);
+            }
+        }
         for saved in &snapshot.actors {
             let actor = *targets
                 .get(&saved.actor)
@@ -717,20 +756,111 @@ impl ScriptRuntime {
         Ok(actions)
     }
 
+    /// Whether `actor` is a constructed script object, which belongs to the
+    /// game session rather than the level and is never saved.
     fn transient_actor(&self, actor: usize) -> bool {
-        self.actor_objects
+        self.actor_objects.get(&actor).is_some_and(script_object_id)
+    }
+
+    /// Registers a saved spawned actor in its saved slot, from its class
+    /// defaults, before its saved values are restored over them.
+    fn restore_spawned_actor(&mut self, saved: &SavedActor) -> DispatchResult<()> {
+        let actor = saved.actor;
+        if actor >= script_object::SCRIPT_OBJECT_SLOT_BASE
+            || usize::try_from(saved.object.export_index).ok() != Some(actor)
+        {
+            return Err(save_error("snapshot spawned actor has an invalid slot"));
+        }
+        if self.actor_objects.contains_key(&actor) {
+            return Err(save_error("snapshot spawned actor slot is already in use"));
+        }
+        let class_id = self.resolve_saved_object_id(&saved.class)?;
+        let class = self.resolved_object(&class_id)?;
+        let instance = self.load_class_defaults(&class, 0)?;
+        let object = runtime_actor_id(actor);
+        self.object_actors.insert(object.clone(), actor);
+        self.actor_objects.insert(actor, object);
+        self.actor_classes.insert(actor, class_id);
+        self.track_actor_class(actor, &class)?;
+        self.instances.insert(actor, instance);
+        Ok(())
+    }
+
+    /// The scene action that creates a restored spawned actor, as `Spawn`
+    /// creates it.
+    fn spawned_scene_action(&mut self, actor: usize) -> DispatchResult<ActorAction> {
+        let class = self
+            .actor_classes
             .get(&actor)
-            .is_some_and(|object| object.package.as_ref() == "<runtime>")
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor })?;
+        let class = self.resolved_object(&class)?;
+        let instance = self
+            .instances
+            .get(&actor)
+            .cloned()
+            .ok_or(DispatchError::ActiveActorContext { actor })?;
+        let location = match self.instance_property(&class, &instance, "Location")? {
+            Some(StoredValue::Value(Value::Vector(location))) => location,
+            _ => [0.0; 3],
+        };
+        let rotation = match self.instance_property(&class, &instance, "Rotation")? {
+            Some(StoredValue::Value(Value::Rotator(rotation))) => rotation,
+            _ => [0; 3],
+        };
+        let summary = class.package.summary();
+        let class_name = summary
+            .name(summary.exports[class.export_index].object_name)
+            .to_owned();
+        Ok(ActorAction::SpawnActor {
+            actor,
+            name: format!("{class_name}{actor}"),
+            class_package: Arc::clone(&summary.source),
+            class_export: class.export_index,
+            class_name,
+            location,
+            rotation,
+        })
     }
 }
 
-fn discard_transient_actors(snapshot: &mut SavedRuntime) {
+/// Whether `object` is a constructed script object's runtime identity.
+fn script_object_id(object: &ObjectId) -> bool {
+    object.package.as_ref() == "<runtime>"
+        && object.export_index >= script_object::SCRIPT_OBJECT_SLOT_BASE
+}
+
+/// Leaves out saved runtime actors and references to them. A save that
+/// keeps spawned actors leaves out only constructed script objects, which it
+/// never writes.
+fn discard_transient_actors(snapshot: &mut SavedRuntime, keeps_spawned: bool) {
     let transient = snapshot
         .actors
         .iter()
-        .filter(|actor| actor.object.package == "<runtime>")
+        .filter(|actor| saved_transient(&actor.object, keeps_spawned))
         .map(|actor| actor.actor)
         .collect::<BTreeSet<_>>();
+    if keeps_spawned {
+        for actor in &mut snapshot.actors {
+            actor
+                .instance
+                .retain(|(_, value)| !saved_value_has_script_object_reference(value));
+            if let Some(frame) = &mut actor.frame {
+                for (_, value) in &mut frame.locals {
+                    discard_transient_reference(value, true);
+                }
+            }
+        }
+        snapshot
+            .actors
+            .retain(|actor| !transient.contains(&actor.actor));
+        for instance in &mut snapshot.object_instances {
+            instance
+                .instance
+                .retain(|(_, value)| !saved_value_has_script_object_reference(value));
+        }
+        return;
+    }
     if transient.is_empty() {
         return;
     }
@@ -743,7 +873,7 @@ fn discard_transient_actors(snapshot: &mut SavedRuntime) {
             .retain(|(_, value)| !saved_value_has_runtime_reference(value));
         if let Some(frame) = &mut actor.frame {
             for (_, value) in &mut frame.locals {
-                discard_transient_reference(value);
+                discard_transient_reference(value, false);
             }
             if saved_latent_actor(frame.latent).is_some_and(|actor| transient.contains(&actor)) {
                 frame.latent = SavedLatent::Continue;
@@ -769,30 +899,47 @@ fn discard_transient_actors(snapshot: &mut SavedRuntime) {
         .retain(|actor| !transient.contains(actor));
 }
 
+fn saved_transient(object: &SavedObject, keeps_spawned: bool) -> bool {
+    object.package == "<runtime>"
+        && (!keeps_spawned
+            || usize::try_from(object.export_index)
+                .is_ok_and(|slot| slot >= script_object::SCRIPT_OBJECT_SLOT_BASE))
+}
+
 fn saved_value_has_runtime_reference(value: &SavedValue) -> bool {
+    saved_value_has_reference(value, false)
+}
+
+fn saved_value_has_script_object_reference(value: &SavedValue) -> bool {
+    saved_value_has_reference(value, true)
+}
+
+fn saved_value_has_reference(value: &SavedValue, keeps_spawned: bool) -> bool {
     match value {
-        SavedValue::Object(Some(object)) => object.package == "<runtime>",
+        SavedValue::Object(Some(object)) => saved_transient(object, keeps_spawned),
         SavedValue::Struct(fields) => fields
             .iter()
-            .any(|(_, value)| saved_value_has_runtime_reference(value)),
-        SavedValue::Array(values) => values.iter().any(saved_value_has_runtime_reference),
+            .any(|(_, value)| saved_value_has_reference(value, keeps_spawned)),
+        SavedValue::Array(values) => values
+            .iter()
+            .any(|value| saved_value_has_reference(value, keeps_spawned)),
         _ => false,
     }
 }
 
-fn discard_transient_reference(value: &mut SavedValue) {
+fn discard_transient_reference(value: &mut SavedValue, keeps_spawned: bool) {
     match value {
-        SavedValue::Object(Some(object)) if object.package == "<runtime>" => {
+        SavedValue::Object(Some(object)) if saved_transient(object, keeps_spawned) => {
             *value = SavedValue::Object(None);
         }
         SavedValue::Struct(fields) => {
             for (_, value) in fields {
-                discard_transient_reference(value);
+                discard_transient_reference(value, keeps_spawned);
             }
         }
         SavedValue::Array(values) => {
             for value in values {
-                discard_transient_reference(value);
+                discard_transient_reference(value, keeps_spawned);
             }
         }
         _ => {}
@@ -829,7 +976,7 @@ fn saved_object(object: &ObjectId) -> DispatchResult<SavedObject> {
 }
 
 fn saved_object_reference(object: &ObjectId) -> DispatchResult<Option<SavedObject>> {
-    if object.package.as_ref() == "<runtime>" {
+    if script_object_id(object) {
         Ok(None)
     } else {
         saved_object(object).map(Some)
@@ -841,7 +988,7 @@ fn stored_value_has_runtime_reference(
     value: &StoredValue,
 ) -> DispatchResult<bool> {
     match value {
-        StoredValue::Object(Some(object)) => Ok(object.package.as_ref() == "<runtime>"),
+        StoredValue::Object(Some(object)) => Ok(script_object_id(object)),
         StoredValue::Array(values) => {
             for value in values {
                 if stored_value_has_runtime_reference(runtime, value)? {
@@ -865,7 +1012,7 @@ fn plain_value_has_runtime_reference(
                 .ok()
                 .filter(|index| *index < runtime.handle_objects.len())
                 .ok_or(DispatchError::InvalidObjectHandle { handle: *handle })?;
-            Ok(runtime.handle_objects[index].package.as_ref() == "<runtime>")
+            Ok(script_object_id(&runtime.handle_objects[index]))
         }
         Value::Struct(fields) => {
             for value in fields.values() {
@@ -1273,6 +1420,7 @@ fn read_runtime(bytes: &[u8]) -> DispatchResult<SavedRuntime> {
         return Err(save_error("save file has trailing bytes"));
     }
     Ok(SavedRuntime {
+        version,
         map,
         random_state,
         player_alt_fire_pressed,
@@ -1695,6 +1843,7 @@ mod tests {
             latent: SavedLatent::MoveToward(9),
         });
         let mut snapshot = SavedRuntime {
+            version: 2,
             map: "Maps/Test.unr".to_owned(),
             random_state: 0,
             player_alt_fire_pressed: false,
@@ -1724,7 +1873,7 @@ mod tests {
             player_probe_touching: vec![9],
         };
 
-        discard_transient_actors(&mut snapshot);
+        discard_transient_actors(&mut snapshot, false);
 
         assert_eq!(snapshot.actors.len(), 1);
         assert!(snapshot.actors[0].instance.is_empty());

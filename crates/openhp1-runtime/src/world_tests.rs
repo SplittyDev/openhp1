@@ -1340,19 +1340,7 @@ fn hp_menu_save_accepts_transient_audio_and_restores_non_player_state() {
     source.actor_objects.insert(99, transient.clone());
     source.object_actors.insert(transient.clone(), 99);
     source.actor_classes.insert(99, object_id(&package, 0));
-    source.instances.insert(99, InstanceState::default());
-    source.instances.get_mut(&7).unwrap().insert(
-        object_id(&package, 12),
-        StoredValue::Object(Some(transient)),
-    );
-    let snapshot = source.save_game("Maps/Test.unr").unwrap();
-    let mut restored = save_snapshot_runtime(&root, -1);
-    let package = restored.packages.load("Test").unwrap();
-    let transient = runtime_actor_id(99);
-    restored.actor_objects.insert(99, transient.clone());
-    restored.object_actors.insert(transient.clone(), 99);
-    restored.actor_classes.insert(99, object_id(&package, 0));
-    restored.instances.insert(
+    source.instances.insert(
         99,
         [
             (object_id(&package, 5), StoredValue::Object(None)),
@@ -1361,11 +1349,34 @@ fn hp_menu_save_accepts_transient_audio_and_restores_non_player_state() {
         .into_iter()
         .collect(),
     );
-    restored.instances.get_mut(&7).unwrap().insert(
+    source.instances.get_mut(&7).unwrap().insert(
         object_id(&package, 12),
-        StoredValue::Object(Some(transient.clone())),
+        StoredValue::Object(Some(transient)),
     );
+    let snapshot = source.save_game("Maps/Test.unr").unwrap();
+    assert!(ScriptRuntime::saved_game_keeps_spawned_actors(&snapshot).unwrap());
+
+    // A map that has begun play already holds its own spawned actors.
+    let mut started = save_snapshot_runtime(&root, -1);
+    let started_spawn = runtime_actor_id(98);
+    started.actor_objects.insert(98, started_spawn.clone());
+    started.object_actors.insert(started_spawn, 98);
+    assert!(started.restore_game("Maps/Test.unr", &snapshot).is_err());
+
+    let mut restored = save_snapshot_runtime(&root, -1);
+    let transient = runtime_actor_id(99);
     let actions = restored.restore_game("maps/test.unr", &snapshot).unwrap();
+    let spawned = actions
+        .iter()
+        .position(|action| matches!(action, ActorAction::SpawnActor { actor: 99, .. }))
+        .expect("the saved spawned actor is created in the scene");
+    assert!(
+        actions[..spawned]
+            .iter()
+            .all(|action| !matches!(action.actor(), 7 | 99)),
+        "the spawned actor exists before anything is projected onto it"
+    );
+    assert_eq!(restored.next_actor, 100);
     let package = restored.packages.load("Test").unwrap();
     let property = object_id(&package, 3);
     assert_eq!(

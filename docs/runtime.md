@@ -891,12 +891,27 @@ transient: they are omitted from a save and an empty audio host is used after
 load.
 Destroyed actors retain their saved identity for references but are excluded
 from rebuilt tick, collision, and attachment caches.
-Actors created by script `Spawn` are transient too: they and their animation
-state are omitted. On load, the host first reconstructs the normal game and
-player apparatus (including the wand, camera target, animation channel, and
-HUD), then overlays authored actor state while preserving those fresh
-references. Existing version-1 snapshots use the same rule, so old temporary
-spell, impact, and audio-effect actors do not become permanent ticking actors.
+Version-3 saves keep the actors script spawned, as retail's save package
+keeps every actor of the level: each is written with its class, slot, and
+values, and references to it survive. Only objects that script constructs with
+`new` (the console and its UWindow objects) are left out, since they belong to
+the game session rather than the level. A version-3 save restores into a map
+that is registered but not started, because retail's `UGameEngine::LoadMap`
+spawns no `GameInfo` while `LevelInfo.Game` is set and skips `InitGame` and the
+begin-play events for a level that has begun play (HP2 `Engine.dll`
+`0x103a698e` and the `bBegunPlay` test at `0x103a6bbd`). Restore recreates each
+spawned actor in its saved slot from its class defaults, emits the same scene
+spawn action `Spawn` does before any value is projected onto it, then lays the
+saved values over it. The host then logs the player in as on any map start:
+`GameInfo.Login` returns the saved `PlayerPawn` that has no `Player`, so the
+host possesses it and runs `SpawnPlayActor`'s accept events and
+`ScreenActorsByGameState`. HUD setup finds the saved `myHUD` and spawns none.
+
+Versions 1 and 2 left spawned actors and references to them out. Those saves
+still restore over a freshly started map: the host rebuilds the game and the
+player's possession and HUD, then lays authored actor state over them. HP2's
+wand is spawned by `harry.TravelPostAccept`, which that rebuild does not run, so
+an HP2 version-2 save loads without a wand.
 
 `PlayerPawn.ClientTravel` emits a host action with its URL, raw UE1 travel-type
 byte, and `bItems` flag; the script runtime neither parses nor opens the next
