@@ -15,6 +15,9 @@ impl ScriptRuntime {
         if !delta_time.is_finite() || delta_time < 0.0 {
             return Err(DispatchError::InvalidDeltaTime { value: delta_time });
         }
+        if let Some(actions) = self.service_queued_save()? {
+            return Ok(actions);
+        }
         self.physics_ticked.clear();
         self.tick_sound_channels(delta_time);
         self.tick_level_time(delta_time)?;

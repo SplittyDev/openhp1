@@ -1695,6 +1695,64 @@ impl ScriptRuntime {
         })
     }
 
+    /// Services HP2's queued save the way `UGameEngine::Tick` does (HP2
+    /// `Engine.dll` `0x103a9bb7`-`0x103a9ce4`). `PlayerPawn.SaveGame` only sets
+    /// the viewport pawn's `bQueuedToSaveGame`. The next engine tick clears it,
+    /// calls `UGameEngine::SaveGame(0)` and returns before ticking the level.
+    /// `SaveGame` (`0x103ab430`) sends `PreSaveGame` to every level actor,
+    /// then writes `Save0.usa`, the slot HP2's menus load with `LoadGame 0`.
+    /// Returns `None` when no save is queued; HP1's `PlayerPawn` has no flag.
+    pub(in crate::world) fn service_queued_save(
+        &mut self,
+    ) -> DispatchResult<Option<Vec<ActorAction>>> {
+        let Some(player) = self.player_actor else {
+            return Ok(None);
+        };
+        let class = self
+            .actor_classes
+            .get(&player)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor: player })?;
+        let class = self.resolved_object(&class)?;
+        let mut instance = self
+            .instances
+            .remove(&player)
+            .ok_or(DispatchError::ActiveActorContext { actor: player })?;
+        let queued: DispatchResult<bool> = (|| {
+            if !matches!(
+                self.instance_property(&class, &instance, "bQueuedToSaveGame")?,
+                Some(StoredValue::Value(Value::Bool(true)))
+            ) {
+                return Ok(false);
+            }
+            self.set_actor_value(
+                &class,
+                &mut instance,
+                "bQueuedToSaveGame",
+                Value::Bool(false),
+            )
+            .map_err(|message| DispatchError::UnresolvedObject { message })?;
+            Ok(true)
+        })();
+        self.instances.insert(player, instance);
+        if !queued? {
+            return Ok(None);
+        }
+        let mut actions = Vec::new();
+        let mut actors = self.actor_classes.keys().copied().collect::<Vec<_>>();
+        actors.sort_unstable();
+        for actor in actors {
+            if self.destroyed.contains(&actor) {
+                continue;
+            }
+            actions.extend(self.dispatch_actor_event(actor, "PreSaveGame", &[])?);
+        }
+        if let Some(host) = self.console_command_host.as_deref_mut() {
+            host.console_command(player, "UGameEngine", "SaveGame 0");
+        }
+        Ok(Some(actions))
+    }
+
     pub(super) fn clear_player_motion_input(&mut self) -> DispatchResult<()> {
         let actor = self.player_actor.ok_or(DispatchError::MissingPlayer)?;
         let class = self

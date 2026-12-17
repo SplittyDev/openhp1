@@ -808,7 +808,16 @@ Harry to the `SmartStart` whose `PreviousLevelName` matches
 case-insensitively, and saves if that start sets `bDoLevelSave`. This is how
 leaving `Adv1Willow` starts Harry at Grounds_Night's `SmartStart1` by the
 Whomping Willow. There, under `GSTATE010`, `CutScene4` brings Ron to
-`ronstart1`. With no matching start, Harry keeps the map's `PlayerStart`, which
+`ronstart1`. `PreClientTravel` records the name only while no save is queued.
+`PlayerPawn.SaveGame` just sets `bQueuedToSaveGame`, as `TravelPostAccept`
+does on arrival at a `bDoLevelSave` start such as Adv1Willow's. The next
+`UGameEngine::Tick` (`0x103a9bb7`-`0x103a9ce4`) clears the flag and calls
+`UGameEngine::SaveGame(0)` (`0x103ab430`), then returns without ticking the
+level. That save sends `PreSaveGame` to every level actor and writes
+`Save0.usa`, the save HP2's menus open with `LoadGame 0`. The runtime does
+the same at the start of its tick and asks the host to save slot 0. HP1's
+`PlayerPawn` has no such flag.
+With no matching start, Harry keeps the map's `PlayerStart`, which
 in Grounds_Night is the castle door. The shipped `CutScene4` releases `BaseCam`
 before sending it `FadeIn`, so the original logs the same `CutError`.
 

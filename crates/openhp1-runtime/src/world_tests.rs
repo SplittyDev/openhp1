@@ -123,7 +123,7 @@ fn synthetic_runtime_package() -> Vec<u8> {
 /// Records that a synthetic class declares none of the actor references that
 /// `AActor::Tick` follows before ticking the actor itself.
 fn seed_without_tick_dependencies(runtime: &mut ScriptRuntime, class: &ObjectId) {
-    for name in ["owner", "tickparent", "tickparent2"] {
+    for name in ["owner", "tickparent", "tickparent2", "bqueuedtosavegame"] {
         runtime
             .fields
             .insert((class.clone(), name.to_owned()), None);
@@ -7230,6 +7230,80 @@ fn travel_sends_the_player_pre_client_travel_first() {
         actions.as_slice(),
         [ActorAction::Log { actor: 2, message, .. }] if message == "pre client travel"
     ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_queued_save_runs_pre_save_game_and_saves_slot_zero_once() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-queued-save-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(
+        &package_path,
+        synthetic_runtime_package_with_member("harry", "PreSaveGame"),
+    )
+    .unwrap();
+
+    let settings = openhp1_package::GameProfile::HP2.settings();
+    let console = ConsoleCommands::headless(&root, &settings).unwrap();
+    let mut runtime = ScriptRuntime::new(&root, &settings).unwrap();
+    runtime.set_console_command_host(console.clone());
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .scripts
+        .insert(object_id(&package, 1), log_event_script(1, "pre save game"));
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "PreSaveGame", 0),
+        Some(object_id(&package, 1)),
+    );
+    let queued = runtime_actor_id(100);
+    runtime.fields.insert(
+        (class_id.clone(), "bqueuedtosavegame".to_owned()),
+        Some(queued.clone()),
+    );
+    for actor in [1, 2] {
+        let object = runtime_actor_id(actor);
+        runtime.actor_classes.insert(actor, class_id.clone());
+        runtime.actor_objects.insert(actor, object.clone());
+        runtime.object_actors.insert(object, actor);
+        runtime.instances.insert(actor, InstanceState::default());
+    }
+    runtime.player_actor = Some(2);
+    runtime
+        .instances
+        .get_mut(&2)
+        .unwrap()
+        .insert(queued.clone(), StoredValue::Value(Value::Bool(true)));
+
+    let actions = runtime.service_queued_save().unwrap().unwrap();
+    let logged = actions
+        .iter()
+        .filter_map(|action| match action {
+            ActorAction::Log { actor, message, .. } if message == "pre save game" => Some(*actor),
+            _ => None,
+        })
+        .collect::<Vec<usize>>();
+    assert_eq!(logged, [1, 2]);
+    assert_eq!(
+        console.take_actions(),
+        [ConsoleCommandAction::SaveGame { slot: 0 }]
+    );
+    assert_eq!(
+        runtime.instances[&2].get(&queued),
+        Some(&StoredValue::Value(Value::Bool(false)))
+    );
+    assert!(runtime.service_queued_save().unwrap().is_none());
+    assert!(console.take_actions().is_empty());
     fs::remove_dir_all(root).unwrap();
 }
 
