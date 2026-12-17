@@ -649,6 +649,7 @@ impl LoadedScene {
             .actors
             .get(actor_index)
             .context("runtime refers to a missing scene actor")?;
+        let old_render = actor.render.clone();
         let render = actor.render.as_ref().map(|render| render.vertices.clone());
         if let Some(vertices) = &render {
             ensure!(
@@ -682,6 +683,11 @@ impl LoadedScene {
         if let Some(vertices) = render {
             changed |= collapse_positions(&mut self.render.mesh.positions[vertices]);
         }
+        if let Some(old_render) = &old_render {
+            self.free_actor_geometry(actor_index, old_render);
+        }
+        let mark =
+            geometry_reuse::GeometryMark::new(&self.render.mesh, &self.render.surface_materials);
         {
             let actor = &mut self.actors[actor_index];
             actor.render = None;
@@ -703,6 +709,10 @@ impl LoadedScene {
                 &mut self.water_animations,
             );
             changed |= actor.render.is_some();
+        }
+        if let Some(render) = self.actors[actor_index].render.take() {
+            let render = self.place_actor_geometry(actor_index, &mark, render);
+            self.actors[actor_index].render = Some(render);
         }
         self.render
             .actor_submissions

@@ -34,6 +34,7 @@ use crate::{
     render_to_unreal, unreal_to_render,
 };
 
+mod geometry_reuse;
 mod lumos;
 mod runtime_display;
 mod runtime_light;
@@ -74,6 +75,13 @@ pub struct LoadedScene {
     water_animations: TextureAnimations,
     changed_lightmaps: Vec<usize>,
     particles: HashMap<usize, ParticleSystem>,
+    /// Scene blocks of destroyed runtime actors and particle systems, reused
+    /// by later blocks of the same shape.
+    free_geometry: Vec<geometry_reuse::FreeGeometry>,
+    /// Surface materials appended for one spawned actor's mesh.
+    spawned_actor_surfaces: HashMap<usize, Range<usize>>,
+    /// Surface materials appended for one particle system.
+    particle_surfaces: HashMap<usize, Range<usize>>,
     particle_view_rotation: Mat4,
     lumos: lumos::LumosSurfaces,
     actor_render: ActorRenderContext,
@@ -480,6 +488,9 @@ impl LoadedScene {
             water_animations,
             changed_lightmaps: Vec::new(),
             particles: HashMap::new(),
+            free_geometry: Vec::new(),
+            spawned_actor_surfaces: HashMap::new(),
+            particle_surfaces: HashMap::new(),
             particle_view_rotation: Mat4::IDENTITY,
             lumos: lumos::LumosSurfaces::new(&actor_render.model),
             actor_render,
@@ -622,6 +633,8 @@ impl LoadedScene {
             &mut self.render.coronas,
             &mut self.water_animations,
         );
+        let mark =
+            geometry_reuse::GeometryMark::new(&self.render.mesh, &self.render.surface_materials);
         append_scene_actor_render(
             &mut self.actor_render,
             &mut actor,
@@ -635,6 +648,9 @@ impl LoadedScene {
             &mut self.sprites,
             &mut self.water_animations,
         );
+        if let Some(render) = actor.render.take() {
+            actor.render = Some(self.place_actor_geometry(actor_index, &mark, render));
+        }
         if let Some(render) = &actor.render {
             self.actor_meshes += 1;
             if actor.animation.is_some() {
@@ -653,6 +669,59 @@ impl LoadedScene {
             is_light,
         };
         self.insert_spawned_actor(actor_index, actor, render_state)
+    }
+
+    /// Moves an actor block just appended since `mark` into a freed block
+    /// of the same shape, when one exists, and records its surface range so
+    /// the block can be freed again when the actor is destroyed or rebuilt.
+    fn place_actor_geometry(
+        &mut self,
+        actor_index: usize,
+        mark: &geometry_reuse::GeometryMark,
+        mut render: SceneActorRenderRange,
+    ) -> SceneActorRenderRange {
+        let Some(appended) = mark.appended(&self.render.mesh, &self.render.surface_materials)
+        else {
+            return render;
+        };
+        if appended.vertices != render.vertices || appended.indices != render.indices {
+            return render;
+        }
+        let block = match geometry_reuse::reuse_free_geometry(
+            &mut self.free_geometry,
+            &appended,
+            &mut self.render.mesh,
+            &mut self.render.surface_materials,
+        ) {
+            Some(target) => {
+                for animation in &mut self.animations {
+                    if animation.actor_index == actor_index
+                        && animation.vertices == appended.vertices
+                    {
+                        animation.vertices = target.vertices.clone();
+                    }
+                }
+                render.vertices = target.vertices.clone();
+                render.indices = target.indices.clone();
+                target
+            }
+            None => appended,
+        };
+        self.spawned_actor_surfaces
+            .insert(actor_index, block.surfaces);
+        render
+    }
+
+    /// Returns a hidden actor block to the free list when its surface range
+    /// is known.
+    fn free_actor_geometry(&mut self, actor_index: usize, render: &SceneActorRenderRange) {
+        if let Some(surfaces) = self.spawned_actor_surfaces.remove(&actor_index) {
+            self.free_geometry.push(geometry_reuse::FreeGeometry {
+                vertices: render.vertices.clone(),
+                indices: render.indices.clone(),
+                surfaces,
+            });
+        }
     }
 
     fn insert_spawned_actor(
@@ -1007,6 +1076,10 @@ impl LoadedScene {
                 self.render.textures[texture_index].logical_width as f32,
                 self.render.textures[texture_index].logical_height as f32,
             );
+            let mark = geometry_reuse::GeometryMark::new(
+                &self.render.mesh,
+                &self.render.surface_materials,
+            );
             let surface = self.render.surface_materials.len();
             self.render.surface_materials.push(SurfaceMaterial {
                 unlit: emitter.unlit,
@@ -1024,7 +1097,23 @@ impl LoadedScene {
                     Vec2::new(0.0, dimensions.y),
                 ],
             );
-            let indices = index_start..self.render.mesh.indices.len();
+            let mut vertices = vertices;
+            let mut indices = index_start..self.render.mesh.indices.len();
+            if let Some(appended) = mark.appended(&self.render.mesh, &self.render.surface_materials)
+                && appended.vertices == vertices
+                && appended.indices == indices
+            {
+                let block = geometry_reuse::reuse_free_geometry(
+                    &mut self.free_geometry,
+                    &appended,
+                    &mut self.render.mesh,
+                    &mut self.render.surface_materials,
+                )
+                .unwrap_or(appended);
+                vertices = block.vertices;
+                indices = block.indices;
+                self.particle_surfaces.insert(emitter.actor, block.surfaces);
+            }
             let actor = emitter.actor;
             let emitted = emitter.particles_emitted;
             self.particles.insert(
@@ -1578,7 +1667,16 @@ impl LoadedScene {
                     && particles.vertices.end <= self.render.mesh.positions.len(),
                 "particle render range is outside the scene mesh"
             );
-            collapse_positions(&mut self.render.mesh.positions[particles.vertices])
+            let changed =
+                collapse_positions(&mut self.render.mesh.positions[particles.vertices.clone()]);
+            if let Some(surfaces) = self.particle_surfaces.remove(&actor_index) {
+                self.free_geometry.push(geometry_reuse::FreeGeometry {
+                    vertices: particles.vertices,
+                    indices: particles.indices,
+                    surfaces,
+                });
+            }
+            changed
         } else {
             false
         };
@@ -1611,7 +1709,8 @@ impl LoadedScene {
             "actor render range is outside the scene mesh"
         );
         self.actor_meshes = self.actor_meshes.saturating_sub(1);
-        changed |= collapse_positions(&mut self.render.mesh.positions[render.vertices]);
+        changed |= collapse_positions(&mut self.render.mesh.positions[render.vertices.clone()]);
+        self.free_actor_geometry(actor_index, &render);
         Ok(changed)
     }
 
@@ -7909,6 +8008,9 @@ mod tests {
             )]
             .into_iter()
             .collect(),
+            free_geometry: Vec::new(),
+            spawned_actor_surfaces: Default::default(),
+            particle_surfaces: Default::default(),
             particle_view_rotation: glam::Mat4::IDENTITY,
             lumos: Default::default(),
             actor_render: super::ActorRenderContext {
