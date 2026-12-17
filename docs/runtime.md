@@ -728,8 +728,9 @@ world and actor line check for a `Mover` only when its `MoverEncroachType` is
 `ME_StopWhenEncroach` through `ME_IgnoreWhenEncroach`. HP2 adds four
 `ME_Really*` types (4 through 7), and a mover with one of them moves unswept, so
 nothing stops it partway; its final overlaps still go through the encroachment
-check and `EncroachingOn`, which ignores everything for
-`ME_ReallyIgnoreWhenEncroach`. Grandstaircase_hub's turning staircases use
+check and `Mover.EncroachingOn`. After the shared damage, destruction, and
+player-bump handling, that event returns false for `ME_ReallyIgnoreWhenEncroach`
+as it does for `ME_IgnoreWhenEncroach`, so the move stands. Grandstaircase_hub's turning staircases use
 that type. Their rotated model box reaches the `LampEntrance` pawns beside
 them, which would otherwise stop a staircase after its first few units. HP1's
 enum ends at `ME_IgnoreWhenEncroach`.
