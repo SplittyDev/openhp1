@@ -660,13 +660,46 @@ moving brush's final overlap is instead decided by its `EncroachingOn` policy;
 accepted rotation turns based actors around the base's yaw. A successful
 rotation updates the persistent transform, collision index, and scene action,
 and every `Pawn` subclass receives that yaw in `ViewRotation`.
-After loaded actors finish `SetInitialState`, native `InitBase` applies a
-non-`None` `AttachTag` by basing every actor with the matching `Tag` on that
-actor. Spawned actors run the same attachment step after their startup events.
+After loaded actors finish `SetInitialState`, `ULevel` runs one basing pass
+over the actor list (HP2 `Engine.dll` `0x103a6fc5`-`0x103a70f6`, HP1
+`0x1039dfcd`-`0x1039e100`; the two are identical apart from field offsets):
+
+- An actor whose native `Actor.AttachTag` is set is based on the first actor
+  in list order whose `Tag` matches, with `SetBase(Target, 0)`: the target
+  receives `Attach`, the actor gets no `BaseChange`, and tagged actors are not
+  changed. The search includes the actor itself, and an actor with an
+  `AttachTag` never reaches `FindBase`, even when nothing matches. So the
+  actor carrying the `AttachTag` rides the tagged actor: in HP2's
+  `Ch4Spongify`, `ChestGold0` (`AttachTag` `LSTrapFloor`) rides
+  `ElevatorMover3`, and the `ChallengeStar` actors ride their `StarPlat`
+  movers. `Mover` declares a separate script `AttachTag` for its own slave
+  setup, whose script bases the tagged actors on the mover before this pass;
+  the native pass reads only the field `Actor` declares, so it ignores a
+  mover's.
+- Any other actor with no `Base`, with `bCollideWorld`, that is a
+  `Decoration`, `Inventory` or `Pawn`, and whose `Physics` is `PHYS_None` or
+  `PHYS_Rotating` calls `FindBase`. If that leaves its `Base` on the
+  `LevelInfo`, the pass clears it with `SetBase(None, 0)`, after `FindBase`'s
+  own notifying `SetBase` has already sent `BaseChange`.
+
+`AActor::FindBase` (HP2 `0x103f2460`, HP1 `0x103e4fd0`) calls
+`SingleLineCheck` from `Location` to `Location - (0,0,8)` with the actor's
+cylinder extent and `TraceFlags` 7, and calls `SetBase(Hit.Actor, 1)` when the
+hit differs from `Base`; a BSP hit is the `LevelInfo`. `ULevel::SingleLineCheck`
+(HP2 `0x103b6300`) walks the time-sorted `MultiLineCheck` hits, skips the
+source and its `Owner` chain, and with these flags stops at the BSP, at any
+`Mover` whatever its block flags, or at another actor that blocks the source
+and is blocked by it (`bBlockPlayers` for a `PlayerPawn` or `Projectile`
+partner, otherwise `bBlockActors`). `ZoneInfo` hits need `TRACE_ZoneChanges`
+and are skipped. A non-mover brush stops the trace only for a source with
+`bCollideWorld`, by the brush's own block flag.
+
+`ULevel::SpawnActor` (HP2 `0x103b0749`-`0x103b07d3`, HP1
+`0x103a6ce6`-`0x103a6d70`) makes the same `FindBase` call after the spawned
+actor's `SetInitialState`, but reads no `AttachTag` and keeps a `LevelInfo`
+base.
 While a moving actor carries its based actors, its own state stays readable to
-their scripts: HP2's `Ch4Spongify` bases `ElevatorMover3` on `ChestGold0`
-through `AttachTag`, and the elevator's `EncroachingOn` calls `IsA` on the
-chest while the chest falls.
+their scripts.
 `GetWorldCollisionBox(true)` transforms the mesh's serialized primitive bounds
 through its mesh and current actor transforms; the default form returns the
 actor's collision bounds instead.

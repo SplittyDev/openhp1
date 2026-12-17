@@ -1,3 +1,4 @@
+use super::physics::{PHYS_NONE, PHYS_ROTATING};
 use super::state::{event_disabled, set_event_disabled};
 use super::*;
 
@@ -558,6 +559,12 @@ impl ScriptRuntime {
         result.map_err(|message| DispatchError::UnresolvedObject { message })
     }
 
+    /// One actor of the level-start basing loop that `ULevel` runs after the
+    /// `SetInitialState` events (HP2 `Engine.dll` `0x103a6fc5`-`0x103a70f6`,
+    /// HP1 `0x1039dfcd`-`0x1039e100`). An actor with an `AttachTag` is based,
+    /// without `BaseChange`, on the first actor whose `Tag` matches it; any
+    /// other actor eligible for `FindBase` looks for a floor and keeps no
+    /// `LevelInfo` base.
     pub(super) fn initialize_actor_base(
         &mut self,
         actor: usize,
@@ -572,57 +579,174 @@ impl ScriptRuntime {
             .cloned()
             .ok_or(DispatchError::UnregisteredActor { actor })?;
         let class = self.resolved_object(&class)?;
-        let instance = self
+        let mut instance = self
             .instances
-            .get(&actor)
-            .cloned()
+            .remove(&actor)
             .ok_or(DispatchError::ActiveActorContext { actor })?;
-        let Some(attach_tag) = self
-            .optional_actor_name(&class, &instance, "AttachTag")
-            .map_err(|message| DispatchError::UnresolvedObject { message })?
-            .filter(|tag| !tag.eq_ignore_ascii_case("None"))
-        else {
+        let result = self.initialize_actor_base_with(actor, &class, &mut instance, actions);
+        self.instances.insert(actor, instance);
+        result.map_err(|message| DispatchError::UnresolvedObject { message })
+    }
+
+    fn initialize_actor_base_with(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        instance: &mut InstanceState,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<(), String> {
+        let attach_tag = self
+            .native_attach_tag(class, instance)?
+            .filter(|tag| !tag.eq_ignore_ascii_case("None"));
+        if let Some(attach_tag) = attach_tag {
+            let Some(target) = self.first_actor_tagged(actor, class, instance, &attach_tag)? else {
+                return Ok(());
+            };
+            let target = self.actor_objects.get(&target).cloned();
+            return self.set_actor_base(actor, class, instance, target, actions, false);
+        }
+        if !self.find_base_if_eligible(actor, class, instance, actions)? {
             return Ok(());
-        };
-        let base = self
-            .actor_objects
+        }
+        let level_info = self
+            .level_info
+            .and_then(|level_info| self.actor_objects.get(&level_info))
+            .cloned();
+        if level_info.is_some() && self.actor_object(class, instance, "Base")? == level_info {
+            self.set_actor_base(actor, class, instance, None, actions, false)?;
+        }
+        Ok(())
+    }
+
+    /// `ULevel::SpawnActor`'s `FindBase` after the spawned actor's
+    /// `SetInitialState`. Unlike the level-start loop it neither reads
+    /// `AttachTag` nor clears a `LevelInfo` base.
+    pub(super) fn spawned_actor_find_base(
+        &mut self,
+        actor: usize,
+        actions: &mut Vec<ActorAction>,
+    ) -> DispatchResult<()> {
+        if self.destroyed.contains(&actor) {
+            return Ok(());
+        }
+        let class = self
+            .actor_classes
             .get(&actor)
             .cloned()
             .ok_or(DispatchError::UnregisteredActor { actor })?;
-        let mut children = self.actor_classes.keys().copied().collect::<Vec<_>>();
-        children.sort_unstable();
-        for child in children {
-            if self.destroyed.contains(&child) {
+        let class = self.resolved_object(&class)?;
+        let mut instance = self
+            .instances
+            .remove(&actor)
+            .ok_or(DispatchError::ActiveActorContext { actor })?;
+        let result = self.find_base_if_eligible(actor, &class, &mut instance, actions);
+        self.instances.insert(actor, instance);
+        result
+            .map(|_| ())
+            .map_err(|message| DispatchError::UnresolvedObject { message })
+    }
+
+    /// The `AttachTag` that the native loop reads: the field `Actor` declares
+    /// (HP2 offset `0xc0`, HP1 `0xac`). `Mover` in both games declares its own
+    /// `AttachTag` for its script, which a by-name lookup would find first.
+    fn native_attach_tag(
+        &mut self,
+        class: &ResolvedObject,
+        instance: &InstanceState,
+    ) -> std::result::Result<Option<String>, String> {
+        let mut current = ResolvedObject {
+            package: Arc::clone(&class.package),
+            export_index: class.export_index,
+        };
+        for _ in 0..MAX_CALL_DEPTH {
+            let summary = current.package.summary();
+            if summary
+                .name(summary.exports[current.export_index].object_name)
+                .eq_ignore_ascii_case("Actor")
+            {
+                return self.optional_actor_name(&current, instance, "AttachTag");
+            }
+            current = self
+                .base_class(&current)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "actor class does not derive from Actor".to_owned())?;
+        }
+        Err(DispatchError::CallDepth.to_string())
+    }
+
+    /// The first live actor, in actor-list order, whose `Tag` is `tag`. The
+    /// retail search includes the searching actor itself.
+    fn first_actor_tagged(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        instance: &InstanceState,
+        tag: &str,
+    ) -> std::result::Result<Option<usize>, String> {
+        let mut candidates = self.actor_classes.keys().copied().collect::<Vec<_>>();
+        candidates.sort_unstable();
+        for candidate in candidates {
+            if self.destroyed.contains(&candidate) {
                 continue;
             }
-            let child_class = self
-                .actor_classes
-                .get(&child)
-                .cloned()
-                .ok_or(DispatchError::UnregisteredActor { actor: child })?;
-            let child_class = self.resolved_object(&child_class)?;
-            let mut child_instance = self
-                .instances
-                .remove(&child)
-                .ok_or(DispatchError::ActiveActorContext { actor: child })?;
-            let result = (|| {
-                let tag = self.optional_actor_name(&child_class, &child_instance, "Tag")?;
-                if tag.is_some_and(|tag| tag.eq_ignore_ascii_case(&attach_tag)) {
-                    self.set_actor_base(
-                        child,
-                        &child_class,
-                        &mut child_instance,
-                        Some(base.clone()),
-                        actions,
-                        true,
-                    )?;
-                }
-                Ok::<_, String>(())
-            })();
-            self.instances.insert(child, child_instance);
-            result.map_err(|message| DispatchError::UnresolvedObject { message })?;
+            let candidate_tag = if candidate == actor {
+                self.optional_actor_name(class, instance, "Tag")?
+            } else {
+                let candidate_class = self
+                    .actor_classes
+                    .get(&candidate)
+                    .cloned()
+                    .ok_or_else(|| format!("runtime actor {candidate} has no class"))?;
+                let candidate_class = self
+                    .resolved_object(&candidate_class)
+                    .map_err(|error| error.to_string())?;
+                let candidate_instance = self
+                    .instances
+                    .get(&candidate)
+                    .cloned()
+                    .ok_or_else(|| format!("actor {candidate} instance is active"))?;
+                self.optional_actor_name(&candidate_class, &candidate_instance, "Tag")?
+            };
+            if candidate_tag.is_some_and(|candidate_tag| candidate_tag.eq_ignore_ascii_case(tag)) {
+                return Ok(Some(candidate));
+            }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// The `FindBase` call shared by the level-start loop and
+    /// `ULevel::SpawnActor` (HP2 `0x103b0749`-`0x103b07d3`, HP1
+    /// `0x103a6ce6`-`0x103a6d70`): an actor with no `Base`, with
+    /// `bCollideWorld`, that is a `Decoration`, `Inventory` or `Pawn`, and
+    /// whose `Physics` is `PHYS_None` or `PHYS_Rotating`. The tests have no
+    /// side effects, so testing the class first does not change the result.
+    pub(super) fn find_base_if_eligible(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        instance: &mut InstanceState,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<bool, String> {
+        let mut is = |name| {
+            self.class_has_name(class, name)
+                .map_err(|error| error.to_string())
+        };
+        if !(is("Decoration")? || is("Inventory")? || is("Pawn")?) {
+            return Ok(false);
+        }
+        if self.actor_object(class, instance, "Base")?.is_some() {
+            return Ok(false);
+        }
+        if !self.actor_bool(class, instance, "bCollideWorld")?
+            || !matches!(
+                self.actor_byte(class, instance, "Physics")?,
+                PHYS_NONE | PHYS_ROTATING
+            )
+        {
+            return Ok(false);
+        }
+        self.find_actor_base(actor, class, instance, actions)?;
+        Ok(true)
     }
 
     pub(super) fn track_actor_class(

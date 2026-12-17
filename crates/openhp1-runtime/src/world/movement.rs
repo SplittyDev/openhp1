@@ -21,6 +21,38 @@ const MOVE_HIT_EPSILON: f32 = 0.0001;
 const ME_IGNORE_WHEN_ENCROACH: u8 = 3;
 const COLLIDE_BOX: u8 = 2;
 const COLLIDE_SHAPE: u8 = 3;
+/// `AActor::FindBase`'s downward trace length (HP2 `Engine.dll` float at
+/// `0x1047aa5c`, HP1 `0x104737e8`).
+const FIND_BASE_DISTANCE: f32 = 8.0;
+
+/// How `ULevel::SingleLineCheck` classifies a `MultiLineCheck` hit actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TraceHitKind {
+    Level,
+    Mover,
+    Zone,
+    Brush,
+    Actor,
+}
+
+/// Whether `ULevel::SingleLineCheck` (HP2 `0x103b6437`-`0x103b661b`) stops at
+/// an actor hit for `TraceFlags` 7 (`TRACE_Pawns | TRACE_Movers |
+/// TRACE_Level`) from a non-brush source. A non-mover brush blocks a source
+/// with `bCollideWorld` by its own block flag; any other actor must block the
+/// source and be blocked by it.
+fn find_base_trace_accepts(
+    kind: TraceHitKind,
+    source: &CollisionActor,
+    source_collides_world: bool,
+    other: &CollisionActor,
+) -> bool {
+    match kind {
+        TraceHitKind::Level | TraceHitKind::Mover => true,
+        TraceHitKind::Zone => false,
+        TraceHitKind::Brush => source_collides_world && blocked_by(source, other),
+        TraceHitKind::Actor => blocked_by(source, other) && blocked_by(other, source),
+    }
+}
 
 #[derive(Clone)]
 struct CollisionActor {
@@ -959,6 +991,156 @@ impl ScriptRuntime {
     ) -> std::result::Result<MovementHit, String> {
         let mut instance = instance.clone();
         self.try_move_actor_inner(actor, actor_class, delta, None, true, &mut instance, None)
+    }
+
+    /// `AActor::FindBase` (HP2 `Engine.dll` `0x103f2460`, HP1 `0x103e4fd0`):
+    /// `SingleLineCheck` from `Location` to `Location - (0,0,8)` with the
+    /// actor's cylinder extent and `TraceFlags` 7, then `SetBase(Hit.Actor, 1)`
+    /// when the hit differs from `Base`. A BSP hit is the actor's `Level`.
+    pub(in crate::world) fn find_actor_base(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        instance: &mut InstanceState,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<(), String> {
+        let hit = self.find_base_trace(actor, class, instance)?;
+        if hit != self.actor_object(class, instance, "Base")? {
+            self.set_actor_base(actor, class, instance, hit, actions, true)?;
+        }
+        Ok(())
+    }
+
+    /// The `SingleLineCheck` that `FindBase` makes. `ULevel::SingleLineCheck`
+    /// (HP2 `0x103b6300`) walks the time-sorted `MultiLineCheck` hits,
+    /// skipping the source and its `Owner` chain, and with `TraceFlags` 7
+    /// takes the first BSP hit, `Mover`, or other actor that passes the
+    /// mutual block-flag test; `ZoneInfo` actors need flag 8 and are skipped.
+    fn find_base_trace(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        instance: &InstanceState,
+    ) -> std::result::Result<Option<ObjectId>, String> {
+        let source = self.collision_actor(actor, class, instance)?;
+        let start = source.location;
+        let end = start - Vec3::Z * FIND_BASE_DISTANCE;
+        let extent = collision_actor_local_extents(&source);
+        let mut nearest = 1.0;
+        let mut base = None;
+        if let Some(hit) = self
+            .collision
+            .as_ref()
+            .and_then(|collision| collision.sweep_aabb(start, end, extent))
+        {
+            nearest = hit.fraction;
+            base = self.actor_object(class, instance, "Level")?;
+        }
+        let owners = self.actor_owner_chain(class, instance)?;
+        let mut trace = source.clone();
+        trace.location = start;
+        let collide_world = self.actor_bool(class, instance, "bCollideWorld")?;
+        self.ensure_collision_actors(actor, instance)?;
+        for other_actor in 0..self.collision_actors.len() {
+            if other_actor == actor
+                || self.destroyed.contains(&other_actor)
+                || owners.contains(&other_actor)
+            {
+                continue;
+            }
+            let Some(other) = self.collision_actors[other_actor]
+                .as_ref()
+                .map(|cached| cached.actor.clone())
+                .filter(|other| other.collide_actors)
+            else {
+                continue;
+            };
+            let Some(hit) = sweep_collision_actors(&trace, &other, end - start) else {
+                continue;
+            };
+            if hit.fraction >= nearest {
+                continue;
+            }
+            let kind = self.trace_hit_kind(other_actor, &other)?;
+            if !find_base_trace_accepts(kind, &source, collide_world, &other) {
+                continue;
+            }
+            nearest = hit.fraction;
+            base = self.actor_objects.get(&other_actor).cloned();
+        }
+        Ok(base)
+    }
+
+    fn trace_hit_kind(
+        &mut self,
+        actor: usize,
+        other: &CollisionActor,
+    ) -> std::result::Result<TraceHitKind, String> {
+        let class = self
+            .actor_classes
+            .get(&actor)
+            .cloned()
+            .ok_or_else(|| format!("runtime actor {actor} has no class"))?;
+        let class = self
+            .resolved_object(&class)
+            .map_err(|error| error.to_string())?;
+        let mut is = |name| {
+            self.class_has_name(&class, name)
+                .map_err(|error| error.to_string())
+        };
+        Ok(if is("LevelInfo")? {
+            TraceHitKind::Level
+        } else if is("Mover")? {
+            TraceHitKind::Mover
+        } else if is("ZoneInfo")? {
+            TraceHitKind::Zone
+        } else if other.brush.is_some() && is("Brush")? {
+            TraceHitKind::Brush
+        } else {
+            TraceHitKind::Actor
+        })
+    }
+
+    /// The runtime actors `Source->IsOwnedBy` accepts, other than the source.
+    fn actor_owner_chain(
+        &mut self,
+        class: &ResolvedObject,
+        instance: &InstanceState,
+    ) -> std::result::Result<Vec<usize>, String> {
+        let mut owners = Vec::new();
+        let mut owner = match self
+            .instance_property(class, instance, "Owner")
+            .map_err(|error| error.to_string())?
+        {
+            Some(StoredValue::Object(owner)) => owner,
+            _ => None,
+        };
+        while let Some(object) = owner {
+            let Some(&actor) = self.object_actors.get(&object) else {
+                break;
+            };
+            if owners.contains(&actor) || owners.len() >= MAX_CALL_DEPTH {
+                break;
+            }
+            owners.push(actor);
+            let (Some(class), Some(instance)) = (
+                self.actor_classes.get(&actor).cloned(),
+                self.instances.get(&actor).cloned(),
+            ) else {
+                break;
+            };
+            let class = self
+                .resolved_object(&class)
+                .map_err(|error| error.to_string())?;
+            owner = match self
+                .instance_property(&class, &instance, "Owner")
+                .map_err(|error| error.to_string())?
+            {
+                Some(StoredValue::Object(owner)) => owner,
+                _ => None,
+            };
+        }
+        Ok(owners)
     }
 
     pub(super) fn single_line_check_actor(
@@ -2732,6 +2914,109 @@ fn move_hit_fraction(trace_fraction: f32, delta_length: f32, trace_padding: f32)
 mod world_collision_tests {
     use super::*;
     use crate::world::tests::solid_box_collision;
+
+    fn trace_actor(player: bool, block_actors: bool, block_players: bool) -> CollisionActor {
+        CollisionActor {
+            actor: 0,
+            location: Vec3::ZERO,
+            height: 1.0,
+            radius: 1.0,
+            width: 0.0,
+            rotation: Mat3::IDENTITY,
+            collide_type: 0,
+            b_static: false,
+            collide_actors: true,
+            block_actors,
+            block_players,
+            player_collision: player,
+            brush: None,
+            pre_pivot: Vec3::ZERO,
+            main_scale: Vec3::ONE,
+            shape_bounds: None,
+        }
+    }
+
+    /// `ULevel::SingleLineCheck` with `TraceFlags` 7 (HP2 `0x103b6437`-
+    /// `0x103b661b`): movers stop it whatever their block flags, zones never
+    /// do, and other actors only when each blocks the other.
+    #[test]
+    fn find_base_trace_filters_hits_like_single_line_check() {
+        let lamp = trace_actor(false, true, false);
+        let inert = trace_actor(false, false, false);
+        assert!(find_base_trace_accepts(
+            TraceHitKind::Mover,
+            &lamp,
+            true,
+            &inert
+        ));
+        assert!(find_base_trace_accepts(
+            TraceHitKind::Level,
+            &lamp,
+            true,
+            &inert
+        ));
+        assert!(!find_base_trace_accepts(
+            TraceHitKind::Zone,
+            &lamp,
+            true,
+            &lamp
+        ));
+        assert!(find_base_trace_accepts(
+            TraceHitKind::Actor,
+            &lamp,
+            true,
+            &lamp
+        ));
+        assert!(!find_base_trace_accepts(
+            TraceHitKind::Actor,
+            &lamp,
+            true,
+            &inert
+        ));
+        assert!(!find_base_trace_accepts(
+            TraceHitKind::Actor,
+            &inert,
+            true,
+            &lamp
+        ));
+
+        // A player source tests the other's bBlockPlayers, and the other, not
+        // being a player, tests the source's bBlockActors.
+        let player = trace_actor(true, true, false);
+        let player_blocker = trace_actor(false, false, true);
+        assert!(find_base_trace_accepts(
+            TraceHitKind::Actor,
+            &player,
+            true,
+            &player_blocker
+        ));
+        let player_without_block_actors = trace_actor(true, false, true);
+        assert!(!find_base_trace_accepts(
+            TraceHitKind::Actor,
+            &player_without_block_actors,
+            true,
+            &player_blocker,
+        ));
+
+        assert!(find_base_trace_accepts(
+            TraceHitKind::Brush,
+            &lamp,
+            true,
+            &lamp
+        ));
+        assert!(!find_base_trace_accepts(
+            TraceHitKind::Brush,
+            &lamp,
+            false,
+            &lamp
+        ));
+        assert!(!find_base_trace_accepts(
+            TraceHitKind::Brush,
+            &lamp,
+            true,
+            &inert
+        ));
+    }
 
     #[test]
     fn trace_without_actor_flag_still_includes_moving_brushes() {
