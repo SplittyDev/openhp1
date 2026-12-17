@@ -1531,3 +1531,67 @@ fn hosted_self_defaults_are_read_and_written_through_the_host() {
     assert_eq!(result, Value::Int(42));
     assert_eq!(defaults.get(&7), Some(&Value::Int(42)));
 }
+
+fn run_bytes(bytes: Vec<u8>) -> crate::Result<Value> {
+    let bytecode = Bytecode {
+        version: 76,
+        raw_len: bytes.len(),
+        bytes,
+        tokens: Vec::new(),
+    };
+    Frame::new(&bytecode).execute(|_, _| Err("unexpected call".to_owned()))
+}
+
+#[test]
+fn assert_continues_when_true_and_fails_with_its_line_when_false() {
+    let mut bytes = vec![0x09];
+    bytes.extend(12_u16.to_le_bytes());
+    bytes.extend([0x27, 0x04, 0x26]);
+    assert_eq!(run_bytes(bytes).unwrap(), Value::Int(1));
+
+    let mut bytes = vec![0x09];
+    bytes.extend(34_u16.to_le_bytes());
+    bytes.extend([0x28, 0x04, 0x26]);
+    let error = run_bytes(bytes).unwrap_err().to_string();
+    assert!(error.contains("assertion failed, line 34"), "{error}");
+}
+
+#[test]
+fn struct_comparisons_compare_members_by_value_and_strings_without_case() {
+    let compare = |opcode: u8, left: [f32; 3], right: [f32; 3]| {
+        let mut bytes = vec![0x04, opcode];
+        bytes.extend(5_i32.to_le_bytes());
+        for vector in [left, right] {
+            bytes.push(0x23);
+            for component in vector {
+                bytes.extend(component.to_le_bytes());
+            }
+        }
+        run_bytes(bytes).unwrap()
+    };
+    assert_eq!(
+        compare(0x32, [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        compare(0x33, [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]),
+        Value::Bool(false)
+    );
+    assert_eq!(
+        compare(0x33, [0.0, 2.0, 3.0], [-0.0, 2.0, 3.0]),
+        Value::Bool(false)
+    );
+    assert_eq!(
+        compare(0x33, [1.0, 2.0, 3.0], [1.0, 2.5, 3.0]),
+        Value::Bool(true)
+    );
+
+    let named = |text: &str| {
+        Value::Struct(HashMap::from_iter([(
+            "Caption".to_owned(),
+            Value::String(text.to_owned()),
+        )]))
+    };
+    assert!(named("Load").struct_identical(&named("LOAD")));
+    assert!(!named("Load").struct_identical(&named("Save")));
+}

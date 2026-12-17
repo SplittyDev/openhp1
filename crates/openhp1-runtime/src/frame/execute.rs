@@ -298,6 +298,35 @@ impl<'a> Frame<'a> {
                 field: self.read_i32()?,
             }),
             Opcode::Nothing | Opcode::Unknown0x15 => Expression::Value(Value::None),
+            Opcode::Assert => {
+                // `UObject::execAssert` (HP2 Core.dll 0x10133ed0) logs a
+                // critical error, which ends execution, when the expression
+                // after the line number is false.
+                let line = self.read_u16()?;
+                let value = self.expression(host)?;
+                if !self.value(value, host)?.truthy()? {
+                    return Err(Error::Context {
+                        message: format!("assertion failed, line {line}"),
+                    });
+                }
+                Expression::Value(Value::None)
+            }
+            Opcode::StructCmpEq | Opcode::StructCmpNe => {
+                // `UObject::execStructCmpNe` (HP2 Core.dll 0x101347d0) reads
+                // the struct, evaluates both operands, and compares them with
+                // `UStruct::StructCompare`.
+                self.read_i32()?;
+                let left = self.expression(host)?;
+                let left = self.value(left, host)?;
+                let right = self.expression(host)?;
+                let right = self.value(right, host)?;
+                let equal = left.struct_identical(&right);
+                Expression::Value(Value::Bool(if opcode == Opcode::StructCmpEq {
+                    equal
+                } else {
+                    !equal
+                }))
+            }
             Opcode::EatString => {
                 let value = self.expression(host)?;
                 self.value(value, host)?;

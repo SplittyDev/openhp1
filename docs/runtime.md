@@ -38,6 +38,13 @@ the HP1 binary dispatches this opcode through its high-native handler.
 HP1 bytecode can use `ByteToInt` (`0x3a`) for a boolean instance value; that
 conversion uses the boolean's UE1 byte representation, zero or one.
 
+`Assert` (`0x09`) reads a line number and an expression; `UObject::execAssert`
+(HP2 Core.dll 0x10133ed0) logs a critical error, which ends execution, when it
+is false. `StructCmpEq` and `StructCmpNe` (`0x32`, `0x33`) read a struct
+reference and two operands and compare them with `UStruct::StructCompare`
+(execStructCmpNe at 0x101347d0): member by member through each property's
+`Identical`, so floats compare by value and strings ignore case.
+
 ## Actor identity and state
 
 Actors use stable package/export identities. Class defaults followed by actor

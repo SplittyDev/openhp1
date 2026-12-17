@@ -50,6 +50,33 @@ impl Value {
         }
     }
 
+    /// Compares two struct values as `UStruct::StructCompare` does: member
+    /// by member with each property's `Identical`, where floats compare by
+    /// value and strings ignore case (`appStricmp`).
+    pub(crate) fn struct_identical(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Float(left), Self::Float(right)) => left == right,
+            (Self::Vector(left), Self::Vector(right)) => left == right,
+            (Self::String(left), Self::String(right)) => left.eq_ignore_ascii_case(right),
+            (Self::Struct(left), Self::Struct(right)) => {
+                left.len() == right.len()
+                    && left.iter().all(|(name, left)| {
+                        right
+                            .get(name)
+                            .is_some_and(|right| left.struct_identical(right))
+                    })
+            }
+            (Self::Array(left), Self::Array(right)) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|(left, right)| left.struct_identical(right))
+            }
+            (left, right) => left == right,
+        }
+    }
+
     pub(crate) fn truthy(&self) -> Result<bool> {
         match self {
             Self::None | Self::Object(0) => Ok(false),
