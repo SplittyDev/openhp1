@@ -39,6 +39,16 @@ low because the other cores are idle. In order of cost removed:
 The dev-build frame went from about 67 ms to about 38.6 ms. After the
 changes, the release build runs at 25-28 ms in the same save.
 
+A second round measured the `profiling` build without a sampler attached
+(sampling itself adds frame spikes). Three runtime cuts took the frame
+from about 28.7 ms to 26.2 ms: `5b1fbd7` skips pawn `PointRegion` writes
+that change nothing, `5f04a27` bounds-tests sweep candidates before
+copying them, and `994abaa` caches default field values. Row-parallel
+water stepping was tried and measured within noise, so it was dropped.
+
+Loading a save rewrites that save slot during play. Profile from a copy
+in a spare slot so test runs never overwrite a player's save.
+
 ## Remaining profile
 
 Shares of the main thread in the dev build after these changes:
