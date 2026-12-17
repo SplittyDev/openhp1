@@ -10,7 +10,7 @@ use glam::{Mat3, Mat4, Vec2, Vec3};
 use openhp1_map::{
     Actor, ActorProperties, ActorVertexLighting, BrushPolys, BspNode, Level, LightActor, Model,
     PolyFlags, TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at, hsb_to_rgb,
-    light_world_radius,
+    light_inner_falloff_scale, light_world_radius,
 };
 use openhp1_mesh::{Mesh, MeshAnimationSequence, SkeletalAnimation};
 use openhp1_package::{
@@ -363,6 +363,7 @@ impl LoadedScene {
                         saturation: light.saturation,
                         radius: light.radius,
                         world_radius: light.world_radius,
+                        inner_falloff_scale: light_inner_falloff_scale(light.radius_inner),
                         cone: light.cone,
                         dark: light.dark,
                         volume_brightness: light.volume_brightness,

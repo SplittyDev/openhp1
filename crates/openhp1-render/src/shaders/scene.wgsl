@@ -590,6 +590,17 @@ fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f
                 }
             }
             case 4u: {}
+            // Render.dll's default spatial light function.
+            case 0u, 1u, 2u, 3u, 7u, 11u, 15u, 19u: {
+                if distance_squared < radius_squared && distance_squared > 0.0 {
+                    let distance = sqrt(distance_squared);
+                    let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
+                    let normalized = distance / light.position_radius.w;
+                    let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
+                    strength = visibility
+                        * min(falloff * abs(dot(offset / distance, normal)) * light.color.w, 1.0);
+                }
+            }
             default: {
                 if distance_squared < radius_squared && distance_squared > 0.0 {
                     let distance = sqrt(distance_squared);

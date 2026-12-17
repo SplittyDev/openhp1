@@ -25,7 +25,16 @@ on world BSP geometry.
    (LightRadius + 1)` scaled by `DrawScale` when it is at least one (HP2
    `Engine.dll` `0x1031c6a0`, HP1 `0x1031ba10`), which `Render.dll` stores
    as the light's radius when it sets up a light (HP2 `0x10b06516`, HP1
-   `0x10b06956`).
+   `0x10b06956`). For the `LightEffect` values that `Render.dll`'s effect
+   table routes to its default spatial function (0–3, 7, 11, 15, and 19), a
+   point light adds `shadow * min(1, F(S) * cos * R / (R - inner))` to a
+   light-mapped texel, where `S = d / R`, `F(S) = 1 + 2S^3 - 3S^2`, and
+   `inner = LightRadiusInner * R / 256`. The DLL tabulates `F(S) / S` and
+   scales it by the light's plane distance over `R - inner` (HP2
+   `0x10b0266c`, `0x10b06999`, `0x10b0c4c0`; identical in HP1), so the clamp
+   only matters with an inner radius. Other effects keep their own
+   functions, and `LightSource` directional and cylinder lights are not yet
+   distinguished.
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.
 8. `openhp1-scene` resolves actor defaults and instance properties, retains

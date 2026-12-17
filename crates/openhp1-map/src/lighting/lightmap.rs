@@ -6,7 +6,8 @@ use openhp1_package::{ObjectReference, Package};
 use crate::{Error, Model, Result, decode::index};
 
 use super::{
-    AmbientLight, LightActor, LightLookup, decode_ambient, decode_level_ambient, hsb_to_rgb,
+    AmbientLight, LightActor, LightLookup, decode_ambient, decode_level_ambient,
+    default_light_falloff, hsb_to_rgb, uses_default_light_falloff,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -38,6 +39,7 @@ pub struct AuthoredLight {
     pub radius: u8,
     /// `AActor::WorldLightRadius`.
     pub world_radius: f32,
+    pub radius_inner: u8,
     pub cone: u8,
     pub dark: bool,
     pub volume_brightness: u8,
@@ -271,6 +273,7 @@ impl Model {
                     saturation: light.saturation,
                     radius: light.radius,
                     world_radius: light.world_radius(),
+                    radius_inner: light.radius_inner,
                     cone: light.cone,
                     dark: light.dark,
                     volume_brightness: light.volume_brightness,
@@ -704,6 +707,18 @@ fn add_light(
                 }
             }
             4 => 0.0,
+            effect
+                if uses_default_light_falloff(effect)
+                    && distance_squared < radius_squared
+                    && distance != 0.0 =>
+            {
+                shadow
+                    * default_light_falloff(
+                        distance_squared / radius_squared,
+                        (direction / distance).dot(normal),
+                        light.inner_falloff_scale(),
+                    )
+            }
             _ if distance_squared < radius_squared && distance != 0.0 => {
                 shadow
                     * distance_falloff(distance_squared / radius_squared)
@@ -839,5 +854,42 @@ mod tests {
             },
         );
         assert!(scaled[0].length_squared() > 0.0);
+    }
+
+    #[test]
+    fn default_falloff_is_smooth_times_cosine_scaled_by_the_inner_radius() {
+        // Half the radius away along the normal: 1 + 2/8 - 3/4 = 0.5.
+        assert!((default_light_falloff(0.25, 1.0, 1.0) - 0.5).abs() < 1e-6);
+        assert!((default_light_falloff(0.25, -0.5, 1.0) - 0.25).abs() < 1e-6);
+        assert_eq!(default_light_falloff(1.0, 1.0, 1.0), 0.0);
+        // LightRadiusInner 156 scales by 2.56 and clamps at one.
+        let scale = LightActor {
+            radius_inner: 156,
+            ..Default::default()
+        }
+        .inner_falloff_scale();
+        assert!((scale - 2.56).abs() < 1e-6);
+        assert_eq!(default_light_falloff(0.25, 1.0, scale), 1.0);
+        assert!((default_light_falloff(0.25, 0.25, scale) - 0.32).abs() < 1e-6);
+    }
+
+    #[test]
+    fn default_effect_lights_texels_with_the_retail_falloff() {
+        let light = LightActor {
+            location: Vec3::new(100.0, 0.0, 0.0),
+            light_type: 1,
+            brightness: 255,
+            saturation: 0,
+            radius: 7,
+            ..Default::default()
+        };
+        let mut pixels = [Vec3::ZERO];
+        add_light(&mut pixels, &[Vec3::ZERO], Vec3::X, &[1.0], light);
+        let expected = hsb_to_rgb(0, 0, 255) * (1.0 + 2.0 * 0.125 - 3.0 * 0.25);
+        assert!(
+            (pixels[0] - expected).abs().max_element() < 1e-5,
+            "{}",
+            pixels[0]
+        );
     }
 }

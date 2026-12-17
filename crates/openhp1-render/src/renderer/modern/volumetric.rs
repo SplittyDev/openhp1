@@ -724,6 +724,7 @@ mod tests {
             saturation: 20,
             radius: 7,
             world_radius: 200.0,
+            inner_falloff_scale: 1.0,
             cone: 128,
             dark: false,
             volume_brightness: 64,

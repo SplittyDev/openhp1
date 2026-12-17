@@ -105,6 +105,9 @@ pub struct RenderLight {
     pub radius: u8,
     /// `AActor::WorldLightRadius`, which scales `radius` by `DrawScale`.
     pub world_radius: f32,
+    /// `R / (R - inner)` from `LightRadiusInner`, which scales the default
+    /// spatial falloff.
+    pub inner_falloff_scale: f32,
     pub cone: u8,
     pub dark: bool,
     pub volume_brightness: u8,
@@ -374,6 +377,7 @@ mod tests {
             saturation: 255,
             radius: 64,
             world_radius: 1625.0,
+            inner_falloff_scale: 1.0,
             cone: 128,
             dark: false,
             volume_brightness: 64,

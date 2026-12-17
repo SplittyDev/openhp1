@@ -653,6 +653,7 @@ mod tests {
             saturation: 0,
             radius,
             world_radius: (f32::from(radius) + 1.0) * 25.0,
+            inner_falloff_scale: 1.0,
             cone: 128,
             dark: false,
             volume_brightness: 0,

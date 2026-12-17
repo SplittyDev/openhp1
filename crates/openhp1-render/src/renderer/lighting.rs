@@ -237,7 +237,8 @@ fn gpu_data(
                         light.direction.z,
                         1.0 - f32::from(light.cone) / 255.0,
                     ],
-                    color: light.color().extend(0.0).to_array(),
+                    // `w` carries the inner-radius falloff scale.
+                    color: light.color().extend(light.inner_falloff_scale).to_array(),
                     visibility: [
                         region.width as f32 / atlas_size[0] as f32,
                         region.height as f32 / atlas_size[1] as f32,
@@ -284,6 +285,7 @@ mod tests {
                     saturation: 20,
                     radius: 7,
                     world_radius: 200.0,
+                    inner_falloff_scale: 1.0,
                     cone: 128,
                     dark: true,
                     volume_brightness: 64,

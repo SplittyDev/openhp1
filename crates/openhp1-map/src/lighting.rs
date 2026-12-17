@@ -133,6 +133,42 @@ impl LightActor {
     pub fn world_radius(&self) -> f32 {
         light_world_radius(self.radius, self.draw_scale)
     }
+
+    /// `R / (R - inner)` for the inner radius `LightRadiusInner * R / 256`
+    /// that `Render.dll` stores beside the light's radius (HP2 `0x10b06521`).
+    pub fn inner_falloff_scale(&self) -> f32 {
+        light_inner_falloff_scale(self.radius_inner)
+    }
+}
+
+/// `R / (R - inner)` for a light's `LightRadiusInner`.
+pub fn light_inner_falloff_scale(radius_inner: u8) -> f32 {
+    256.0 / (256.0 - f32::from(radius_inner))
+}
+
+/// Whether `Render.dll`'s light-effect table (HP2 `0x10b39118`, the same in
+/// HP1) lights `effect` with the default spatial function (HP2
+/// `0x10b03760`) evaluated by [`default_light_falloff`].
+pub fn uses_default_light_falloff(effect: u8) -> bool {
+    matches!(effect, 0..=3 | 7 | 11 | 15 | 19)
+}
+
+/// The default spatial light function for a point light on a light-mapped
+/// surface, before the shadow mask.
+///
+/// `Render.dll` tabulates `(1 + 2S^3 - 3S^2) / S` over `S^2 = d^2 / R^2`
+/// (HP2 `0x10b0266c`) and scales the entry by the plane distance of the light
+/// over `R - inner` (`0x10b06999`, `0x10b0c4c0`), so the product is the
+/// table's smooth falloff times the incidence cosine. Only an inner radius
+/// can take it above one, where the function clamps it (`0x10b0c816`).
+pub fn default_light_falloff(
+    normalized_distance_squared: f32,
+    cosine: f32,
+    inner_scale: f32,
+) -> f32 {
+    let distance = normalized_distance_squared.sqrt();
+    let smooth = 1.0 + 2.0 * distance * distance * distance - 3.0 * distance * distance;
+    (smooth * cosine.abs() * inner_scale).min(1.0)
 }
 
 /// `AActor::WorldLightRadius` for a light's `LightRadius` and `DrawScale`.
