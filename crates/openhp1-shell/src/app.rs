@@ -2165,7 +2165,7 @@ impl Graphics {
             );
         if !scene_updated || !lightmaps_updated {
             self.renderer
-                .reload_scene(&self.device, &self.queue, &self.scene.render);
+                .reload_geometry(&self.device, &self.queue, &self.scene.render);
         }
     }
 }

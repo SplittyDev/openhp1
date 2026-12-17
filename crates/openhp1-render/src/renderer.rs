@@ -2,6 +2,7 @@ use std::mem::size_of;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
+use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -356,6 +357,29 @@ impl Renderer {
         viewport_size: [u32; 2],
         settings: RendererSettings,
     ) -> Self {
+        Self::build(
+            device,
+            queue,
+            target_format,
+            scene,
+            viewport_size,
+            settings,
+            None,
+        )
+    }
+
+    /// Builds the renderer. `reuse_textures` carries the previous renderer's
+    /// GPU textures, already current for `scene`, so a geometry-only rebuild
+    /// skips re-uploading every texture.
+    fn build(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+        scene: &RenderScene,
+        viewport_size: [u32; 2],
+        settings: RendererSettings,
+        reuse_textures: Option<Vec<wgpu::Texture>>,
+    ) -> Self {
         let modern_enabled = settings.mode == RendererMode::Modern;
         let scene_format = if modern_enabled {
             HDR_FORMAT
@@ -374,7 +398,7 @@ impl Renderer {
         let mut vertices: Vec<_> = scene
             .mesh
             .positions
-            .iter()
+            .par_iter()
             .copied()
             .enumerate()
             .map(|(vertex_index, position)| {
@@ -722,12 +746,16 @@ impl Renderer {
                 + CHECKERBOARD_MEMORY_BYTES,
             lightmap_memory_bytes: lightmap_atlas.image.rgba.len(),
         };
-        let textures = scene
-            .textures
-            .iter()
-            .chain(std::iter::once(&checkerboard))
-            .map(|image| texture(device, queue, "OpenHP1 texture", image))
-            .collect::<Vec<_>>();
+        let textures = reuse_textures
+            .filter(|textures| textures.len() == scene.textures.len() + 1)
+            .unwrap_or_else(|| {
+                scene
+                    .textures
+                    .iter()
+                    .chain(std::iter::once(&checkerboard))
+                    .map(|image| texture(device, queue, "OpenHP1 texture", image))
+                    .collect()
+            });
         let texture_bind_groups = std::array::from_fn(|filter| {
             textures
                 .iter()
@@ -1154,14 +1182,38 @@ impl Renderer {
         queue: &wgpu::Queue,
         scene: &RenderScene,
     ) {
+        self.rebuild(device, queue, scene, None);
+    }
+
+    /// Rebuilds after the scene's geometry grew, such as a spawned actor or a
+    /// particle system needing more slots. Textures are kept current by
+    /// `update_textures`, so they are reused instead of re-uploaded.
+    pub fn reload_geometry(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+    ) {
+        let textures = self.textures.clone();
+        self.rebuild(device, queue, scene, Some(textures));
+    }
+
+    fn rebuild(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+        reuse_textures: Option<Vec<wgpu::Texture>>,
+    ) {
         let auto_uv = self.auto_uv;
-        let mut renderer = Self::new_with_settings(
+        let mut renderer = Self::build(
             device,
             queue,
             self.target_format,
             scene,
             self.depth.size,
             self.settings,
+            reuse_textures,
         );
         renderer.auto_uv = auto_uv;
         renderer.set_window_shafts(scene, self.window_shafts);
