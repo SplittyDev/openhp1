@@ -8,6 +8,9 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 eframe.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png"] }
 openhp1-package = { path = "../openhp1-package" }
+openhp1-render = { path = "../openhp1-render" }
+openhp1-runtime = { path = "../openhp1-runtime" }
+openhp1-shell = { path = "../openhp1-shell" }
 rfd.workspace = true
