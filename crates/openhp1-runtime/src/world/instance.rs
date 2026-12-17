@@ -104,10 +104,17 @@ impl ScriptRuntime {
         &mut self,
         field: &ObjectId,
     ) -> DispatchResult<Option<StoredValue>> {
-        let field = self.resolved_object(field)?;
-        self.zero_field_value(&field)?
-            .map(|value| self.stored_value(&field.package, &value))
-            .transpose()
+        if let Some(value) = self.default_field_values.get(field) {
+            return Ok(value.clone());
+        }
+        let resolved = self.resolved_object(field)?;
+        let value = self
+            .zero_field_value(&resolved)?
+            .map(|value| self.stored_value(&resolved.package, &value))
+            .transpose()?;
+        self.default_field_values
+            .insert(field.clone(), value.clone());
+        Ok(value)
     }
 
     pub(super) fn load_class_defaults(

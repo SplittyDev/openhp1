@@ -281,6 +281,9 @@ pub struct ScriptRuntime {
     /// skips the package store's file-stem lookup.
     packages_by_source: HashMap<Arc<str>, Arc<Package>>,
     zero_values: HashMap<ObjectId, Option<Value>>,
+    /// `default_field_value` results by field; fields and their zero values
+    /// never change while the world runs.
+    default_field_values: HashMap<ObjectId, Option<StoredValue>>,
     frame_arguments: HashMap<ObjectId, ArgumentBindings>,
     /// Last handle returned by HP2's `PlayMusic` native.
     music_handle: i32,

@@ -55,6 +55,7 @@ impl ScriptRuntime {
             resolved_references: HashMap::default(),
             packages_by_source: HashMap::default(),
             zero_values: HashMap::default(),
+            default_field_values: HashMap::default(),
             frame_arguments: HashMap::default(),
             music_handle: 0,
             keys_down: [false; INPUT_KEY_COUNT],
