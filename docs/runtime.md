@@ -684,8 +684,17 @@ over the actor list (HP2 `Engine.dll` `0x103a6fc5`-`0x103a70f6`, HP1
 `AActor::FindBase` (HP2 `0x103f2460`, HP1 `0x103e4fd0`) calls
 `SingleLineCheck` from `Location` to `Location - (0,0,8)` with the actor's
 cylinder extent and `TraceFlags` 7, and calls `SetBase(Hit.Actor, 1)` when the
-hit differs from `Base`; a BSP hit is the `LevelInfo`. `ULevel::SingleLineCheck`
-(HP2 `0x103b6300`) walks the time-sorted `MultiLineCheck` hits, skips the
+hit differs from `Base`; a BSP hit is the `LevelInfo`.
+`AActor::GetCylinderExtent` (HP2 `0x103816a0`, HP1 `0x1037a900`) returns
+`(CollisionRadius, CollisionRadius, CollisionHeight)`, or for `CT_Box`
+`(CollisionRadius, CollisionWidth, CollisionHeight)` with a zero width falling
+back to the radius. For `CT_Shape` it asks the mesh, or else the brush:
+`UMesh::GetCollisionExtent` takes `max(-Min, Max)` on each axis of
+`GetCollisionBoundingBox(Owner, false)`. OpenHP1 uses half the shape bounds'
+size there, which matches only for bounds symmetric about the origin, as both
+`CT_Shape` actors that reach `FindBase` in `Grandstaircase_hub` are.
+`ULevel::SingleLineCheck` (HP2 `0x103b6300`, HP1 `0x103ac180`; the same code
+apart from field offsets) walks the time-sorted `MultiLineCheck` hits, skips the
 source and its `Owner` chain, and with these flags stops at the BSP, at any
 `Mover` whatever its block flags, or at another actor that blocks the source.
 That test is `Source->IsBlockedBy(Hit)` inlined at HP2
@@ -909,9 +918,8 @@ during movement. It updates the old and new base's saturating `StandingCount`
 before their `Detach` and `Attach` events, rejects self/descendant cycles, and
 then sends the child's `BaseChange` when its `bNotifyActor` argument is set
 (`AActor::SetBase`, HP2 `Engine.dll` `0x10381430`, HP1 `0x1037a6f0`). Every
-retail `SetBase` call in both `Engine.dll`s passes 1, including
-`execSetBase`, `FindBase`, physics floor changes and actor destruction, except
-the two calls in the level-start basing loop, which pass 0. Destroying a base clears its direct
+retail `SetBase` call in both `Engine.dll`s, `FindBase`'s among them, passes 1
+except the two calls in the level-start basing loop, which pass 0. Destroying a base clears its direct
 children through the same path after `Destroyed`. An actor's serialized
 `Level` base is retained for base-chain reads but is never a direct attachment:
 it receives no reverse child, `StandingCount`, `Attach`, or `Detach` update.

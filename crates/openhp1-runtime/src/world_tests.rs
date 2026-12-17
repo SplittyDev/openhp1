@@ -5243,37 +5243,114 @@ fn attach_tag_initialization_bases_owner_on_first_tagged_actor() {
 #[test]
 fn startup_find_base_clears_level_base_without_notifying_but_spawn_keeps_it() {
     let floor_z = 10.0 + 5.0;
-    let level_start = find_base_fixture(floor_z + 4.0, 0, |runtime| {
-        runtime.initialize_actor_bases().unwrap()
-    });
-    assert_eq!(level_start.actions, vec![base_change_log(1)]);
+    let level_start = FindBaseFixture::new(floor_z + 4.0)
+        .run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert_eq!(level_start.actions, vec![base_change_log(PAWN)]);
     assert_eq!(level_start.base, None);
 
-    let spawned = find_base_fixture(floor_z + 4.0, 0, |runtime| {
+    let spawned = FindBaseFixture::new(floor_z + 4.0).run(|runtime| {
         let mut actions = Vec::new();
-        runtime.spawned_actor_find_base(1, &mut actions).unwrap();
+        runtime.spawned_actor_find_base(PAWN, &mut actions).unwrap();
         actions
     });
-    assert_eq!(spawned.actions, vec![base_change_log(1)]);
+    assert_eq!(spawned.actions, vec![base_change_log(PAWN)]);
     assert_eq!(spawned.base, Some(runtime_actor_id(30)));
 
-    let rotating = find_base_fixture(floor_z + 4.0, 5, |runtime| {
-        runtime.initialize_actor_bases().unwrap()
-    });
-    assert_eq!(rotating.actions, vec![base_change_log(1)]);
+    let mut rotating = FindBaseFixture::new(floor_z + 4.0);
+    rotating.physics = 5;
+    let rotating = rotating.run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert_eq!(rotating.actions, vec![base_change_log(PAWN)]);
 
-    let out_of_reach = find_base_fixture(floor_z + 12.0, 0, |runtime| {
-        runtime.initialize_actor_bases().unwrap()
-    });
+    let out_of_reach = FindBaseFixture::new(floor_z + 12.0)
+        .run(|runtime| runtime.initialize_actor_bases().unwrap());
     assert!(out_of_reach.actions.is_empty());
     assert_eq!(out_of_reach.base, None);
 
-    let falling = find_base_fixture(floor_z + 4.0, 2, |runtime| {
-        runtime.initialize_actor_bases().unwrap()
-    });
+    let mut falling = FindBaseFixture::new(floor_z + 4.0);
+    falling.physics = 2;
+    let falling = falling.run(|runtime| runtime.initialize_actor_bases().unwrap());
     assert!(falling.actions.is_empty());
     assert_eq!(falling.base, None);
 }
+
+/// `FindBase`'s `SingleLineCheck` takes the nearest accepted hit: an actor
+/// that blocks the pawn above the BSP floor wins, and the pawn's `Owner` is
+/// skipped (HP2 `Engine.dll` `0x103b641f`-`0x103b6435`).
+#[test]
+fn startup_find_base_bases_on_nearer_blocking_actor_but_skips_owner() {
+    let floor_z = 10.0 + 5.0;
+    // A blocker whose top is 3 units under the pawn's bottom, 6 above the BSP.
+    let pawn_z = floor_z + 6.0;
+    let blocker = FindBaseBlocker {
+        location: [0.0, 0.0, pawn_z - 5.0 - 3.0 - 1.0],
+        height: 1.0,
+        block_actors: true,
+    };
+
+    let mut fixture = FindBaseFixture::new(pawn_z);
+    fixture.blocker = Some(blocker);
+    let based = fixture.run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert_eq!(based.actions, vec![base_change_log(PAWN)]);
+    assert_eq!(based.base, Some(runtime_actor_id(32)));
+
+    let mut fixture = FindBaseFixture::new(pawn_z);
+    fixture.blocker = Some(FindBaseBlocker {
+        block_actors: false,
+        ..blocker
+    });
+    let unblocked = fixture.run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert_eq!(unblocked.actions, vec![base_change_log(PAWN)]);
+    assert_eq!(unblocked.base, None, "the BSP hit leaves no LevelInfo base");
+
+    let mut fixture = FindBaseFixture::new(pawn_z);
+    fixture.blocker = Some(blocker);
+    fixture.blocker_owns_pawn = true;
+    let owned = fixture.run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert_eq!(owned.base, None);
+}
+
+/// A mover within 8 units under the pawn becomes its base through
+/// `SetBase(Mover, 1)`: the mover gets `Attach` and the pawn `BaseChange`.
+#[test]
+fn startup_find_base_bases_on_mover_below() {
+    let mover_top = 10.0;
+    let mut fixture = FindBaseFixture::new(mover_top + 5.0 + 4.0);
+    fixture.mover = true;
+    let based = fixture.run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert_eq!(
+        based.actions,
+        vec![
+            ActorAction::Log {
+                actor: MOVER,
+                message: "Attach".to_owned(),
+                tag: None,
+            },
+            base_change_log(PAWN),
+        ]
+    );
+    assert_eq!(based.base, Some(runtime_actor_id(33)));
+
+    let mut fixture = FindBaseFixture::new(mover_top + 5.0 + 12.0);
+    fixture.mover = true;
+    let out_of_reach = fixture.run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert!(out_of_reach.actions.is_empty());
+    assert_eq!(out_of_reach.base, None);
+}
+
+/// An actor with an `AttachTag` that matches nothing is left alone; the
+/// level-start loop never sends it to `FindBase`.
+#[test]
+fn unmatched_attach_tag_skips_find_base() {
+    let mut fixture = FindBaseFixture::new(10.0 + 5.0 + 4.0);
+    fixture.attach_tag = "Nothing";
+    let outcome = fixture.run(|runtime| runtime.initialize_actor_bases().unwrap());
+    assert!(outcome.actions.is_empty());
+    assert_eq!(outcome.base, None);
+}
+
+const PAWN: usize = 1;
+const BLOCKER: usize = 2;
+const MOVER: usize = 3;
 
 fn base_change_log(actor: usize) -> ActorAction {
     ActorAction::Log {
@@ -5288,168 +5365,267 @@ struct FindBaseOutcome {
     base: Option<ObjectId>,
 }
 
+#[derive(Clone, Copy)]
+struct FindBaseBlocker {
+    location: [f32; 3],
+    height: f32,
+    block_actors: bool,
+}
+
 /// A `Pawn` at `z` above `solid_box_collision`'s top face, whose
-/// `BaseChange` logs, beside a `LevelInfo` stand-in.
-fn find_base_fixture(
+/// `BaseChange` logs, beside a `LevelInfo` stand-in. Optionally adds a
+/// blocking `Pawn` under it, or replaces the BSP with a `Mover` whose brush
+/// is the same box and whose `Attach` logs.
+struct FindBaseFixture {
     z: f32,
     physics: u8,
-    run: impl FnOnce(&mut ScriptRuntime) -> Vec<ActorAction>,
-) -> FindBaseOutcome {
-    let root = std::env::temp_dir().join(format!(
-        "openhp1-runtime-find-base-{}-{}",
-        std::process::id(),
-        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
-    ));
-    let system = root.join("System");
-    fs::create_dir_all(&system).unwrap();
-    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
-    let package_path = system.join("Test.u");
-    fs::write(
-        &package_path,
-        synthetic_runtime_package_with_member("Pawn", "Actor"),
-    )
-    .unwrap();
+    attach_tag: &'static str,
+    blocker: Option<FindBaseBlocker>,
+    blocker_owns_pawn: bool,
+    mover: bool,
+}
 
-    let mut runtime =
-        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
-    let package = runtime.packages.load_path(&package_path).unwrap();
-    let class_id = object_id(&package, 0);
-    let actor_class_id = object_id(&package, 1);
-    let mut class_script = (*synthetic_class_script(0)).clone();
-    class_script.base_field = ObjectReference::Export(1);
-    runtime
-        .scripts
-        .insert(class_id.clone(), Arc::new(class_script));
-    runtime
-        .scripts
-        .insert(actor_class_id.clone(), synthetic_class_script(1));
-    runtime
-        .class_defaults
-        .insert(class_id.clone(), InstanceState::default());
-    let fields = [
-        "Location",
-        "CollisionHeight",
-        "CollisionRadius",
-        "CollisionWidth",
-        "Rotation",
-        "CollideType",
-        "bStatic",
-        "bCollideActors",
-        "bBlockActors",
-        "bBlockPlayers",
-        "Brush",
-        "PrePivot",
-        "Base",
-        "Level",
-        "bCollideWorld",
-        "Physics",
-        "AttachTag",
-        "Tag",
-        "bStartup",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, name)| (name, runtime_actor_id(100 + index)))
-    .collect::<HashMap<_, _>>();
-    for (name, field) in &fields {
-        runtime.fields.insert(
-            (class_id.clone(), name.to_ascii_lowercase()),
-            Some(field.clone()),
-        );
+impl FindBaseFixture {
+    fn new(z: f32) -> Self {
+        Self {
+            z,
+            physics: 0,
+            attach_tag: "None",
+            blocker: None,
+            blocker_owns_pawn: false,
+            mover: false,
+        }
     }
-    // `Mover` declares a script `AttachTag` of its own; the native loop reads
-    // only the one `Actor` declares.
-    let script_attach_tag = runtime_actor_id(200);
-    runtime.fields.insert(
-        (actor_class_id, "attachtag".to_owned()),
-        Some(fields["AttachTag"].clone()),
-    );
-    runtime.fields.insert(
-        (class_id.clone(), "attachtag".to_owned()),
-        Some(script_attach_tag.clone()),
-    );
-    for name in ["mainscale", "owner", "standingcount"] {
+
+    fn run(self, run: impl FnOnce(&mut ScriptRuntime) -> Vec<ActorAction>) -> FindBaseOutcome {
+        let root = std::env::temp_dir().join(format!(
+            "openhp1-runtime-find-base-{}-{}",
+            std::process::id(),
+            FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+        ));
+        let system = root.join("System");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+        let package_path = system.join("Test.u");
+        // Export 0 is `Mover`, export 1 `Actor`, and export 3 `Pawn`.
+        fs::write(
+            &package_path,
+            synthetic_runtime_package_with_member("Mover", "Actor"),
+        )
+        .unwrap();
+
+        let mut runtime =
+            ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+        let package = runtime.packages.load_path(&package_path).unwrap();
+        let mover_class_id = object_id(&package, 0);
+        let actor_class_id = object_id(&package, 1);
+        let pawn_class_id = object_id(&package, 3);
+        for class_id in [&mover_class_id, &pawn_class_id] {
+            let mut class_script = (*synthetic_class_script(class_id.export_index)).clone();
+            class_script.base_field = ObjectReference::Export(1);
+            runtime
+                .scripts
+                .insert(class_id.clone(), Arc::new(class_script));
+            runtime
+                .class_defaults
+                .insert(class_id.clone(), InstanceState::default());
+        }
         runtime
-            .fields
-            .insert((class_id.clone(), name.to_owned()), None);
-    }
-    let base_change = object_id(&package, 2);
-    runtime
-        .scripts
-        .insert(base_change.clone(), log_event_script(2, "BaseChange"));
-    runtime.function_lookups.insert(
-        FunctionLookup::new(class_id.clone(), None, "BaseChange", 0),
-        Some(base_change),
-    );
-
-    let level = runtime_actor_id(30);
-    let pawn = runtime_actor_id(31);
-    for (actor, object) in [(0, &level), (1, &pawn)] {
-        runtime.actor_classes.insert(actor, class_id.clone());
-        runtime.object_actors.insert(object.clone(), actor);
-        runtime.actor_objects.insert(actor, object.clone());
-    }
-    runtime.next_actor = 2;
-    runtime.level_info = Some(0);
-    runtime.collision = Some(solid_box_collision());
-    let instance = |location: [f32; 3], collide_world: bool, physics: u8| {
-        [
-            (
-                fields["Location"].clone(),
-                StoredValue::Value(Value::Vector(location)),
-            ),
-            (
-                fields["CollisionHeight"].clone(),
-                StoredValue::Value(Value::Float(5.0)),
-            ),
-            (
-                fields["CollisionRadius"].clone(),
-                StoredValue::Value(Value::Float(5.0)),
-            ),
-            (fields["Base"].clone(), StoredValue::Object(None)),
-            (
-                fields["Level"].clone(),
-                StoredValue::Object(Some(level.clone())),
-            ),
-            (
-                fields["bCollideWorld"].clone(),
-                StoredValue::Value(Value::Bool(collide_world)),
-            ),
-            (
-                fields["Physics"].clone(),
-                StoredValue::Value(Value::Byte(physics)),
-            ),
-            (
-                fields["AttachTag"].clone(),
-                StoredValue::Name("None".to_owned()),
-            ),
-            (
-                script_attach_tag.clone(),
-                StoredValue::Name("Floor".to_owned()),
-            ),
-            (fields["Tag"].clone(), StoredValue::Name("Floor".to_owned())),
-            (
-                fields["bStartup"].clone(),
-                StoredValue::Value(Value::Bool(true)),
-            ),
+            .scripts
+            .insert(actor_class_id.clone(), synthetic_class_script(1));
+        let fields = [
+            "Location",
+            "CollisionHeight",
+            "CollisionRadius",
+            "CollisionWidth",
+            "Rotation",
+            "CollideType",
+            "bStatic",
+            "bCollideActors",
+            "bBlockActors",
+            "bBlockPlayers",
+            "Brush",
+            "PrePivot",
+            "Base",
+            "Level",
+            "bCollideWorld",
+            "Physics",
+            "AttachTag",
+            "Tag",
+            "bStartup",
+            "Owner",
         ]
         .into_iter()
-        .collect::<InstanceState>()
-    };
-    runtime
-        .instances
-        .insert(0, instance([0.0, 0.0, -1000.0], false, 0));
-    runtime
-        .instances
-        .insert(1, instance([0.0, 0.0, z], true, physics));
+        .enumerate()
+        .map(|(index, name)| (name, runtime_actor_id(100 + index)))
+        .collect::<HashMap<_, _>>();
+        for class_id in [&mover_class_id, &pawn_class_id] {
+            for (name, field) in &fields {
+                runtime.fields.insert(
+                    (class_id.clone(), name.to_ascii_lowercase()),
+                    Some(field.clone()),
+                );
+            }
+            for name in ["mainscale", "standingcount"] {
+                runtime
+                    .fields
+                    .insert((class_id.clone(), name.to_owned()), None);
+            }
+        }
+        // `Mover` and the pawn class declare a script `AttachTag` of their
+        // own; the native loop reads only the one `Actor` declares.
+        let script_attach_tag = runtime_actor_id(200);
+        runtime.fields.insert(
+            (actor_class_id, "attachtag".to_owned()),
+            Some(fields["AttachTag"].clone()),
+        );
+        for class_id in [&mover_class_id, &pawn_class_id] {
+            runtime.fields.insert(
+                (class_id.clone(), "attachtag".to_owned()),
+                Some(script_attach_tag.clone()),
+            );
+        }
+        for (class_id, event, export) in [
+            (&pawn_class_id, "BaseChange", 2),
+            (&mover_class_id, "Attach", 4),
+        ] {
+            let function = object_id(&package, export);
+            runtime
+                .scripts
+                .insert(function.clone(), log_event_script(export, event));
+            runtime.function_lookups.insert(
+                FunctionLookup::new(class_id.clone(), None, event, 0),
+                Some(function),
+            );
+        }
+        for (class_id, event) in [(&pawn_class_id, "Attach"), (&mover_class_id, "BaseChange")] {
+            runtime
+                .function_lookups
+                .insert(FunctionLookup::new(class_id.clone(), None, event, 0), None);
+        }
 
-    let actions = run(&mut runtime);
-    let base = match runtime.instances[&1].get(&fields["Base"]) {
-        Some(StoredValue::Object(base)) => base.clone(),
-        value => panic!("Base is {value:?}"),
-    };
-    fs::remove_dir_all(root).unwrap();
-    FindBaseOutcome { actions, base }
+        let level = runtime_actor_id(30);
+        let pawn = runtime_actor_id(31);
+        let blocker = runtime_actor_id(32);
+        let mover = runtime_actor_id(33);
+        let mut actors = vec![(0, &level, &pawn_class_id), (PAWN, &pawn, &pawn_class_id)];
+        if self.blocker.is_some() {
+            actors.push((BLOCKER, &blocker, &pawn_class_id));
+        }
+        if self.mover {
+            actors.push((MOVER, &mover, &mover_class_id));
+        }
+        for &(actor, object, class_id) in &actors {
+            runtime.actor_classes.insert(actor, class_id.clone());
+            runtime.object_actors.insert(object.clone(), actor);
+            runtime.actor_objects.insert(actor, object.clone());
+        }
+        runtime.next_actor = 4;
+        runtime.level_info = Some(0);
+        if self.mover {
+            let brush = runtime_actor_id(34);
+            runtime
+                .brush_collisions
+                .insert(brush, solid_box_collision());
+        } else {
+            runtime.collision = Some(solid_box_collision());
+        }
+        let instance = |location: [f32; 3], height: f32, collide_world: bool, physics: u8| {
+            [
+                (
+                    fields["Location"].clone(),
+                    StoredValue::Value(Value::Vector(location)),
+                ),
+                (
+                    fields["CollisionHeight"].clone(),
+                    StoredValue::Value(Value::Float(height)),
+                ),
+                (
+                    fields["CollisionRadius"].clone(),
+                    StoredValue::Value(Value::Float(5.0)),
+                ),
+                (fields["Base"].clone(), StoredValue::Object(None)),
+                (
+                    fields["Level"].clone(),
+                    StoredValue::Object(Some(level.clone())),
+                ),
+                (
+                    fields["bCollideWorld"].clone(),
+                    StoredValue::Value(Value::Bool(collide_world)),
+                ),
+                (
+                    fields["Physics"].clone(),
+                    StoredValue::Value(Value::Byte(physics)),
+                ),
+                (
+                    fields["AttachTag"].clone(),
+                    StoredValue::Name("None".to_owned()),
+                ),
+                (
+                    script_attach_tag.clone(),
+                    StoredValue::Name("Floor".to_owned()),
+                ),
+                (fields["Tag"].clone(), StoredValue::Name("Floor".to_owned())),
+                (
+                    fields["bStartup"].clone(),
+                    StoredValue::Value(Value::Bool(true)),
+                ),
+                (fields["Owner"].clone(), StoredValue::Object(None)),
+            ]
+            .into_iter()
+            .collect::<InstanceState>()
+        };
+        runtime
+            .instances
+            .insert(0, instance([0.0, 0.0, -1000.0], 5.0, false, 0));
+        let mut pawn_instance = instance([0.0, 0.0, self.z], 5.0, true, self.physics);
+        pawn_instance.insert(
+            fields["AttachTag"].clone(),
+            StoredValue::Name(self.attach_tag.to_owned()),
+        );
+        for name in ["bCollideActors", "bBlockActors"] {
+            pawn_instance.insert(fields[name].clone(), StoredValue::Value(Value::Bool(true)));
+        }
+        if self.blocker_owns_pawn {
+            pawn_instance.insert(
+                fields["Owner"].clone(),
+                StoredValue::Object(Some(blocker.clone())),
+            );
+        }
+        runtime.instances.insert(PAWN, pawn_instance);
+        if let Some(spec) = self.blocker {
+            let mut blocker_instance = instance(spec.location, spec.height, false, 0);
+            blocker_instance.insert(
+                fields["bCollideActors"].clone(),
+                StoredValue::Value(Value::Bool(true)),
+            );
+            blocker_instance.insert(
+                fields["bBlockActors"].clone(),
+                StoredValue::Value(Value::Bool(spec.block_actors)),
+            );
+            runtime.instances.insert(BLOCKER, blocker_instance);
+        }
+        if self.mover {
+            let mut mover_instance = instance([0.0; 3], 0.0, false, 0);
+            mover_instance.insert(
+                fields["bCollideActors"].clone(),
+                StoredValue::Value(Value::Bool(true)),
+            );
+            mover_instance.insert(
+                fields["Brush"].clone(),
+                StoredValue::Object(Some(runtime_actor_id(34))),
+            );
+            runtime.instances.insert(MOVER, mover_instance);
+        }
+
+        let actions = run(&mut runtime);
+        let base = match runtime.instances[&PAWN].get(&fields["Base"]) {
+            Some(StoredValue::Object(base)) => base.clone(),
+            value => panic!("Base is {value:?}"),
+        };
+        fs::remove_dir_all(root).unwrap();
+        FindBaseOutcome { actions, base }
+    }
 }
 
 #[test]

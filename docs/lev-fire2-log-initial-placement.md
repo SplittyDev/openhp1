@@ -544,8 +544,9 @@ forms the gravity-direction vector from `actor+0x2d0` plus the float 2.0 at
 `0x104770ec`. For this log that is 27 units. Its extent comes from
 `AActor::GetCylinderExtent` (`0x103028d3 -> 0x1037a900`). The explicit
 `CollideType==2` branch at `0x1037a957..0x1037a9b2` returns
-`(CollisionWidth, CollisionWidth, CollisionHeight)` when CollisionWidth is
-nonzero, hence `(115,115,89.891426)` here. A floor hit with `Hit.Time<1`
+`(CollisionRadius, CollisionWidth, CollisionHeight)`, with a zero
+CollisionWidth falling back to CollisionRadius, hence `(40,115,89.891426)`
+here. A floor hit with `Hit.Time<1`
 reaches the downward `ULevel::MoveActor` call at `0x103e9a86..0x103e9ad5` and
 may update Base at `0x103e9adb..0x103e9aed`. A miss instead follows
 `0x103e9a26 -> 0x103e9b27`; the lose-floor tail eventually emits the event at
