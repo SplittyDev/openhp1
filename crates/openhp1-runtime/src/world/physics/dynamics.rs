@@ -802,22 +802,25 @@ impl ScriptRuntime {
             actions,
         )?;
         let just_teleported = self.actor_bool(class, instance, "bJustTeleported")?;
-        if hit.fraction < 1.0
-            && hit.actor.is_none()
-            && !self.destroyed.contains(&actor)
-            && !just_teleported
-        {
-            let level = self.actor_object(class, instance, "Level")?;
-            let level = match level {
-                Some(level) => self
-                    .object_handle(level)
+        // `AActor::physProjectile` (HP1 `Engine.dll`, after its `MoveActor`
+        // call) sends `HitWall(Hit.Normal, Hit.Actor)` for every blocking hit,
+        // so a projectile stopped by an actor such as a mover hits that actor
+        // as its wall; a world hit names the level.
+        if hit.fraction < 1.0 && !self.destroyed.contains(&actor) && !just_teleported {
+            let wall = match hit.actor {
+                Some(other) => self.actor_objects.get(&other).cloned(),
+                None => self.actor_object(class, instance, "Level")?,
+            };
+            let wall = match wall {
+                Some(wall) => self
+                    .object_handle(wall)
                     .map_err(|error| error.to_string())?,
                 None => 0,
             };
             actions.push(ActorAction::DispatchEvent {
                 actor,
                 event: "HitWall",
-                arguments: vec![Value::Vector(hit.normal.to_array()), Value::Object(level)],
+                arguments: vec![Value::Vector(hit.normal.to_array()), Value::Object(wall)],
             });
         }
         if !self.actor_bool(class, instance, "bBounce")? && !just_teleported {

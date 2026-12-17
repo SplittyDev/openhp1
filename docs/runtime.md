@@ -738,11 +738,14 @@ the moving brush or placed actor against each overlap, and the player touch
 probe treats an overlap as a touch only when the player is not blocked by it.
 Shipped `GridMover`s keep the class defaults: `bCollideWorld` from
 `GridMover`, both block flags from `Mover`, and `bProjTarget` set in the map.
-Shipped spells inherit `Projectile.bCollideWorld`, and no `HPBase` script
-writes it. So a spell is blocked by a GridMover rather than passing through
-it. The shipped `Mover.IsRelevant` lets a `bProjTarget` mover accept only a
-projectile whose `IsRelevantToMover()` is true, which is spellFlipendo, and
-`GridMover.Bump` calls `IsRelevant` itself.
+HP1 spells inherit `Projectile.bCollideWorld`; in `HPBase.u` only
+`BaseCam.SetCollisionState` and `FireSeeds.pickupSeed` write that property. So
+a spell is blocked by a GridMover rather than passing through it, and
+`AActor::physProjectile` sends it `HitWall` with the mover as the wall. The
+shipped `Mover.IsRelevant` lets a `bProjTarget` mover accept only a projectile
+whose `IsRelevantToMover()` is true, and `GridMover.Bump` calls `IsRelevant`
+itself. The embedded `HPBase` source of `IsRelevantToMover` returns true only
+for `spellFlip`; that has not been checked against its bytecode.
 
 A real mover contact also evaluates the mover's virtual `IsRelevant` callback
 to decide whether to send `Bump`. This gate has no counterpart in
