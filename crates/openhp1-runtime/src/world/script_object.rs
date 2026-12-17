@@ -92,4 +92,17 @@ impl ScriptRuntime {
         self.instances.insert(slot, instance);
         self.object_handle(object)
     }
+
+    /// `LevelInfo.GetLocalURL`: `ALevelInfo::execGetLocalURL` (HP2 Engine.dll
+    /// 0x10415250) returns the level's `URL.String()`. The runtime keeps only
+    /// the URL's map, the loaded level's file name; travel options are not
+    /// kept.
+    pub(super) fn local_url(&self) -> String {
+        self.level_package
+            .as_deref()
+            .and_then(|path| Path::new(path).file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
 }

@@ -491,6 +491,12 @@ impl ScriptRuntime {
                 {
                     self.send_pre_client_travel(actor, instance, actions, depth)?;
                 }
+                if class.eq_ignore_ascii_case("LevelInfo")
+                    && function_name.eq_ignore_ascii_case("GetLocalURL")
+                    && arguments.is_empty()
+                {
+                    return Ok(Value::String(self.local_url()));
+                }
                 if let Some(value) = named_native(
                     &mut self.state_frames,
                     actor,
