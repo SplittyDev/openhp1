@@ -43,8 +43,16 @@ A second round measured the `profiling` build without a sampler attached
 (sampling itself adds frame spikes). Three runtime cuts took the frame
 from about 28.7 ms to 26.2 ms: `5b1fbd7` skips pawn `PointRegion` writes
 that change nothing, `5f04a27` bounds-tests sweep candidates before
-copying them, and `994abaa` caches default field values. Row-parallel
-water stepping was tried and measured within noise, so it was dropped.
+copying them, and `994abaa` caches default field values. `ab126b2`
+refreshes scene vertices in 4k chunks so rayon workers finish together,
+leaving the frame at about 24.9 ms (just over 40 fps). Row-parallel water
+stepping and a 32-byte CPU copy of the per-frame vertex fields were tried
+and measured no better, so both were dropped. About 8% of the main
+thread still waits on the slowest rayon worker in vertex refresh, posing
+and texture stepping.
+
+Close other game instances while measuring; a second running game skews
+frame times by several milliseconds.
 
 Loading a save rewrites that save slot during play. Profile from a copy
 in a spare slot so test runs never overwrite a player's save.
