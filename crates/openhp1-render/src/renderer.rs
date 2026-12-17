@@ -523,7 +523,7 @@ impl Renderer {
                 }
             })
             .collect();
-        apply_vertex_opacities(&mut vertices, scene);
+        apply_vertex_opacities(&mut vertices, scene, &mut DirtyVertexSpans::default());
         let bounds = scene_bounds(&vertices);
         let (material_bindings, surface_bindings) =
             material_bindings(scene, fallback_texture, settings.detail_textures);
@@ -1063,6 +1063,7 @@ impl Renderer {
         if mesh.positions.len() != self.vertices.len() {
             return false;
         }
+        let mut dirty = DirtyVertexSpans::default();
         for (index, vertex) in self.vertices.iter_mut().enumerate() {
             let material = mesh
                 .vertex_surfaces
@@ -1070,18 +1071,23 @@ impl Renderer {
                 .and_then(|surface| scene.surface_materials.get(*surface))
                 .copied()
                 .unwrap_or_default();
-            vertex.position = unreal_to_render(mesh.positions[index]).to_array();
-            vertex.vertex_color = pack_vertex_color(
+            let mut updated = *vertex;
+            updated.position = unreal_to_render(mesh.positions[index]).to_array();
+            updated.vertex_color = pack_vertex_color(
                 mesh.vertex_colors.get(index).copied().unwrap_or(Vec3::ONE),
                 material.opacity,
             );
-            vertex.normal =
+            updated.normal =
                 unreal_to_render(mesh.normals.get(index).copied().unwrap_or(Vec3::ZERO))
                     .normalize_or_zero()
                     .to_array();
-            vertex.environment_map = f32::from(material.environment_map);
+            updated.environment_map = f32::from(material.environment_map);
+            if bytemuck::bytes_of(&updated) != bytemuck::bytes_of(vertex) {
+                *vertex = updated;
+                dirty.mark(index);
+            }
         }
-        apply_vertex_opacities(&mut self.vertices, scene);
+        apply_vertex_opacities(&mut self.vertices, scene, &mut dirty);
         for mirror in &mut self.mirrors {
             let Some(plane) = mirror_plane(scene, &self.vertices, mirror.surface) else {
                 return false;
@@ -1102,7 +1108,16 @@ impl Renderer {
             };
             portal.bounds = bounds;
         }
-        queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&self.vertices));
+        // Only animated or recolored vertices change between frames; upload
+        // just those spans instead of the whole scene buffer.
+        for span in dirty.finish() {
+            let offset = (span.start * size_of::<Vertex>()) as wgpu::BufferAddress;
+            queue.write_buffer(
+                &self.vertex_buffer,
+                offset,
+                bytemuck::cast_slice(&self.vertices[span]),
+            );
+        }
         true
     }
 
@@ -2212,16 +2227,59 @@ fn display_gamma(brightness: f32) -> f32 {
 }
 
 /// Replaces the packed alpha of the scene's per-frame opacity ranges.
-fn apply_vertex_opacities(vertices: &mut [Vertex], scene: &RenderScene) {
+fn apply_vertex_opacities(
+    vertices: &mut [Vertex],
+    scene: &RenderScene,
+    dirty: &mut DirtyVertexSpans,
+) {
     for range in &scene.vertex_opacities {
         let alpha = pack_vertex_color(Vec3::ZERO, range.opacity)[3];
-        for vertex in vertices
-            .get_mut(range.vertices.clone())
-            .into_iter()
-            .flatten()
-        {
-            vertex.vertex_color[3] = alpha;
+        let Some(slice) = vertices.get_mut(range.vertices.clone()) else {
+            continue;
+        };
+        for (offset, vertex) in slice.iter_mut().enumerate() {
+            if vertex.vertex_color[3] != alpha {
+                vertex.vertex_color[3] = alpha;
+                dirty.mark(range.vertices.start + offset);
+            }
         }
+    }
+}
+
+/// Vertex index spans changed this frame. Spans closer than
+/// `DirtyVertexSpans::MERGE_GAP` vertices merge, trading a few unchanged
+/// vertices for fewer buffer writes.
+#[derive(Default)]
+struct DirtyVertexSpans {
+    spans: Vec<std::ops::Range<usize>>,
+}
+
+impl DirtyVertexSpans {
+    const MERGE_GAP: usize = 64;
+
+    fn mark(&mut self, index: usize) {
+        if let Some(last) = self.spans.last_mut()
+            && index >= last.start
+            && index <= last.end + Self::MERGE_GAP
+        {
+            last.end = last.end.max(index + 1);
+            return;
+        }
+        self.spans.push(index..index + 1);
+    }
+
+    fn finish(mut self) -> Vec<std::ops::Range<usize>> {
+        self.spans.sort_unstable_by_key(|span| span.start);
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(self.spans.len());
+        for span in self.spans {
+            match merged.last_mut() {
+                Some(last) if span.start <= last.end + Self::MERGE_GAP => {
+                    last.end = last.end.max(span.end);
+                }
+                _ => merged.push(span),
+            }
+        }
+        merged
     }
 }
 
@@ -2392,6 +2450,16 @@ mod tests {
     use openhp1_scene::TriangleMesh;
 
     use super::*;
+
+    #[test]
+    fn dirty_vertex_spans_merge_nearby_and_out_of_order_marks() {
+        let mut dirty = DirtyVertexSpans::default();
+        for index in [10, 11, 12, 50, 500, 30] {
+            dirty.mark(index);
+        }
+        assert_eq!(dirty.finish(), vec![10..51, 500..501]);
+        assert!(DirtyVertexSpans::default().finish().is_empty());
+    }
 
     #[test]
     fn shaders_are_valid_wgsl() {
