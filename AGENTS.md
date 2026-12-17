@@ -67,7 +67,12 @@ committed copies.
   configuration. `openhp1-launcher` and `openhp2-launcher` are thin binaries
   that call it with their `GameProfile` and start the sibling `openhp1-game`
   or `openhp2-game` executable. Launchers and games resolve the original game
-  root through `openhp1-package` and their game's settings INI.
+  root through `openhp1-package` and their game's settings INI. A launcher's
+  `LauncherStyle` chooses its look: HP1 keeps the fixed splash window, and
+  HP2 uses a retail-style main menu whose artwork the binary supplies. The
+  main menu starts the game with `--new-game` or `--save` for a save slot and
+  edits graphics settings through `openhp1-shell`'s `GraphicsSettings`, so
+  INI keys and validation stay in one place.
 - Each executable states which original game it runs with a
   `GameProfile` (HP1 or HP2) and passes the resulting `GameSettings`
   explicitly to package, runtime, and scene construction. Each game has its own

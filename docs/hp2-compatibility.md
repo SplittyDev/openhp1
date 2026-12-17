@@ -315,7 +315,13 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     `bE3DemoMode` off it lists levels from its `LevelList` defaults, and
     `ChangePageNamed("load")` names no page. `FEBook.SaveSelectedSlot` and
     `LoadSelectedSlot` are empty. Saving is automatic, to slot 0, and
-    `harry.stateDead` reloads it with `LoadGame 0`.
+    `harry.stateDead` reloads it with `LoadGame 0`. New and saved games
+    start from `openhp2-launcher`, which offers six slots (0 through 5) as
+    the retail launcher does and passes `--new-game` or `--save`. The
+    script's own `SaveGame 0` and `LoadGame 0` still name slot 0, so a game
+    started in another slot saves there on level changes but the script's
+    autosave and death reload use slot 0. How retail `Game.exe` maps its
+    launcher slot onto the script's slot 0 is not established.
     What shows the main menu when the original first boots `Startup.unr` is
     not established.
 - Enter skips cutscenes through HP2's own script (see the console notes in

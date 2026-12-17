@@ -19,7 +19,11 @@ The experimental OpenHP2 executables keep their settings separately, in
 `OpenHP2.ini` inside an `OpenHP2` folder (`openhp2` on Linux) at the same
 locations, overridden by `OPENHP2_SETTINGS_DIR`. Its sections use the
 `OpenHP2.` prefix instead of `OpenHP1.`, with the same keys. OpenHP2 does not
-look for the game files automatically; choose the folder in `openhp2-launcher`.
+look for the game files automatically; choose the folder under **Options** in
+`openhp2-launcher`. That page also edits the `[OpenHP2.Renderer]`,
+`[OpenHP2.Renderer.Classic]`, `[OpenHP2.Renderer.Modern]`, and
+`[WinDrv.WindowsClient]` values described below, and writes them when you
+select **OK**.
 
 Close OpenHP1 before editing the file. Your changes are read the next time the
 game starts. Section names, key names, and named values are not case-sensitive,

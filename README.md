@@ -144,6 +144,18 @@ Early, experimental work on Harry Potter and the Chamber of Secrets uses the
 same engine through `openhp2-launcher` and `openhp2-game`. HP2 is not playable
 yet; see [`docs/hp2-compatibility.md`](docs/hp2-compatibility.md).
 
+`openhp2-launcher` follows the layout of the retail Chamber of Secrets
+launcher. **New Game** and **Load Game** each open six save slots, shown as
+Slot 1 to 6 for `Saves/save0.usa` to `Saves/save5.usa`. New Game starts the
+game with `--new-game <slot>` and asks first when the slot already holds a
+save. Load Game starts it with `--save <slot>`. Both pass the configured
+folder with `--game-dir`. **Options** chooses the game folder and language and
+edits the graphics settings in `OpenHP2.ini`.
+
+```sh
+cargo build -p openhp2-game && cargo run -p openhp2-launcher
+```
+
 To build the release versions for all platforms, install [`cross`](https://github.com/cross-rs/cross), [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin), and LLVM, start Docker or Podman, then run:
 
 ```sh
