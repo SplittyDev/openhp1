@@ -81,6 +81,20 @@ struct CollisionActor {
 pub(super) struct CachedCollisionActor {
     actor: CollisionActor,
     fields: CollisionFields,
+    /// `collision_actor_world_bounds(&actor)`, refreshed by
+    /// `reindex_cached_collision_actor` after every change to `actor`.
+    world_bounds: Option<(Vec3, Vec3)>,
+}
+
+impl CachedCollisionActor {
+    fn new(actor: CollisionActor, fields: CollisionFields) -> Self {
+        let world_bounds = collision_actor_world_bounds(&actor);
+        Self {
+            actor,
+            fields,
+            world_bounds,
+        }
+    }
 }
 
 pub(super) struct ActorSweep {
@@ -1157,18 +1171,19 @@ impl ScriptRuntime {
         actor: usize,
         actor_class: &ResolvedObject,
         delta: [f32; 3],
-        instance: &InstanceState,
+        instance: &mut InstanceState,
     ) -> std::result::Result<MovementHit, String> {
-        let mut instance = instance.clone();
-        let current = self.collision_actor(actor, actor_class, &instance)?;
-        let collide_world = self.actor_bool(actor_class, &instance, "bCollideWorld")?;
+        let current = self.collision_actor(actor, actor_class, instance)?;
+        let collide_world = self.actor_bool(actor_class, instance, "bCollideWorld")?;
+        // A query evaluation never writes the instance: only real moves
+        // reach the mover push path that does.
         let mut evaluation = MovementEvaluation::Query;
         self.movement_hit(
             &current,
             Vec3::from_array(delta),
             collide_world,
             actor,
-            &mut instance,
+            instance,
             &mut evaluation,
         )
         .map(|(hit, _)| hit)
@@ -2135,13 +2150,14 @@ impl ScriptRuntime {
                 continue;
             }
             // Reject by bounds before copying the candidate, as most are far away.
-            let other = &self.collision_actors[actor].as_ref().unwrap().actor;
+            let cached = self.collision_actors[actor].as_ref().unwrap();
+            let other = &cached.actor;
             if (other.brush.is_some() && !collide_world)
                 || (other.brush.is_none() && !current.collide_actors)
             {
                 continue;
             }
-            let Some((other_location, other_extents)) = collision_actor_world_bounds(other) else {
+            let Some((other_location, other_extents)) = cached.world_bounds else {
                 continue;
             };
             if other_location.x + other_extents.x < query_minimum.x
@@ -2767,10 +2783,7 @@ impl ScriptRuntime {
                 self.instances.insert(actor, instance);
                 result?
             };
-            self.collision_actors[actor] = Some(CachedCollisionActor {
-                actor: collision_actor,
-                fields,
-            });
+            self.collision_actors[actor] = Some(CachedCollisionActor::new(collision_actor, fields));
         }
         self.collision_actors_by_min_x = self
             .collision_actors
@@ -2780,8 +2793,7 @@ impl ScriptRuntime {
                 cached
                     .as_ref()
                     .is_some_and(|cached| {
-                        cached.actor.collide_actors
-                            && collision_actor_world_bounds(&cached.actor).is_some()
+                        cached.actor.collide_actors && cached.world_bounds.is_some()
                     })
                     .then_some(actor)
             })
@@ -2808,10 +2820,10 @@ impl ScriptRuntime {
         if actor >= self.collision_actors.len() {
             self.collision_actors.resize_with(actor + 1, || None);
         }
-        self.collision_actors[actor] = Some(CachedCollisionActor {
-            actor: self.collision_actor_from_fields(actor, instance, &fields)?,
+        self.collision_actors[actor] = Some(CachedCollisionActor::new(
+            self.collision_actor_from_fields(actor, instance, &fields)?,
             fields,
-        });
+        ));
         self.reindex_cached_collision_actor(actor);
         Ok(())
     }
@@ -2841,15 +2853,15 @@ impl ScriptRuntime {
                 result?
             }
         };
-        self.collision_actors[actor] = Some(CachedCollisionActor {
-            actor: cached,
-            fields,
-        });
+        self.collision_actors[actor] = Some(CachedCollisionActor::new(cached, fields));
         self.reindex_cached_collision_actor(actor);
         Ok(())
     }
 
     pub(super) fn reindex_cached_collision_actor(&mut self, actor: usize) {
+        if let Some(Some(cached)) = self.collision_actors.get_mut(actor) {
+            cached.world_bounds = collision_actor_world_bounds(&cached.actor);
+        }
         if let Some(index) = self
             .collision_actors_by_min_x
             .iter()
@@ -2863,7 +2875,7 @@ impl ScriptRuntime {
         if !cached.actor.collide_actors {
             return;
         }
-        let Some((location, extents)) = collision_actor_world_bounds(&cached.actor) else {
+        let Some((location, extents)) = cached.world_bounds else {
             return;
         };
         let minimum = location.x - extents.x;

@@ -355,8 +355,7 @@ pub(super) fn sphere_collision_actor_overlap(
 }
 
 pub(super) fn collision_actor_min_x(actors: &[Option<CachedCollisionActor>], actor: usize) -> f32 {
-    let actor = &actors[actor].as_ref().unwrap().actor;
-    let (location, extents) = collision_actor_world_bounds(actor).unwrap();
+    let (location, extents) = actors[actor].as_ref().unwrap().world_bounds.unwrap();
     location.x - extents.x
 }
 
