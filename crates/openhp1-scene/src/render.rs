@@ -98,6 +98,8 @@ pub struct RenderLight {
     pub source_texture: Option<usize>,
     pub location: Vec3,
     pub direction: Vec3,
+    /// `LightType`; zero turns the light off.
+    pub light_type: u8,
     pub effect: u8,
     pub brightness: u8,
     pub hue: u8,
@@ -322,6 +324,20 @@ impl RenderScene {
         changed
     }
 
+    pub(crate) fn set_light_type(&mut self, actor_index: usize, light_type: u8) -> bool {
+        let mut changed = false;
+        for light in self
+            .realtime_lightmaps
+            .iter_mut()
+            .flat_map(|lightmap| &mut lightmap.lights)
+            .filter(|light| light.actor_index == actor_index)
+        {
+            changed |= light.light_type != light_type;
+            light.light_type = light_type;
+        }
+        changed
+    }
+
     pub(crate) fn set_light_location(&mut self, actor_index: usize, location: Vec3) -> bool {
         let location = unreal_to_render(location);
         let mut changed = false;
@@ -371,6 +387,7 @@ mod tests {
             source_texture: None,
             location: Vec3::ZERO,
             direction: Vec3::X,
+            light_type: 1,
             effect: 0,
             brightness: 64,
             hue: 0,

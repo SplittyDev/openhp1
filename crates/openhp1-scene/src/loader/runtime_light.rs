@@ -31,6 +31,44 @@ impl LoadedScene {
         self.actor_render
             .light_brightnesses
             .insert(light_export, light_brightness);
+        let lightmaps_changed = self.relight_lightmaps_using(light_export)?;
+        let actors_changed = vertex_lighting_changed && self.relight_actor_vertices()?;
+        Ok(realtime_changed || lightmaps_changed || actors_changed)
+    }
+
+    /// Projects a runtime `LightType` change. Zero turns the light off.
+    pub fn set_light_type(&mut self, actor_index: usize, light_type: u8) -> Result<bool> {
+        let actor = self
+            .actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?;
+        let state = &mut self.actor_states[actor_index].actor;
+        if state.light_type == light_type && state.light.light_type == light_type {
+            return Ok(false);
+        }
+        state.light_type = light_type;
+        state.light.light_type = light_type;
+        let realtime_changed = self.render.set_light_type(actor_index, light_type);
+        if actor.id.package != self.actor_render.map.summary().source.as_ref() {
+            return Ok(realtime_changed);
+        }
+        let light_export = actor.id.export_index;
+        let Some(light) = self.actor_render.lights.get_mut(&light_export) else {
+            return Ok(realtime_changed);
+        };
+        light.light_type = light_type;
+        let vertex_lighting_changed = self
+            .actor_render
+            .vertex_lighting
+            .set_light_type(light_export, light_type);
+        let lightmaps_changed = self.relight_lightmaps_using(light_export)?;
+        let actors_changed = vertex_lighting_changed && self.relight_actor_vertices()?;
+        Ok(realtime_changed || lightmaps_changed || actors_changed)
+    }
+
+    /// Rebuilds the world and mover light maps whose light list names
+    /// `light_export`.
+    fn relight_lightmaps_using(&mut self, light_export: usize) -> Result<bool> {
         let lightmaps = self.actor_render.model.relight_lightmaps(
             &self.actor_render.map,
             light_export,
@@ -88,8 +126,7 @@ impl LoadedScene {
             }
             lightmaps_changed = true;
         }
-        let actors_changed = vertex_lighting_changed && self.relight_actor_vertices()?;
-        Ok(realtime_changed || lightmaps_changed || actors_changed)
+        Ok(lightmaps_changed)
     }
 
     pub fn take_changed_lightmaps(&mut self) -> Vec<usize> {

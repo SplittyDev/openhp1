@@ -238,7 +238,14 @@ fn gpu_data(
                         1.0 - f32::from(light.cone) / 255.0,
                     ],
                     // `w` carries the inner-radius falloff scale.
-                    color: light.color().extend(light.inner_falloff_scale).to_array(),
+                    // A light whose `LightType` is off adds nothing.
+                    color: if light.light_type == 0 {
+                        glam::Vec3::ZERO
+                    } else {
+                        light.color()
+                    }
+                    .extend(light.inner_falloff_scale)
+                    .to_array(),
                     visibility: [
                         region.width as f32 / atlas_size[0] as f32,
                         region.height as f32 / atlas_size[1] as f32,
@@ -279,6 +286,7 @@ mod tests {
                     source_texture: None,
                     location: Vec3::new(1.0, 2.0, 3.0),
                     direction: -Vec3::Z,
+                    light_type: 1,
                     effect: 8,
                     brightness: 64,
                     hue: 10,

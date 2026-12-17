@@ -456,6 +456,9 @@ pub fn apply_runtime_actions_with(
             } => {
                 transformed |= scene.set_light_brightness(actor, light_brightness)?;
             }
+            ActorAction::SetLightType { actor, light_type } => {
+                transformed |= scene.set_light_type(actor, light_type)?;
+            }
             ActorAction::UnsupportedSceneProperty { actor, property } => {
                 // ParticleFX state is projected by sync_particle_emitters each frame.
                 if scene.actors[actor].draw_type == 8 {

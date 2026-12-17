@@ -548,6 +548,10 @@ fn apply_actions(
                 stats.visibility_changed +=
                     usize::from(scene.set_light_brightness(actor, light_brightness)?);
             }
+            ActorAction::SetLightType { actor, light_type } => {
+                stats.visibility += 1;
+                stats.visibility_changed += usize::from(scene.set_light_type(actor, light_type)?);
+            }
             ActorAction::UnsupportedSceneProperty { actor, property } => {
                 if scene.actors[actor].draw_type != 8 {
                     let diagnostic =

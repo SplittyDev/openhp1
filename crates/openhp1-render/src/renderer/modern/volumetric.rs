@@ -441,6 +441,7 @@ fn instances(
         .flat_map(|lightmap| &lightmap.lights)
         .filter(|light| {
             light.actor_index != usize::MAX
+                && light.light_type != 0
                 && (light.brightness != 0
                     || light.source_texture.is_some()
                     || corona_lights.contains_key(&light.actor_index))
@@ -547,6 +548,7 @@ fn volumetric_lights(scene: &RenderScene) -> impl Iterator<Item = &RenderLight> 
         .realtime_lightmaps
         .iter()
         .flat_map(|lightmap| &lightmap.lights)
+        .filter(|light| light.light_type != 0)
 }
 
 fn volumetric_light_keys(scene: &RenderScene) -> Vec<VolumetricLightKey> {
@@ -718,6 +720,7 @@ mod tests {
             source_texture: None,
             location: Vec3::new(1.0, 2.0, 3.0),
             direction: -Vec3::Z,
+            light_type: 1,
             effect: 0,
             brightness: 64,
             hue: 10,

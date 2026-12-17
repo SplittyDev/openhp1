@@ -647,6 +647,7 @@ mod tests {
             source_texture: None,
             location: Vec3::ZERO,
             direction: Vec3::NEG_Z,
+            light_type: 1,
             effect: 0,
             brightness: 64,
             hue: 0,

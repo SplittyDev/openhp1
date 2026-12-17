@@ -15,6 +15,7 @@ struct VertexLight {
     hue: u8,
     saturation: u8,
     radius: f32,
+    light_type: u8,
     effect: u8,
     dark: bool,
 }
@@ -88,7 +89,9 @@ impl Model {
                 continue;
             }
             let light = lookup.get(package, export_index)?;
-            if light.light_type == 0 || light.corona || light.special_lit {
+            // A light whose `LightType` is off stays listed so a runtime
+            // `LightType` change can turn it on.
+            if light.corona || light.special_lit {
                 continue;
             }
             lights.push(VertexLight {
@@ -98,6 +101,7 @@ impl Model {
                 hue: light.hue,
                 saturation: light.saturation,
                 radius: light.world_radius(),
+                light_type: light.light_type,
                 effect: light.effect,
                 dark: light.dark,
             });
@@ -227,6 +231,18 @@ impl VertexLighting {
         changed
     }
 
+    pub fn set_light_type(&mut self, export_index: usize, light_type: u8) -> bool {
+        let mut changed = false;
+        for light in &mut self.lights {
+            if light.export_index != export_index {
+                continue;
+            }
+            changed |= light.light_type != light_type;
+            light.light_type = light_type;
+        }
+        changed
+    }
+
     pub fn for_actor(
         &self,
         model: &Model,
@@ -250,6 +266,9 @@ impl VertexLighting {
             .iter()
             .copied()
             .filter(|light| {
+                if light.light_type == 0 {
+                    return false;
+                }
                 let mut offset = light.location - center;
                 if light.effect == 17 {
                     offset.z = 0.0;
@@ -434,6 +453,7 @@ mod tests {
             ambient: Vec3::splat(0.1),
             scale_glow: 1.0,
             lights: vec![VertexLight {
+                light_type: 1,
                 export_index: 7,
                 location: Vec3::new(5.0, 0.0, 0.0),
                 color: Vec3::splat(0.2),
@@ -461,6 +481,7 @@ mod tests {
             level_ambient: Vec3::ZERO,
             zone_ambient: Vec::new(),
             lights: vec![VertexLight {
+                light_type: 1,
                 export_index: 7,
                 location: Vec3::X,
                 color: hsb_to_rgb(0, 255, 64),

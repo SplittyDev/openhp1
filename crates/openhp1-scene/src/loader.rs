@@ -357,6 +357,7 @@ impl LoadedScene {
                         location: unreal_to_render(light.location),
                         direction: unreal_to_render(light_direction(light.rotation))
                             .normalize_or_zero(),
+                        light_type: light.light_type,
                         effect: light.effect,
                         brightness: light.brightness,
                         hue: light.hue,

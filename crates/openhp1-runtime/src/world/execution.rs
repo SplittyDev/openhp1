@@ -629,7 +629,6 @@ fn is_unsupported_scene_property(name: &str) -> bool {
         "LightPhase",
         "LightRadius",
         "LightSaturation",
-        "LightType",
         "LODBias",
         "MultiSkins",
         "Texture",
@@ -1521,6 +1520,28 @@ mod tests {
                 Some(ActorAction::SetLightBrightness {
                     actor: 7,
                     light_brightness: 64,
+                }),
+            ),
+        );
+    }
+
+    #[test]
+    fn effective_light_type_assignments_emit_typed_actions() {
+        assert!(!is_unsupported_scene_property("LightType"));
+        assert_eq!(
+            object::effective_assignment(
+                7,
+                "LightType",
+                Some(&StoredValue::Value(Value::Byte(4))),
+                None,
+                None,
+                &StoredValue::Value(Value::Byte(0)),
+            ),
+            (
+                true,
+                Some(ActorAction::SetLightType {
+                    actor: 7,
+                    light_type: 0,
                 }),
             ),
         );

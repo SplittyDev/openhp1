@@ -348,10 +348,17 @@ attached while the visible owning pawn supplies an attachment pose. UE1 draws
 that carried geometry from inside the pawn mesh path, so hiding, destroying, or
 removing the pawn mesh also removes its weapon attachment.
 
-Effective `LightBrightness` changes update movable actor vertex lighting and
-rebuild only BSP lightmaps whose serialized light list references that actor.
-The renderer uploads those changed atlas rectangles, including their filtering
-gutters, without rebuilding the atlas.
+Effective `LightBrightness` and `LightType` changes update movable actor vertex
+lighting and rebuild only BSP lightmaps whose serialized light list references
+that actor; `LightType` zero turns the light off. Modern keeps every authored
+light in its per-surface lists so a light that starts off can turn on. The
+renderer uploads those changed atlas rectangles, including their filtering
+gutters, without rebuilding the atlas. `HGame.ThunderLightning` uses this to
+flash: `BeginPlay` turns it off and `Timer` alternates `LightType` 4 and 0
+on its `flashTiming` schedule, which shows and hides the translucent
+`PF_SpecialLit` bolt surfaces it alone lights. The brightness animation of
+light types such as `LT_Flicker` is not yet modelled; a light that is on
+shines at its `LightBrightness`.
 
 Static `bMeshEnviroMap` uses camera-relative reflection coordinates with the
 native Actor → Region.Zone → LevelInfo texture fallback. `HPBase.spellEcto`

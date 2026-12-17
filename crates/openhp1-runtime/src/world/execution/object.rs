@@ -939,6 +939,14 @@ fn scene_property_action(
                 light_brightness: *light_brightness,
             }
         }
+        (name, StoredValue::Value(Value::Byte(light_type)))
+            if name.eq_ignore_ascii_case("LightType") =>
+        {
+            ActorAction::SetLightType {
+                actor,
+                light_type: *light_type,
+            }
+        }
         (name, StoredValue::Value(Value::Float(opacity)))
             if name.eq_ignore_ascii_case("Opacity") =>
         {

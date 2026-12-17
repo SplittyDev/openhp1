@@ -32,6 +32,7 @@ pub struct AuthoredLight {
     pub export_index: usize,
     pub location: Vec3,
     pub rotation: crate::Rotator,
+    pub light_type: u8,
     pub effect: u8,
     pub brightness: u8,
     pub hue: u8,
@@ -267,6 +268,7 @@ impl Model {
                     export_index,
                     location: light.location,
                     rotation: light.rotation,
+                    light_type: light.light_type,
                     effect: light.effect,
                     brightness: light.brightness,
                     hue: light.hue,
@@ -474,7 +476,7 @@ impl Model {
         dimensions: (usize, usize),
         brightnesses: &HashMap<usize, u8>,
         light_cache: &mut LightLookup<'_>,
-        include_zero_brightness: bool,
+        include_inactive: bool,
     ) -> Result<Vec<(usize, LightActor, Vec<f32>)>> {
         let (width, height) = dimensions;
         let lightmap = &self.light_maps[lightmap_index];
@@ -506,7 +508,9 @@ impl Model {
                 if let Some(&brightness) = brightnesses.get(&export_index) {
                     light.brightness = brightness;
                 }
-                if light.light_type != 0 && (include_zero_brightness || light.brightness != 0) {
+                // Authored lists keep every light so runtime `LightType` and
+                // `LightBrightness` changes can turn it on.
+                if include_inactive || (light.light_type != 0 && light.brightness != 0) {
                     result.push((
                         export_index,
                         light,

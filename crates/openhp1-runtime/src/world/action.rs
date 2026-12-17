@@ -683,6 +683,10 @@ pub enum ActorAction {
         actor: usize,
         light_brightness: u8,
     },
+    SetLightType {
+        actor: usize,
+        light_type: u8,
+    },
     SetOpacity {
         actor: usize,
         opacity: f32,
@@ -760,6 +764,7 @@ impl ActorAction {
             | Self::SetAnimationChannels { actor, .. }
             | Self::SetAmbientGlow { actor, .. }
             | Self::SetLightBrightness { actor, .. }
+            | Self::SetLightType { actor, .. }
             | Self::SetOpacity { actor, .. }
             | Self::SetWarpDestination { actor, .. }
             | Self::UnsupportedSceneProperty { actor, .. }
