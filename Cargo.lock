@@ -2034,6 +2034,7 @@ dependencies = [
  "openhp1-script",
  "openhp1-texture",
  "rayon",
+ "rustc-hash 2.1.5",
  "tracing",
 ]
 

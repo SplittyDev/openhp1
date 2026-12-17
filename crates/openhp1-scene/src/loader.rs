@@ -66,7 +66,7 @@ pub struct LoadedScene {
     animations: Vec<AnimatedActorMesh>,
     sprites: Vec<SpriteActor>,
     root_motions: Vec<(usize, Vec3)>,
-    hidden_actor_positions: HashMap<usize, Vec<Vec3>>,
+    hidden_actor_positions: rustc_hash::FxHashMap<usize, Vec<Vec3>>,
     /// HP2 `SavedPrePivotZ` of skeletal-mesh actors, already included in
     /// their displayed `pre_pivot`.
     saved_pre_pivot_z: HashMap<usize, f32>,
@@ -383,7 +383,7 @@ impl LoadedScene {
                     .collect(),
             })
             .collect();
-        let mut hidden_actor_positions = HashMap::new();
+        let mut hidden_actor_positions = rustc_hash::FxHashMap::default();
         for (actor_index, actor) in actors
             .iter()
             .enumerate()
@@ -1833,21 +1833,26 @@ impl LoadedScene {
     }
 
     pub fn runtime_weapon_poses(&self) -> Result<Vec<(usize, [f32; 3], [i32; 3])>> {
-        let mut poses = Vec::new();
-        for animation in &self.animations {
-            let Some(transform) = animation.weapon_rotation_frame()? else {
-                continue;
-            };
-            let Some(rotation) = ortho_rotation(transform) else {
-                continue;
-            };
-            poses.push((
-                animation.actor_index,
-                transform.w_axis.truncate().to_array(),
-                rotation,
-            ));
-        }
-        Ok(poses)
+        use rayon::prelude::*;
+        // Sampling each attachment pose reads only its own animation, so
+        // sample them in parallel; the poses keep the animations' order.
+        let frames = self
+            .animations
+            .par_iter()
+            .map(|animation| {
+                Ok(animation
+                    .weapon_rotation_frame()?
+                    .map(|transform| (animation.actor_index, transform)))
+            })
+            .collect::<openhp1_mesh::Result<Vec<_>>>()?;
+        Ok(frames
+            .into_iter()
+            .flatten()
+            .filter_map(|(actor, transform)| {
+                let rotation = ortho_rotation(transform)?;
+                Some((actor, transform.w_axis.truncate().to_array(), rotation))
+            })
+            .collect())
     }
 
     pub fn actor_visual_bounds(&self, actor: usize) -> Option<([f32; 3], [f32; 3])> {
