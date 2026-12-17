@@ -473,20 +473,24 @@ pub fn apply_runtime_actions_with(
                 transformed |= scene.set_light_type(actor, light_type)?;
             }
             ActorAction::UnsupportedSceneProperty { actor, property } => {
+                // A constructed script object has no scene actor to project.
+                let Some(target) = scene.actors.get_mut(actor) else {
+                    continue;
+                };
                 // ParticleFX state is projected by sync_particle_emitters each frame.
-                if scene.actors[actor].draw_type == 8 {
+                if target.draw_type == 8 {
                     continue;
                 }
                 let diagnostic =
                     format!("runtime property {property} is not projected into the scene");
-                if !scene.actors[actor].diagnostics.contains(&diagnostic) {
+                if !target.diagnostics.contains(&diagnostic) {
                     warn!(
                         actor,
-                        actor_name = scene.actors[actor].name,
+                        actor_name = target.name,
                         %diagnostic,
                         "render capability diagnostic"
                     );
-                    scene.actors[actor].diagnostics.push(diagnostic);
+                    target.diagnostics.push(diagnostic);
                 }
             }
             ActorAction::DestroyActor { actor } => {
@@ -497,9 +501,15 @@ pub fn apply_runtime_actions_with(
                 message,
                 tag,
             } => {
+                // Constructed script objects, such as HP2's console and its
+                // menus, log too but have no scene actor.
+                let actor_name = scene
+                    .actors
+                    .get(actor)
+                    .map_or("<script object>", |target| target.name.as_str());
                 info!(
                     actor,
-                    actor_name = scene.actors[actor].name,
+                    actor_name,
                     tag = tag.as_deref().unwrap_or(""),
                     message = %message,
                     "UnrealScript log"
@@ -508,14 +518,19 @@ pub fn apply_runtime_actions_with(
             ActorAction::DeferredCall { actor, message } => {
                 deferred += 1;
                 let diagnostic = format!("runtime deferred call: {message}");
-                if !scene.actors[actor].diagnostics.contains(&diagnostic) {
-                    warn!(
-                        actor,
-                        actor_name = scene.actors[actor].name,
-                        message,
-                        "deferred UnrealScript call"
-                    );
-                    scene.actors[actor].diagnostics.push(diagnostic);
+                match scene.actors.get_mut(actor) {
+                    Some(target) => {
+                        if !target.diagnostics.contains(&diagnostic) {
+                            warn!(
+                                actor,
+                                actor_name = target.name,
+                                message,
+                                "deferred UnrealScript call"
+                            );
+                            target.diagnostics.push(diagnostic);
+                        }
+                    }
+                    None => warn!(actor, message, "deferred UnrealScript call"),
                 }
             }
             ActorAction::DispatchEvent {
