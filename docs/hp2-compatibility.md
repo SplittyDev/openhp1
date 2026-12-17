@@ -335,11 +335,12 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
       `SaveGame 0` and `LoadGame 0` therefore name `Save0.usa` inside the
       chosen slot's folder.
 
-    OpenHP2 does not model this yet. `openhp2-launcher` offers slots 0
-    through 5 as `Saves/save<n>.usa` and passes `--new-game` or `--save`.
-    The script's `SaveGame 0` and `LoadGame 0` still write and read
-    `Saves/save0.usa`, so a game started in another slot loses its
-    autosaves and death reloads to slot 0.
+    OpenHP2 does the same. `openhp2-launcher` offers slots 1 through 6 and
+    starts the game with `--save-slot <n>` and `--new-game 0` or `--save 0`.
+    `--save-slot` makes `Saves/Slot<n>` the run's save folder, so the
+    script's `SaveGame 0` and `LoadGame 0` use `Saves/Slot<n>/save0.usa`.
+    The retail `Save0.bmp` thumbnail and the `Save%i%i.usa` files that
+    `UGameEngine::SaveGame` also formats are not written.
 
     What shows the main menu when the original first boots `Startup.unr` is
     not established.

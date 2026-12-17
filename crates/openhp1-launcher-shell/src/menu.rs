@@ -261,11 +261,11 @@ impl MenuApp {
         if let Some(slot) = page.confirm {
             let panel = canvas.rect(100.0, 410.0, 754.0, 360.0);
             panel_frame(ui.painter(), canvas, panel);
-            let summary = page.slots[slot as usize].summary(now);
+            let summary = page.slots[slot as usize - 1].summary(now);
             let galley = ui.painter().layout(
                 format!(
                     "Slot {} already holds a saved game ({summary}).\n\nStart a new game and replace it?",
-                    slot + 1
+                    slot
                 ),
                 canvas.font(24.0),
                 art::HELP_TEXT,
@@ -318,7 +318,7 @@ impl MenuApp {
                     _ => response,
                 };
                 if response.clicked() {
-                    let slot = slot as u32;
+                    let slot = slot as u32 + 1;
                     action = match page.start {
                         SlotStart::New if !state.is_empty() => {
                             page.confirm = Some(slot);

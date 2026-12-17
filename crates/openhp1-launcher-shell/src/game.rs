@@ -11,13 +11,15 @@ use anyhow::{Context, Result, bail};
 /// How the game starts in a save slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SlotStart {
-    /// `--new-game <slot>`: the frontend's new-game map, saved to the slot.
+    /// `--new-game 0`: the frontend's new-game map, saved in the slot.
     New,
-    /// `--save <slot>`: the game saved in the slot.
+    /// `--save 0`: the game saved in the slot.
     Load,
 }
 
-/// Arguments that start the game from `root` in save slot `slot`.
+/// Arguments that start the game from `root` in save slot `slot`. As the
+/// retail launcher passes `-SAVESLOT=<n>` and `-LOADGAME=0`, the slot selects
+/// the save folder and the game uses its save 0 there.
 pub(crate) fn slot_arguments(root: &Path, start: SlotStart, slot: u32) -> Vec<OsString> {
     let flag = match start {
         SlotStart::New => "--new-game",
@@ -26,8 +28,10 @@ pub(crate) fn slot_arguments(root: &Path, start: SlotStart, slot: u32) -> Vec<Os
     vec![
         OsString::from("--game-dir"),
         root.as_os_str().to_owned(),
-        OsString::from(flag),
+        OsString::from("--save-slot"),
         OsString::from(slot.to_string()),
+        OsString::from(flag),
+        OsString::from("0"),
     ]
 }
 
@@ -93,11 +97,27 @@ mod tests {
         let root = Path::new("/games/HP2");
         assert_eq!(
             slot_arguments(root, SlotStart::New, 3),
-            ["--game-dir", "/games/HP2", "--new-game", "3"].map(OsString::from)
+            [
+                "--game-dir",
+                "/games/HP2",
+                "--save-slot",
+                "3",
+                "--new-game",
+                "0"
+            ]
+            .map(OsString::from)
         );
         assert_eq!(
-            slot_arguments(root, SlotStart::Load, 0),
-            ["--game-dir", "/games/HP2", "--save", "0"].map(OsString::from)
+            slot_arguments(root, SlotStart::Load, 1),
+            [
+                "--game-dir",
+                "/games/HP2",
+                "--save-slot",
+                "1",
+                "--save",
+                "0"
+            ]
+            .map(OsString::from)
         );
     }
 }

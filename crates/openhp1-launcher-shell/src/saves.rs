@@ -1,4 +1,4 @@
-//! What the game's save slots hold, read from `Saves/save<slot>.usa`.
+//! What the game's save slots hold, read from `Saves/Slot<n>/save0.usa`.
 
 use std::{
     fs,
@@ -9,8 +9,9 @@ use std::{
 
 use openhp1_runtime::ScriptRuntime;
 
-/// Number of save slots a main-menu launcher offers, as the retail launcher
-/// does. They are slots 0 through 5.
+/// Number of save slots a main-menu launcher offers. The retail HP2 launcher
+/// offers slots 1 through 6, each a `Slot<n>` folder below the save path that
+/// holds the game's own `Save0.usa`.
 pub(crate) const SLOT_COUNT: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,13 +48,15 @@ impl Slot {
     }
 }
 
+/// The save the game keeps in slot `slot`: the engine's save 0 inside the
+/// slot's folder.
 pub(crate) fn save_path(saves: &Path, slot: u32) -> PathBuf {
-    saves.join(format!("save{slot}.usa"))
+    saves.join(format!("Slot{slot}")).join("save0.usa")
 }
 
-/// Reads slots 0 through `count - 1` from the `saves` folder.
+/// Reads slots 1 through `count` from the `saves` folder.
 pub(crate) fn scan_slots(saves: &Path, count: u32) -> Vec<Slot> {
-    (0..count)
+    (1..=count)
         .map(|slot| read_slot(&save_path(saves, slot)))
         .collect()
 }
@@ -107,8 +110,9 @@ mod tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        fs::create_dir_all(&saves).unwrap();
-        fs::write(save_path(&saves, 1), b"not a save").unwrap();
+        fs::create_dir_all(saves.join("Slot2")).unwrap();
+        fs::write(save_path(&saves, 2), b"not a save").unwrap();
+        assert_eq!(save_path(&saves, 2), saves.join("Slot2/save0.usa"));
         let slots = scan_slots(&saves, 3);
         fs::remove_dir_all(&saves).unwrap();
 

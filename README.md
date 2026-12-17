@@ -125,14 +125,17 @@ The game executables accept these startup options:
 - `--new-game <slot>` starts a new game on the game's first map and saves it
   to `Saves/save<slot>.usa` at once, replacing any save in that slot. Later
   level changes save to the same slot.
+- `--save-slot <n>` keeps this run's saves in `Saves/Slot<n>` instead of
+  `Saves`, as the retail HP2 launcher's `-SAVESLOT=<n>` does. Saves the game
+  itself makes, such as HP2's `SaveGame 0`, go there too.
 - `--level <map path>` starts in a specific map.
 - `--renderer=classic|modern`, `--tone-mapper=agx|reinhard|aces`,
   `--ambient-occlusion=off|ssao|xegtao`, and `--anti-aliasing=off|fxaa|smaa`
   override the renderer settings.
 
 ```sh
-cargo run -p openhp2-game --release -- --game-dir ~/Games/HP2 --new-game 0
-cargo run -p openhp2-game --release -- --game-dir ~/Games/HP2 --save 0
+cargo run -p openhp2-game --release -- --game-dir ~/Games/HP2 --save-slot 1 --new-game 0
+cargo run -p openhp2-game --release -- --game-dir ~/Games/HP2 --save-slot 1 --save 0
 ```
 
 Press the `` ` `` key to open the bottom developer console, enter commands, and
@@ -145,11 +148,12 @@ same engine through `openhp2-launcher` and `openhp2-game`. HP2 is not playable
 yet; see [`docs/hp2-compatibility.md`](docs/hp2-compatibility.md).
 
 `openhp2-launcher` follows the layout of the retail Chamber of Secrets
-launcher. **New Game** and **Load Game** each open six save slots, shown as
-Slot 1 to 6 for `Saves/save0.usa` to `Saves/save5.usa`. New Game starts the
-game with `--new-game <slot>` and asks first when the slot already holds a
-save. Load Game starts it with `--save <slot>`. Both pass the configured
-folder with `--game-dir`. **Options** chooses the game folder and language and
+launcher. **New Game** and **Load Game** each open six save slots, Slot 1 to
+6. As in retail, each slot is its own folder, `Saves/Slot<n>`, holding the
+game's save 0. New Game starts the game with `--save-slot <n> --new-game 0`
+and asks first when the slot already holds a save. Load Game starts it with
+`--save-slot <n> --save 0`. Both pass the configured folder with
+`--game-dir`. **Options** chooses the game folder and language and
 edits the graphics settings in `OpenHP2.ini`.
 
 ```sh

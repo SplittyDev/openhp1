@@ -70,7 +70,8 @@ committed copies.
   root through `openhp1-package` and their game's settings INI. A launcher's
   `LauncherStyle` chooses its look: HP1 keeps the fixed splash window, and
   HP2 uses a retail-style main menu whose artwork the binary supplies. The
-  main menu starts the game with `--new-game` or `--save` for a save slot and
+  main menu starts the game in a save-slot folder (`--save-slot`) with
+  `--new-game 0` or `--save 0`, as retail HP2 does, and
   edits graphics settings through `openhp1-shell`'s `GraphicsSettings`, so
   INI keys and validation stay in one place.
 - Each executable states which original game it runs with a
