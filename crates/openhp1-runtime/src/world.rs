@@ -276,6 +276,10 @@ pub struct ScriptRuntime {
     /// Reused lowercase key for `fields` lookups, so cache hits allocate
     /// nothing.
     field_key_scratch: String,
+    /// Exact-spelling front cache for `find_property`, keyed by the class
+    /// package's address, export, and the name's address and length. Hits
+    /// are confirmed against the stored package path and name.
+    field_lookups: HashMap<(usize, usize, usize, usize), FieldLookup>,
     resolved_references: HashMap<(Arc<str>, i32), Option<ObjectId>>,
     /// Loaded packages by `ObjectId` source path, so resolving an object
     /// skips the package store's file-stem lookup.
@@ -396,6 +400,12 @@ impl std::hash::Hash for ObjectId {
         state.write(&bytes[bytes.len().saturating_sub(24)..]);
         state.write_usize(self.export_index);
     }
+}
+
+struct FieldLookup {
+    package: Arc<str>,
+    name: Box<str>,
+    field: Option<ObjectId>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

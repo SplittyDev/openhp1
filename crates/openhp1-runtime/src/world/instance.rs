@@ -1063,6 +1063,36 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         name: &str,
+        depth: usize,
+    ) -> DispatchResult<Option<ObjectId>> {
+        let fast_key = (
+            Arc::as_ptr(&class.package) as *const () as usize,
+            class.export_index,
+            name.as_ptr() as usize,
+            name.len(),
+        );
+        if let Some(lookup) = self.field_lookups.get(&fast_key)
+            && Arc::ptr_eq(&lookup.package, &class.package.summary().source)
+            && *lookup.name == *name
+        {
+            return Ok(lookup.field.clone());
+        }
+        let field = self.find_property_uncached(class, name, depth)?;
+        self.field_lookups.insert(
+            fast_key,
+            FieldLookup {
+                package: Arc::clone(&class.package.summary().source),
+                name: name.into(),
+                field: field.clone(),
+            },
+        );
+        Ok(field)
+    }
+
+    fn find_property_uncached(
+        &mut self,
+        class: &ResolvedObject,
+        name: &str,
         mut depth: usize,
     ) -> DispatchResult<Option<ObjectId>> {
         let mut lowered = std::mem::take(&mut self.field_key_scratch);

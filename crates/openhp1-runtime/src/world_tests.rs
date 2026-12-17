@@ -11157,6 +11157,7 @@ fn latent_movement_matches_retail_acceleration_direction_and_cleanup() {
     runtime
         .fields
         .remove(&(class_id.clone(), "acceleration".to_owned()));
+    runtime.field_lookups.clear();
     runtime.instances.get_mut(&receiver).unwrap().insert(
         acceleration.clone(),
         StoredValue::Value(Value::Vector([9.0, 8.0, 7.0])),
