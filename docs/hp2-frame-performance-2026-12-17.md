@@ -119,6 +119,43 @@ dependencies and `find_property` (3% each), and allocation (5%).
 Further gains need structural changes, such as slot-indexed actor
 properties instead of hash maps, or skipping skinning for culled actors.
 
+## Pose, binding and sweep round
+
+Measured the same way, back to back over 12 samples each.
+
+- `03803ef` samples weapon attachment poses with rayon, keeping the
+  animations' order. `runtime_weapon_poses` re-sampled every
+  attachment-capable skeletal pose serially on the main thread each
+  frame. It also keeps hidden actor positions in an Fx map. Animation
+  stage: 1.70 to 1.28 ms.
+- `436147b` reuses the material bindings while the surface materials,
+  texture count and detail setting are unchanged, instead of sorting
+  every surface's binding into a tree map each frame. Vertex update
+  stage: 3.1 to about 2.8 ms.
+- `ace2626` starts `actor_sweeps` past indexed actors that end left of
+  the query. An upper bound on the widest indexed actor proves they
+  would fail the x test. This skips about 70% of the candidates
+  visited before. A run comparing every skipped actor with the x test
+  found no difference. Script tick: 8.52 to 8.38 ms.
+- `12d19a3` skips building the disabled-event key when no event is
+  disabled.
+
+Tried and dropped:
+
+- Building the dynamic vertex upload with rayon. With one job per
+  dirty span it made the stage five times slower. Limited to long
+  spans, it was still slower than the serial copy.
+- Caching each actor's `PointRegion` by location: no measurable change.
+
+Stage medians after this round: script tick 8.4 ms, animation 1.3 ms,
+vertex update 2.7 ms. These runs again had an occluded window, so
+render encoding and submit were not measured.
+
+The vertex refresh still converts and compares all 470k scene vertices
+each frame, because material and opacity changes can reach static
+vertices. Skipping unchanged ones would need the scene to report which
+vertex ranges changed.
+
 ## Remaining profile before the culling round
 
 Shares of the main thread in the dev build before the culling and tick
