@@ -73,6 +73,100 @@ struct Vertex {
     attachment_flags: [u32; 2],
 }
 
+/// The fields of [`Vertex`] that only change when the scene is rebuilt, in
+/// GPU buffer slot 0.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct StaticVertex {
+    texture_coordinates: [f32; 2],
+    texture_pan_speeds: [f32; 4],
+    lightmap_coordinates: [f32; 2],
+    has_lightmap: f32,
+    lighting_coordinates: [f32; 2],
+    lighting_index: u32,
+    uv_effect_scale: [f32; 2],
+    node_plane_normal: [f32; 3],
+    macro_texture_coordinates: [f32; 2],
+    detail_texture_coordinates: [f32; 2],
+    attachment_flags: [u32; 2],
+}
+
+/// The fields of [`Vertex`] that animation, lighting and opacity update each
+/// frame, in GPU buffer slot 1, so per-frame uploads stay small.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DynamicVertex {
+    position: [f32; 3],
+    vertex_color: [u8; 4],
+    normal: [f32; 3],
+    environment_map: f32,
+}
+
+impl Vertex {
+    fn static_part(&self) -> StaticVertex {
+        StaticVertex {
+            texture_coordinates: self.texture_coordinates,
+            texture_pan_speeds: self.texture_pan_speeds,
+            lightmap_coordinates: self.lightmap_coordinates,
+            has_lightmap: self.has_lightmap,
+            lighting_coordinates: self.lighting_coordinates,
+            lighting_index: self.lighting_index,
+            uv_effect_scale: self.uv_effect_scale,
+            node_plane_normal: self.node_plane_normal,
+            macro_texture_coordinates: self.macro_texture_coordinates,
+            detail_texture_coordinates: self.detail_texture_coordinates,
+            attachment_flags: self.attachment_flags,
+        }
+    }
+
+    fn dynamic_part(&self) -> DynamicVertex {
+        DynamicVertex {
+            position: self.position,
+            vertex_color: self.vertex_color,
+            normal: self.normal,
+            environment_map: self.environment_map,
+        }
+    }
+}
+
+const STATIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array![
+    1 => Float32x2,
+    2 => Float32x4,
+    3 => Float32x2,
+    4 => Float32,
+    8 => Float32x2,
+    9 => Uint32,
+    10 => Float32x2,
+    11 => Float32x3,
+    12 => Float32x2,
+    13 => Float32x2,
+    14 => Uint32x2
+];
+
+const DYNAMIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+    0 => Float32x3,
+    5 => Unorm8x4,
+    6 => Float32x3,
+    7 => Float32
+];
+
+/// The scene shader's vertex buffers: static fields in slot 0 and per-frame
+/// fields in slot 1. Shader locations match the single-buffer layout.
+fn scene_vertex_layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
+    [
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<StaticVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &STATIC_VERTEX_ATTRIBUTES,
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<DynamicVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &DYNAMIC_VERTEX_ATTRIBUTES,
+        },
+    ]
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct CameraUniform {
@@ -153,6 +247,8 @@ pub struct Renderer {
     material_bindings: Vec<MaterialBinding>,
     vertices: Vec<Vertex>,
     vertex_buffer: wgpu::Buffer,
+    dynamic_vertex_buffer: wgpu::Buffer,
+    dynamic_upload: Vec<DynamicVertex>,
     mirrors: Vec<Mirror>,
     warp_portals: Vec<WarpPortal>,
     nested_warp_targets: Vec<SampledTarget>,
@@ -573,11 +669,26 @@ impl Renderer {
             .collect::<Vec<_>>();
         let submission_index_count = scene.mesh.indices.len();
         let submission = SubmissionGeometry::new(scene, surface_bindings.clone());
+        let static_vertices = vertices
+            .par_iter()
+            .map(Vertex::static_part)
+            .collect::<Vec<_>>();
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("OpenHP1 BSP vertices"),
-            contents: bytemuck::cast_slice(&vertices),
+            label: Some("OpenHP1 static scene vertices"),
+            contents: bytemuck::cast_slice(&static_vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        drop(static_vertices);
+        let dynamic_vertices = vertices
+            .par_iter()
+            .map(Vertex::dynamic_part)
+            .collect::<Vec<_>>();
+        let dynamic_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("OpenHP1 dynamic scene vertices"),
+            contents: bytemuck::cast_slice(&dynamic_vertices),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
+        drop(dynamic_vertices);
         let blended_index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("OpenHP1 blended BSP indices"),
             size: (submission_index_count * size_of::<u32>()).max(size_of::<u32>()) as u64,
@@ -1086,6 +1197,8 @@ impl Renderer {
             material_bindings,
             vertices,
             vertex_buffer,
+            dynamic_vertex_buffer,
+            dynamic_upload: Vec::new(),
             mirrors,
             warp_portals,
             nested_warp_targets,
@@ -1151,12 +1264,17 @@ impl Renderer {
         }
         // Only animated or recolored vertices change between frames; upload
         // just those spans instead of the whole scene buffer.
+        // Only the per-frame fields can change here, so only the dynamic
+        // buffer is written.
         for span in dirty.finish() {
-            let offset = (span.start * size_of::<Vertex>()) as wgpu::BufferAddress;
+            let offset = (span.start * size_of::<DynamicVertex>()) as wgpu::BufferAddress;
+            self.dynamic_upload.clear();
+            self.dynamic_upload
+                .extend(self.vertices[span].iter().map(Vertex::dynamic_part));
             queue.write_buffer(
-                &self.vertex_buffer,
+                &self.dynamic_vertex_buffer,
                 offset,
-                bytemuck::cast_slice(&self.vertices[span]),
+                bytemuck::cast_slice(&self.dynamic_upload),
             );
         }
         true
@@ -2072,6 +2190,7 @@ impl Renderer {
         }
         if !plan.commands.is_empty() {
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            pass.set_vertex_buffer(1, self.dynamic_vertex_buffer.slice(..));
             pass.set_index_buffer(submission_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         }
         for command in &plan.commands {
@@ -2623,6 +2742,31 @@ mod tests {
     use openhp1_scene::TriangleMesh;
 
     use super::*;
+
+    #[test]
+    fn split_vertex_layouts_cover_every_shader_location_once() {
+        let layouts = scene_vertex_layouts();
+        let mut locations = layouts
+            .iter()
+            .flat_map(|layout| {
+                layout
+                    .attributes
+                    .iter()
+                    .map(|attribute| attribute.shader_location)
+            })
+            .collect::<Vec<_>>();
+        locations.sort_unstable();
+        assert_eq!(locations, (0..15).collect::<Vec<_>>());
+        for layout in &layouts {
+            let end = layout
+                .attributes
+                .iter()
+                .map(|attribute| attribute.offset + attribute.format.size())
+                .max()
+                .unwrap();
+            assert_eq!(end, layout.array_stride);
+        }
+    }
 
     #[test]
     fn dirty_vertex_spans_merge_nearby_and_out_of_order_marks() {

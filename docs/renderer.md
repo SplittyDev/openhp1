@@ -55,7 +55,10 @@ on world BSP geometry.
    plane, then projects that target over the mirror polygons.
    Each frame the renderer rebuilds the scene's per-frame vertex fields in
    parallel `rayon` chunks, compares them with the uploaded copy, and writes
-   only the changed spans to the GPU vertex buffer. `openhp1-scene` poses
+   only the changed spans to the GPU. Scene vertices live in two buffers:
+   slot 0 holds fields fixed until a rebuild, and slot 1 holds the 32-byte
+   per-frame fields (position, color, normal, environment-map flag), so only
+   slot 1 is uploaded. Shader locations are the same as a single buffer. `openhp1-scene` poses
    animated actors in parallel and writes their vertices back in animation
    order, so results match a sequential pass.
    Destroyed or rebuilt runtime actors and particle systems return their

@@ -1,8 +1,6 @@
-use std::mem::size_of;
-
 use crate::{SurfaceMaterial, SurfaceMode, TextureImage};
 
-use super::{DEPTH_FORMAT, Vertex};
+use super::{DEPTH_FORMAT, scene_vertex_layouts};
 
 pub(super) const SMOOTH_SAMPLER_INDEX: usize = 0;
 
@@ -37,27 +35,7 @@ pub(super) fn create_pipeline(
             module: shader,
             entry_point: Some("vertex_main"),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3,
-                    1 => Float32x2,
-                    2 => Float32x4,
-                    3 => Float32x2,
-                    4 => Float32,
-                    5 => Unorm8x4,
-                    6 => Float32x3,
-                    7 => Float32,
-                    8 => Float32x2,
-                    9 => Uint32,
-                    10 => Float32x2,
-                    11 => Float32x3,
-                    12 => Float32x2,
-                    13 => Float32x2,
-                    14 => Uint32x2
-                ],
-            }],
+            buffers: &scene_vertex_layouts(),
         },
         primitive: wgpu::PrimitiveState {
             // The Unreal-to-render axis conversion changes handedness, so UE
@@ -111,27 +89,7 @@ pub(super) fn create_attachment_pipeline(
             module: shader,
             entry_point: Some("vertex_main"),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3,
-                    1 => Float32x2,
-                    2 => Float32x4,
-                    3 => Float32x2,
-                    4 => Float32,
-                    5 => Unorm8x4,
-                    6 => Float32x3,
-                    7 => Float32,
-                    8 => Float32x2,
-                    9 => Uint32,
-                    10 => Float32x2,
-                    11 => Float32x3,
-                    12 => Float32x2,
-                    13 => Float32x2,
-                    14 => Uint32x2
-                ],
-            }],
+            buffers: &scene_vertex_layouts(),
         },
         primitive: attachment_primitive(two_sided, reflected),
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -194,27 +152,7 @@ pub(super) fn create_screen_pipeline(
             module: shader,
             entry_point: Some("vertex_main"),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3,
-                    1 => Float32x2,
-                    2 => Float32x4,
-                    3 => Float32x2,
-                    4 => Float32,
-                    5 => Unorm8x4,
-                    6 => Float32x3,
-                    7 => Float32,
-                    8 => Float32x2,
-                    9 => Uint32,
-                    10 => Float32x2,
-                    11 => Float32x3,
-                    12 => Float32x2,
-                    13 => Float32x2,
-                    14 => Uint32x2
-                ],
-            }],
+            buffers: &scene_vertex_layouts(),
         },
         primitive: wgpu::PrimitiveState {
             front_face: wgpu::FrontFace::Cw,
