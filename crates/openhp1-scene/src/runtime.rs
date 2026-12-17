@@ -434,6 +434,9 @@ pub fn apply_runtime_actions_with(
             ActorAction::SetSkin { actor, skin } => {
                 transformed |= scene.set_actor_skin(actor, skin)?;
             }
+            ActorAction::SetMultiSkins { actor, multi_skins } => {
+                transformed |= scene.set_actor_multi_skins(actor, multi_skins)?;
+            }
             ActorAction::SetTexture { actor, texture } => {
                 transformed |= scene.set_actor_texture(actor, texture)?;
             }

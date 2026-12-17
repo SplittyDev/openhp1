@@ -655,6 +655,12 @@ pub enum ActorAction {
         actor: usize,
         skin: Option<RuntimeObject>,
     },
+    /// `Actor.MultiSkins` changed; a mesh's material slot draws its
+    /// `MultiSkins` entry ahead of `Skin` and the mesh's own texture.
+    SetMultiSkins {
+        actor: usize,
+        multi_skins: Vec<Option<RuntimeObject>>,
+    },
     /// `Actor.Texture` changed; sprites draw the actor's current texture.
     SetTexture {
         actor: usize,
@@ -758,6 +764,7 @@ impl ActorAction {
             | Self::SetStyle { actor, .. }
             | Self::SetScaleGlow { actor, .. }
             | Self::SetSkin { actor, .. }
+            | Self::SetMultiSkins { actor, .. }
             | Self::SetTexture { actor, .. }
             | Self::SetSkelAnim { actor, .. }
             | Self::ClearAnimation { actor }

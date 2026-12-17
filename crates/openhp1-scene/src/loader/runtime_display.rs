@@ -332,6 +332,37 @@ impl LoadedScene {
         Ok(self.rebuild_current_actor_render(actor_index)? || corona_changed)
     }
 
+    /// Applies a runtime `Actor.MultiSkins` change. Mesh material slots draw
+    /// their `MultiSkins` entry first, as they do for map-placed actors.
+    pub fn set_actor_multi_skins(
+        &mut self,
+        actor_index: usize,
+        multi_skins: Vec<Option<RuntimeObject>>,
+    ) -> Result<bool> {
+        self.actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?;
+        let multi_skins = multi_skins
+            .iter()
+            .map(|skin| {
+                skin.as_ref()
+                    .map(|skin| self.resolve_runtime_object(skin))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let ids = |skins: &[Option<SceneObject>]| {
+            skins
+                .iter()
+                .map(|skin| skin.as_ref().map(SceneObject::id))
+                .collect::<Vec<_>>()
+        };
+        if ids(&self.actor_states[actor_index].actor.multi_skins) == ids(&multi_skins) {
+            return Ok(false);
+        }
+        self.actor_states[actor_index].actor.multi_skins = multi_skins;
+        self.rebuild_current_actor_render(actor_index)
+    }
+
     /// Applies a runtime `Actor.Texture` change. Sprites draw the actor's
     /// current `Texture`, which is also a mesh's environment map.
     pub fn set_actor_texture(

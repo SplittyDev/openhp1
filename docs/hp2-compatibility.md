@@ -268,8 +268,7 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
   report no runtime errors; `Adv12Chamber.unr` does not load because its
   world model fails to decode. No input, menus, or longer play has been
   tested. The diagnostics that remain across all maps, most common first:
-  - `MultiSkins`, `Fatness`, and `DrawType` 5 are not projected into the
-    scene.
+  - `Fatness` and `DrawType` 5 are not projected into the scene.
   - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
     `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
     `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay

@@ -448,8 +448,13 @@ the caller's identity.
 Runtime assignments to `bHidden` and `DrawType` both update scene visibility.
 Runtime assignments are compared with the previous effective value before
 scene work or capability reporting, including inherited and typed zero
-defaults. Effective `DrawType`, `Mesh`, `Style`, `Skin`, `Texture`, and
-`SkelAnim` changes reuse the ordinary actor assembly path. `Texture` is what a
+defaults. Effective `DrawType`, `Mesh`, `Style`, `Skin`, `MultiSkins`,
+`Texture`, and `SkelAnim` changes reuse the ordinary actor assembly path. A
+mesh material slot draws its `MultiSkins` entry ahead of `Skin` and the mesh's
+own texture, as for map-placed actors. HP2's spell lessons depend on this:
+`SpellLessonInterpolationPoint.SetArrowTexture` assigns `MultiSkins[0]` the
+idle, hit, or miss arrow it loaded from `SpellShapes` in `PostBeginPlay`, so
+without it the lesson shows only the arrow mesh's default skin. `Texture` is what a
 sprite draws, so HP2's `SpellCursor` can show its `GestureSprite`: the sprite
 spawns hidden without a texture, and `TurnOnSpellGestureFX` assigns the
 spell's gesture texture when the cursor locks on. Replacement geometry is
@@ -480,7 +485,7 @@ Static `bMeshEnviroMap` uses camera-relative reflection coordinates with the
 native Actor → Region.Zone → LevelInfo texture fallback. `HPBase.spellEcto`
 authors the actor-texture branch but was cut; a full-package import scan finds
 no shipped user, and no class or map authors either fallback value. Effective
-but unsupported `Texture`, `MultiSkins`, `bUnlit`, or dynamic
+but unsupported `Texture`, `bUnlit`, or dynamic
 `bMeshEnviroMap` assignments remain deduplicated diagnostics. `ParticleFX` is
 excluded because its live instance state is synchronized separately each
 frame.

@@ -918,6 +918,18 @@ fn scene_property_action(
                 skin: runtime_object_value(skin),
             }
         }
+        (name, StoredValue::Array(multi_skins)) if name.eq_ignore_ascii_case("MultiSkins") => {
+            ActorAction::SetMultiSkins {
+                actor,
+                multi_skins: multi_skins
+                    .iter()
+                    .map(|skin| match skin {
+                        StoredValue::Object(skin) => runtime_object_value(skin),
+                        _ => None,
+                    })
+                    .collect(),
+            }
+        }
         (name, StoredValue::Object(texture)) if name.eq_ignore_ascii_case("Texture") => {
             ActorAction::SetTexture {
                 actor,
@@ -983,6 +995,34 @@ fn scene_property_action(
 #[cfg(test)]
 mod tests {
     use super::{ActorAction, StoredValue, Value, scene_projection_actions, scene_property_action};
+
+    #[test]
+    fn multi_skins_assignment_projects_every_slot_to_the_scene() {
+        let skin = super::ObjectId {
+            package: std::sync::Arc::from("SpellShapes"),
+            export_index: 4,
+        };
+        assert_eq!(
+            scene_property_action(
+                7,
+                "MultiSkins",
+                &StoredValue::Array(vec![
+                    StoredValue::Object(Some(skin)),
+                    StoredValue::Object(None),
+                ]),
+            ),
+            Some(ActorAction::SetMultiSkins {
+                actor: 7,
+                multi_skins: vec![
+                    Some(super::RuntimeObject {
+                        package: std::sync::Arc::from("SpellShapes"),
+                        export_index: 4,
+                    }),
+                    None,
+                ],
+            })
+        );
+    }
 
     #[test]
     fn collision_height_assignment_projects_to_the_scene() {

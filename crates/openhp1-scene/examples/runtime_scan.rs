@@ -505,6 +505,11 @@ fn apply_actions(
                 stats.visibility += 1;
                 stats.visibility_changed += usize::from(scene.set_actor_skin(actor, skin)?);
             }
+            ActorAction::SetMultiSkins { actor, multi_skins } => {
+                stats.visibility += 1;
+                stats.visibility_changed +=
+                    usize::from(scene.set_actor_multi_skins(actor, multi_skins)?);
+            }
             ActorAction::SetTexture { actor, texture } => {
                 stats.visibility += 1;
                 stats.visibility_changed += usize::from(scene.set_actor_texture(actor, texture)?);
