@@ -1325,7 +1325,15 @@ animation's notify, so a loaded game would cancel every cast.
 Each registered channel is mirrored to the scene as `SetAnimationChannels`
 with its actor and root bone index, after creation and after a restored save;
 animation requests addressed to a channel actor drive that channel's clock on
-the owner's mesh, and destroying the channel actor removes it.
+the owner's mesh, and destroying the channel actor removes it. The channel
+array is actor state that changing the owner's display (draw type, mesh,
+physics and other properties that rebuild its rendered mesh) leaves alone, so
+the scene carries each channel, its clock, and its sequence (by name) across
+such a rebuild. Dropping them there left HP2 Harry's `cHarryAnimChannel`
+without effect: the `CastAim` and cast poses never raised his arm, and the
+spell, which `baseWand.ProjectileFire2` spawns at
+`WeaponLoc + (vect(0,0,20) >> WeaponRot)`, started from the idle wand by his
+legs.
 `CreateAnimChannel`'s optional `bTransient` (HP1 and HP2) and
 `bNotReplaceable` (HP2 only) become channel flag bits 8 and 9 (HP2
 `Engine.dll` `0x104160da..0x10416117`). `PlayAnim`, `LoopAnim`, and

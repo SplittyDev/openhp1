@@ -7263,6 +7263,63 @@ mod tests {
     }
 
     #[test]
+    fn display_rebuild_keeps_the_owner_animation_channels() {
+        let mut scene = particle_test_scene();
+        let mesh = Arc::new(synthetic_mesh_package("All"));
+        let mesh_object = super::SceneObject {
+            package: mesh,
+            export_index: 0,
+        };
+        scene.actor_states[0].actor.draw_type = 2;
+        scene.actor_states[0].actor.mesh = Some(mesh_object.clone());
+        scene.actors[0].draw_type = 2;
+        scene.actors[0].mesh = Some(mesh_object.id());
+        let state = scene.actor_states[0].actor.clone();
+        let super::LoadedScene {
+            actor_render,
+            actors,
+            render,
+            animations,
+            sprites,
+            water_animations,
+            ..
+        } = &mut scene;
+        super::append_scene_actor_render(
+            actor_render,
+            &mut actors[0],
+            &state,
+            false,
+            0,
+            &mut render.mesh,
+            &mut render.textures,
+            &mut render.surface_materials,
+            animations,
+            sprites,
+            water_animations,
+        );
+        let channel = 7;
+        assert!(
+            scene
+                .set_actor_animation_channels(
+                    0,
+                    &[openhp1_runtime::AnimationChannelBinding {
+                        actor: channel,
+                        root_bone: 0,
+                    }],
+                )
+                .unwrap()
+        );
+        assert!(scene.play_actor_animation(channel, "All", 1.0).unwrap());
+
+        scene.set_actor_physics(0, 2).unwrap();
+
+        let (_, restored) = scene.animation_channel_mut(channel).unwrap();
+        assert_eq!(restored.root_bone, 0);
+        assert_eq!(restored.sequence, Some(0));
+        assert!(restored.playing);
+    }
+
+    #[test]
     fn weapon_attachment_is_removed_when_its_owner_is_hidden() {
         let mut scene = particle_test_scene();
         scene.actors[0].hidden = true;

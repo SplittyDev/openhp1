@@ -663,6 +663,13 @@ impl LoadedScene {
                 .find(|animation| animation.actor_index == actor_index)
                 .map(AnimationPlayback::from)
         });
+        // The channel array is native actor state: a display rebuild
+        // replaces the rendered mesh but keeps the owner's channels.
+        let channels = self
+            .animations
+            .iter()
+            .find(|animation| animation.actor_index == actor_index)
+            .map(SavedAnimationChannels::from);
         let mut state = self.actor_states[actor_index].actor.clone();
         if let Some(mesh) = mesh_override {
             state.draw_type = 2;
@@ -726,6 +733,14 @@ impl LoadedScene {
             self.render
                 .actor_submissions
                 .sort_by_key(|submission| submission.actor_index);
+        }
+        if let Some(channels) = channels
+            && let Some(animation) = self
+                .animations
+                .iter_mut()
+                .find(|animation| animation.actor_index == actor_index)
+        {
+            channels.restore(animation);
         }
         if let Some(playback) = playback {
             playback.restore(
@@ -830,5 +845,61 @@ impl AnimationPlayback {
             actor.rate = self.rate;
             actor.frame_count = animation.sequences()[sequence].frame_count;
         }
+    }
+}
+
+/// An owner's animation channels across a display rebuild, with each
+/// channel's sequence by name so a replacement mesh resolves it again.
+struct SavedAnimationChannels(Vec<(AnimationChannelState, Option<String>)>);
+
+impl From<&AnimatedActorMesh> for SavedAnimationChannels {
+    fn from(animation: &AnimatedActorMesh) -> Self {
+        let sequences = animation.sequences();
+        Self(
+            animation
+                .channels
+                .iter()
+                .map(|channel| {
+                    let name = channel
+                        .sequence
+                        .and_then(|sequence| sequences.get(sequence))
+                        .map(|sequence| sequence.name.clone());
+                    (
+                        AnimationChannelState {
+                            actor_index: channel.actor_index,
+                            root_bone: channel.root_bone,
+                            sequence: channel.sequence,
+                            phase: channel.phase,
+                            rate: channel.rate,
+                            playing: channel.playing,
+                            looping: channel.looping,
+                        },
+                        name,
+                    )
+                })
+                .collect(),
+        )
+    }
+}
+
+impl SavedAnimationChannels {
+    fn restore(self, animation: &mut AnimatedActorMesh) {
+        animation.channels = self
+            .0
+            .into_iter()
+            .map(|(mut channel, name)| {
+                channel.sequence = name.and_then(|name| {
+                    animation
+                        .sequences()
+                        .iter()
+                        .position(|sequence| sequence.name.eq_ignore_ascii_case(&name))
+                });
+                if channel.sequence.is_none() {
+                    channel.playing = false;
+                    channel.rate = 0.0;
+                }
+                channel
+            })
+            .collect();
     }
 }
