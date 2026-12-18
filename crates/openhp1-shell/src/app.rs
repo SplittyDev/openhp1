@@ -1011,6 +1011,7 @@ impl Graphics {
         }
         scene.sync_weapon_attachments(runtime.weapon_attachments()?)?;
         scene.refresh_dynamic_lights()?;
+        scene.refresh_corona_movers()?;
 
         let size = nonzero_size(window.inner_size());
         let instance = wgpu::Instance::default();
@@ -1399,6 +1400,13 @@ impl Graphics {
             Ok(false) => {}
             Err(error) => {
                 self.last_error = Some(format!("dynamic lighting failed: {error:#}"));
+            }
+        }
+        match self.scene.refresh_corona_movers() {
+            Ok(true) => self.vertices_dirty = true,
+            Ok(false) => {}
+            Err(error) => {
+                self.last_error = Some(format!("corona mover update failed: {error:#}"));
             }
         }
         if self.vertices_dirty {

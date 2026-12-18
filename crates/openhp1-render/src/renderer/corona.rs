@@ -282,7 +282,8 @@ fn corona_candidates(
             .iter()
             .find(|corona| corona.actor_index == *actor_index)
             .is_some_and(|corona| {
-                corona.texture.is_some() && visibility.line_clear(camera_location, corona.location)
+                corona.texture.is_some()
+                    && visibility.corona_line_clear(camera_location, corona.location)
             })
     });
     candidates

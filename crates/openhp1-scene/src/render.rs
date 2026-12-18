@@ -7,24 +7,83 @@ use openhp1_physics::BspCollision;
 use crate::{Rotator, unreal_to_render};
 
 #[derive(Clone, Debug, Default)]
-pub struct CoronaVisibility(Option<Arc<BspCollision>>);
+pub struct CoronaVisibility {
+    world: Option<Arc<BspCollision>>,
+    movers: Vec<CoronaMover>,
+}
+
+/// A colliding mover's brush at its current placement.
+#[derive(Clone, Debug)]
+pub(crate) struct CoronaMover {
+    pub(crate) actor_index: usize,
+    pub(crate) collision: Arc<BspCollision>,
+    pub(crate) location: Vec3,
+    pub(crate) rotation: Mat3,
+    pub(crate) pre_pivot: Vec3,
+    pub(crate) main_scale: Vec3,
+}
+
+impl PartialEq for CoronaMover {
+    fn eq(&self, other: &Self) -> bool {
+        self.actor_index == other.actor_index
+            && Arc::ptr_eq(&self.collision, &other.collision)
+            && self.location == other.location
+            && self.rotation == other.rotation
+            && self.pre_pivot == other.pre_pivot
+            && self.main_scale == other.main_scale
+    }
+}
 
 impl CoronaVisibility {
     pub(crate) fn new(collision: Arc<BspCollision>) -> Self {
-        Self(Some(collision))
+        Self {
+            world: Some(collision),
+            movers: Vec::new(),
+        }
     }
 
     pub fn leaf_at(&self, point: Vec3) -> Option<usize> {
-        self.0
+        self.world
             .as_ref()?
             .point_region(point)
             .and_then(|region| usize::try_from(region.leaf).ok())
     }
 
+    /// Whether the static world BSP leaves the segment clear.
     pub fn line_clear(&self, start: Vec3, end: Vec3) -> bool {
-        self.0
+        self.world
             .as_ref()
             .is_none_or(|collision| collision.single_line_clear(start, end))
+    }
+
+    /// The corona line check: `Render.dll` traces from the actor to the
+    /// camera with `TRACE_Level | TRACE_Movers` (flags 6, HP1 `0x10b26f10`),
+    /// so a colliding mover hides a corona as the world BSP does.
+    pub fn corona_line_clear(&self, start: Vec3, end: Vec3) -> bool {
+        self.line_clear(start, end)
+            && self.movers.iter().all(|mover| {
+                mover
+                    .collision
+                    .sweep_transformed_aabb(
+                        start,
+                        end,
+                        Vec3::ZERO,
+                        mover.location,
+                        mover.rotation,
+                        mover.pre_pivot,
+                        mover.main_scale,
+                    )
+                    .is_none()
+            })
+    }
+
+    /// Replaces the movers, returning whether any changed.
+    pub(crate) fn set_movers(&mut self, movers: Vec<CoronaMover>) -> bool {
+        if self.movers == movers {
+            return false;
+        }
+        self.movers = movers;
+        true
     }
 }
 

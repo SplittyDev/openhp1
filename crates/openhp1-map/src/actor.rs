@@ -29,6 +29,8 @@ pub struct ActorProperties {
     pub dynamic_light: Option<bool>,
     /// `Actor.bMovable`.
     pub movable: Option<bool>,
+    /// `Actor.bCollideActors`.
+    pub collide_actors: Option<bool>,
     pub physics: Option<u8>,
     pub draw_scale: Option<f32>,
     pub draw_type: Option<u8>,
@@ -140,6 +142,9 @@ impl ActorProperties {
                 }
                 ("bMovable", PropertyKind::Bool, _) => {
                     properties.movable = property.bool_value;
+                }
+                ("bCollideActors", PropertyKind::Bool, _) => {
+                    properties.collide_actors = property.bool_value;
                 }
                 ("Physics", PropertyKind::Byte, _) => {
                     properties.physics = Some(value.read_u8()?);

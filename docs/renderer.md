@@ -632,8 +632,12 @@ fade out at three visibility units per second. Coronas use their authored
 `Skin`, `DrawScale`, hue, and saturation. Modern adds a fixed HDR gain so the
 same sprite feeds bloom. Corona size is UE1's fixed `0.8 * DrawScale`
 viewport-width fraction, and the post-world quad does not depth-test after the
-center trace succeeds. The center trace currently covers static world BSP;
-retail moving-brush occlusion remains tracked in the parity plan.
+center trace succeeds. The center trace uses `ULevel::SingleLineCheck` flags 6 in retail
+(HP1 `Render.dll` `0x10b26f10`): flag 4 is the level BSP and flag 2 selects
+`AMover` (HP1 `Engine.dll` `0x103ac0cc`). The scene therefore also traces the
+brush of every `bCollideActors` mover at its current placement, so a moving
+staircase hides the coronas behind it. Runtime `SetCollision` changes are not
+yet reflected in that mover set.
 Water-backed `WetTexture` exports animate independently of actor scripts.
 Automatically panned BSP surfaces select `Node.Zone0` or `Node.Zone1` from the
 render-pass camera side of the node plane and use that actor's `TexUPanSpeed`

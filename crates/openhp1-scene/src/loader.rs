@@ -34,6 +34,7 @@ use crate::{
     render_to_unreal, unreal_to_render,
 };
 
+mod corona_movers;
 mod dynamic_light;
 mod geometry_reuse;
 mod lumos;
@@ -84,6 +85,8 @@ pub struct LoadedScene {
     dynamic_base_lightmaps: HashMap<usize, openhp1_map::LightmapImage>,
     /// Actors whose lighting includes a dynamic light.
     dynamically_lit_actors: HashSet<usize>,
+    /// Brush collision of movers that may hide coronas, by brush model.
+    mover_collisions: HashMap<SceneObjectId, Option<Arc<BspCollision>>>,
     particles: HashMap<usize, ParticleSystem>,
     /// Scene blocks of destroyed runtime actors and particle systems, reused
     /// by later blocks of the same shape.
@@ -504,6 +507,7 @@ impl LoadedScene {
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: HashMap::new(),
             dynamically_lit_actors: HashSet::new(),
+            mover_collisions: HashMap::new(),
             particles: HashMap::new(),
             free_geometry: Vec::new(),
             spawned_actor_surfaces: HashMap::new(),
@@ -3415,6 +3419,10 @@ struct ActorState {
     dynamic_light: bool,
     /// `bMovable`, which `Actor`'s defaults set.
     movable: bool,
+    /// `bCollideActors`.
+    collide_actors: bool,
+    /// Whether the class derives from `Mover`.
+    mover: bool,
     draw_scale: f32,
     draw_type: u8,
     brush: Option<SceneObject>,
@@ -3481,6 +3489,8 @@ impl Default for ActorState {
             no_delete: false,
             dynamic_light: false,
             movable: true,
+            collide_actors: false,
+            mover: false,
             draw_scale: 1.0,
             draw_type: 0,
             brush: None,
@@ -3565,6 +3575,9 @@ impl ActorState {
         }
         if let Some(movable) = properties.movable {
             self.movable = movable;
+        }
+        if let Some(collide_actors) = properties.collide_actors {
+            self.collide_actors = collide_actors;
         }
         if let Some(draw_scale) = properties.draw_scale {
             self.draw_scale = draw_scale;
@@ -4510,6 +4523,7 @@ fn class_state(
         state.diagnostics.push(error);
     }
     state.is_light |= class.name().eq_ignore_ascii_case("Light");
+    state.actor.mover |= class.name().eq_ignore_ascii_case("Mover");
     cache.insert(key, state.clone());
     state
 }
@@ -8265,6 +8279,7 @@ mod tests {
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: Default::default(),
             dynamically_lit_actors: Default::default(),
+            mover_collisions: Default::default(),
             particles: [(
                 0,
                 super::ParticleSystem {
@@ -8561,7 +8576,7 @@ mod tests {
         bytes.extend(value.to_le_bytes());
     }
 
-    fn particle_collision_model() -> Model {
+    pub(super) fn particle_collision_model() -> Model {
         let mut model = Model {
             bounds: PrimitiveBounds {
                 minimum: glam::Vec3::ZERO,
