@@ -59,6 +59,7 @@ pub struct ActorProperties {
     pub corona: Option<bool>,
     pub hidden: Option<bool>,
     pub unlit: Option<bool>,
+    pub no_smooth: Option<bool>,
     pub mesh_environment_map: Option<bool>,
 }
 
@@ -235,6 +236,9 @@ impl ActorProperties {
                 }
                 ("bUnlit", PropertyKind::Bool, _) => {
                     properties.unlit = property.bool_value;
+                }
+                ("bNoSmooth", PropertyKind::Bool, _) => {
+                    properties.no_smooth = property.bool_value;
                 }
                 ("bMeshEnviroMap", PropertyKind::Bool, _) => {
                     properties.mesh_environment_map = property.bool_value;

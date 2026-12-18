@@ -34,8 +34,9 @@ mod scripted_texture;
 mod state;
 
 pub use action::{
-    ActorAction, AnimationChannelBinding, LightProperty, ParticleColor, ParticleEmitter,
-    ParticleFloat, ParticleTexture, ParticleWind, PlayerMusic, RuntimeObject, WeaponAttachment,
+    ActorAction, AnimationChannelBinding, DisplayFlag, LightProperty, ParticleColor,
+    ParticleEmitter, ParticleFloat, ParticleTexture, ParticleWind, PlayerMusic, RuntimeObject,
+    WeaponAttachment,
 };
 pub use actor::{
     BossHealthUiState, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,

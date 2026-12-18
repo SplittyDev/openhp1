@@ -1,3 +1,5 @@
+use openhp1_runtime::DisplayFlag;
+
 use super::*;
 
 impl LoadedScene {
@@ -291,6 +293,36 @@ impl LoadedScene {
             return Ok(false);
         }
         self.actor_states[actor_index].actor.style = style;
+        self.rebuild_current_actor_render(actor_index)
+    }
+
+    /// Projects a runtime change to an actor display flag. `bUnlit`,
+    /// `bNoSmooth` and `bMeshEnviroMap` select the actor's draw flags and
+    /// environment texture, so they rebuild its render; `bCorona` gates its
+    /// corona.
+    pub fn set_actor_display_flag(
+        &mut self,
+        actor_index: usize,
+        flag: DisplayFlag,
+        value: bool,
+    ) -> Result<bool> {
+        self.actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?;
+        let state = &mut self.actor_states[actor_index].actor;
+        let field = match flag {
+            DisplayFlag::Unlit => &mut state.unlit,
+            DisplayFlag::NoSmooth => &mut state.no_smooth,
+            DisplayFlag::MeshEnvironmentMap => &mut state.mesh_environment_map,
+            DisplayFlag::Corona => &mut state.corona,
+        };
+        if *field == value {
+            return Ok(false);
+        }
+        *field = value;
+        if flag == DisplayFlag::Corona {
+            return Ok(self.refresh_actor_corona(actor_index));
+        }
         self.rebuild_current_actor_render(actor_index)
     }
 

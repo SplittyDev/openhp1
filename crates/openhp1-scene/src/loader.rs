@@ -3409,6 +3409,7 @@ struct ActorState {
     corona: bool,
     hidden: bool,
     unlit: bool,
+    no_smooth: bool,
     mesh_environment_map: bool,
     /// Light properties resolved through the class chain.
     light: LightActor,
@@ -3469,6 +3470,7 @@ impl Default for ActorState {
             corona: false,
             hidden: false,
             unlit: false,
+            no_smooth: false,
             mesh_environment_map: false,
             light: LightActor::default(),
         }
@@ -3620,6 +3622,9 @@ impl ActorState {
         }
         if let Some(unlit) = properties.unlit {
             self.unlit = unlit;
+        }
+        if let Some(no_smooth) = properties.no_smooth {
+            self.no_smooth = no_smooth;
         }
         if let Some(mesh_environment_map) = properties.mesh_environment_map {
             self.mesh_environment_map = mesh_environment_map;
@@ -4943,8 +4948,14 @@ fn actor_surface_material(
         4 => 0x0000_0040,
         _ => 0,
     };
+    // `DrawActorSprite`'s actor flag helper (HP1 `Render.dll` `0x10b338f0`)
+    // maps `bUnlit` (`Actor+0x198` bit 0) to `PF_Unlit` and `bNoSmooth`
+    // (bit 1) to `PF_NoSmooth`.
     if actor.unlit {
         flags |= 0x0040_0000;
+    }
+    if actor.no_smooth {
+        flags |= 0x0000_0800;
     }
     let flags = PolyFlags::from_bits(flags);
     let opacity = if actor.opacity.is_finite() {
@@ -6355,8 +6366,8 @@ mod tests {
     use openhp1_package::{ObjectReference, PackageStore};
     use openhp1_physics::BspCollision;
     use openhp1_runtime::{
-        ActorAction, ParticleColor, ParticleEmitter, ParticleFloat, ParticleTexture, ParticleWind,
-        RuntimeObject, ScriptRuntime, WeaponAttachment,
+        ActorAction, DisplayFlag, ParticleColor, ParticleEmitter, ParticleFloat, ParticleTexture,
+        ParticleWind, RuntimeObject, ScriptRuntime, WeaponAttachment,
     };
     use openhp1_texture::{
         Color, FireRng, FireSpark, FireTexture, IcePanningStyle, IceTexture, IceTimeMethod,
@@ -7429,6 +7440,58 @@ mod tests {
         assert!(scene.render.actor_submissions[0].translucent_pass);
         assert!(scene.set_actor_opacity(0, 1.0).unwrap());
         assert!(!scene.render.actor_submissions[0].translucent_pass);
+    }
+
+    #[test]
+    fn runtime_display_flags_rebuild_actor_materials() {
+        let mut scene = particle_test_scene();
+        let mesh = Arc::new(synthetic_mesh_package("All"));
+        let mesh_object = super::SceneObject {
+            package: mesh,
+            export_index: 0,
+        };
+        scene.actor_states[0].actor.draw_type = 2;
+        scene.actor_states[0].actor.mesh = Some(mesh_object.clone());
+        scene.actors[0].draw_type = 2;
+        scene.actors[0].mesh = Some(mesh_object.id());
+        assert!(scene.rebuild_current_actor_render(0).unwrap());
+        let flags = |scene: &crate::LoadedScene| {
+            let vertices = scene.actors[0].render.as_ref().unwrap().vertices.clone();
+            let materials = scene.render.mesh.vertex_surfaces[vertices]
+                .iter()
+                .map(|&surface| scene.render.surface_materials[surface])
+                .collect::<Vec<_>>();
+            assert!(!materials.is_empty());
+            (
+                materials.iter().all(|material| material.no_smooth),
+                materials.iter().all(|material| material.unlit),
+            )
+        };
+        assert_eq!(flags(&scene), (false, false));
+
+        assert!(
+            scene
+                .set_actor_display_flag(0, DisplayFlag::NoSmooth, true)
+                .unwrap()
+        );
+        assert!(
+            !scene
+                .set_actor_display_flag(0, DisplayFlag::NoSmooth, true)
+                .unwrap()
+        );
+        assert_eq!(flags(&scene), (true, false));
+        assert!(
+            scene
+                .set_actor_display_flag(0, DisplayFlag::Unlit, true)
+                .unwrap()
+        );
+        assert_eq!(flags(&scene), (true, true));
+        assert!(
+            scene
+                .set_actor_display_flag(0, DisplayFlag::NoSmooth, false)
+                .unwrap()
+        );
+        assert_eq!(flags(&scene), (false, true));
     }
 
     #[test]

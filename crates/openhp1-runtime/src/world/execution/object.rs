@@ -950,6 +950,15 @@ fn scene_property_action(
                 light_type: *light_type,
             }
         }
+        (name, StoredValue::Value(Value::Bool(value)))
+            if DisplayFlag::from_field_name(name).is_some() =>
+        {
+            ActorAction::SetDisplayFlag {
+                actor,
+                flag: DisplayFlag::from_field_name(name)?,
+                value: *value,
+            }
+        }
         (name, StoredValue::Value(Value::Byte(value)))
             if LightProperty::from_field_name(name).is_some() =>
         {

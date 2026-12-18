@@ -518,9 +518,13 @@ shines at its `LightBrightness`.
 Static `bMeshEnviroMap` uses camera-relative reflection coordinates with the
 native Actor → Region.Zone → LevelInfo texture fallback. `HPBase.spellEcto`
 authors the actor-texture branch but was cut; a full-package import scan finds
-no shipped user, and no class or map authors either fallback value. Effective
-but unsupported `bUnlit` or dynamic `bMeshEnviroMap` assignments remain
-deduplicated diagnostics. A restored save reports such a property only when
+no shipped user, and no class or map authors either fallback value. Actor
+`bUnlit` and `bNoSmooth` select `PF_Unlit` and `PF_NoSmooth` for every actor
+draw: `DrawActorSprite`'s flag helper (HP1 `Render.dll` `0x10b338f0`) reads
+them from `Actor+0x198` bits 0 and 1. Runtime `bUnlit`, `bNoSmooth` and
+`bMeshEnviroMap` changes rebuild the actor's render through `SetDisplayFlag`,
+and `bCorona` adds or removes its corona. Effective assignments to properties
+the scene still cannot show remain deduplicated diagnostics. A restored save reports such a property only when
 its saved value differs from the one the scene was built with: the actor's
 pre-restore value, else its class default, else the property's zero value. `ParticleFX` is
 excluded because its live instance state is synchronized separately each

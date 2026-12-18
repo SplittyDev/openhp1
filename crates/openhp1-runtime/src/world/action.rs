@@ -485,6 +485,30 @@ pub struct WeaponAttachment {
     pub scale: f32,
 }
 
+/// The `Actor` display flags a script can change and the scene projects
+/// through [`ActorAction::SetDisplayFlag`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DisplayFlag {
+    Unlit,
+    NoSmooth,
+    MeshEnvironmentMap,
+    Corona,
+}
+
+impl DisplayFlag {
+    /// The flag for an `Actor` field name, case-insensitively.
+    pub fn from_field_name(name: &str) -> Option<Self> {
+        [
+            ("bUnlit", Self::Unlit),
+            ("bNoSmooth", Self::NoSmooth),
+            ("bMeshEnviroMap", Self::MeshEnvironmentMap),
+            ("bCorona", Self::Corona),
+        ]
+        .into_iter()
+        .find_map(|(field, flag)| name.eq_ignore_ascii_case(field).then_some(flag))
+    }
+}
+
 /// The `Actor` light properties a script can change and the scene projects
 /// through [`ActorAction::SetLightProperty`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -719,6 +743,11 @@ pub enum ActorAction {
         actor: usize,
         light_type: u8,
     },
+    SetDisplayFlag {
+        actor: usize,
+        flag: DisplayFlag,
+        value: bool,
+    },
     /// A byte light property other than `LightBrightness` and `LightType`.
     SetLightProperty {
         actor: usize,
@@ -805,6 +834,7 @@ impl ActorAction {
             | Self::SetLightBrightness { actor, .. }
             | Self::SetLightType { actor, .. }
             | Self::SetLightProperty { actor, .. }
+            | Self::SetDisplayFlag { actor, .. }
             | Self::SetOpacity { actor, .. }
             | Self::SetWarpDestination { actor, .. }
             | Self::UnsupportedSceneProperty { actor, .. }

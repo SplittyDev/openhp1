@@ -635,11 +635,7 @@ impl ScriptRuntime {
 
 fn is_unsupported_scene_property(name: &str) -> bool {
     [
-        "bCorona",
         "bLensFlare",
-        "bMeshEnviroMap",
-        "bNoSmooth",
-        "bUnlit",
         "Fatness",
         "LightPeriod",
         "LightPhase",
@@ -1415,8 +1411,9 @@ mod tests {
         assert!(!is_unsupported_scene_property("Texture"));
         assert!(!is_unsupported_scene_property("LightHue"));
         assert!(!is_unsupported_scene_property("LightRadius"));
-        assert!(is_unsupported_scene_property("bUnlit"));
-        assert!(is_unsupported_scene_property("bMeshEnviroMap"));
+        assert!(!is_unsupported_scene_property("bUnlit"));
+        assert!(!is_unsupported_scene_property("bMeshEnviroMap"));
+        assert!(is_unsupported_scene_property("Fatness"));
         assert!(!is_unsupported_scene_property("DrawScale"));
         assert!(!is_unsupported_scene_property("Style"));
         assert!(!is_unsupported_scene_property("AmbientGlow"));

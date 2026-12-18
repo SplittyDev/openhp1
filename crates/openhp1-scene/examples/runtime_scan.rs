@@ -557,6 +557,11 @@ fn apply_actions(
                 stats.visibility += 1;
                 stats.visibility_changed += usize::from(scene.set_light_type(actor, light_type)?);
             }
+            ActorAction::SetDisplayFlag { actor, flag, value } => {
+                stats.visibility += 1;
+                stats.visibility_changed +=
+                    usize::from(scene.set_actor_display_flag(actor, flag, value)?);
+            }
             ActorAction::SetLightProperty {
                 actor,
                 property,
