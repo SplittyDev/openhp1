@@ -26,7 +26,13 @@ impl LoadedScene {
                 .map(|light| (actor_index, light))
             })
             .collect::<Vec<_>>();
-        if lights == self.dynamic_lights {
+        // An animated light changes its light maps every frame even when
+        // its actor does not move.
+        if lights == self.dynamic_lights
+            && !lights
+                .iter()
+                .any(|(_, light)| openhp1_map::light_is_animated(light))
+        {
             return Ok(false);
         }
         self.dynamic_lights = lights;
@@ -74,19 +80,22 @@ impl LoadedScene {
             .expect("computed above");
         let mut reached = std::collections::BTreeMap::<
             usize,
-            (DynamicLightmapSurface, Vec<openhp1_map::LightActor>),
+            (
+                DynamicLightmapSurface,
+                Vec<(usize, openhp1_map::LightActor)>,
+            ),
         >::new();
         for (index, surface) in surfaces.iter().enumerate() {
             let Some(surface) = surface else {
                 continue;
             };
-            for (_, light) in &self.dynamic_lights {
-                if surface.reached_by(light) {
+            for &(actor_index, light) in &self.dynamic_lights {
+                if surface.reached_by(&light) {
                     reached
                         .entry(index)
                         .or_insert_with(|| (*surface, Vec::new()))
                         .1
-                        .push(*light);
+                        .push((actor_index, light));
                 }
             }
         }
@@ -114,7 +123,7 @@ impl LoadedScene {
         &mut self,
         index: usize,
         surface: &DynamicLightmapSurface,
-        lights: &[openhp1_map::LightActor],
+        lights: &[(usize, openhp1_map::LightActor)],
     ) -> Result<()> {
         let base = match self.dynamic_base_lightmaps.get(&index) {
             Some(base) => base,
@@ -128,10 +137,13 @@ impl LoadedScene {
                 self.dynamic_base_lightmaps.entry(index).or_insert(image)
             }
         };
-        let image = self
-            .actor_render
-            .model
-            .add_dynamic_lights(index, surface, base, lights)?;
+        let image = self.actor_render.model.add_dynamic_lights(
+            index,
+            surface,
+            base,
+            lights,
+            &self.actor_render.light_animation,
+        )?;
         self.replace_lightmap(index, image)
     }
 
@@ -173,8 +185,8 @@ impl LoadedScene {
         let lights = self
             .dynamic_lights
             .iter()
-            .map(|(_, light)| *light)
-            .filter(|light| surface.reached_by(light))
+            .copied()
+            .filter(|(_, light)| surface.reached_by(light))
             .collect::<Vec<_>>();
         let before = self.render.lightmaps.get(index).cloned();
         self.composite_lightmap(index, &surface, &lights)?;
@@ -261,6 +273,8 @@ fn dynamic_render_light(actor_index: usize, light: &openhp1_map::LightActor) -> 
         world_radius: light.world_radius(),
         inner_falloff_scale: light_inner_falloff_scale(light.radius_inner),
         cone: light.cone,
+        period: light.period,
+        phase: light.phase,
         dark: light.dark,
         special_lit: light.special_lit,
         volume_brightness: light.volume_brightness,
@@ -275,14 +289,14 @@ fn dynamic_render_light(actor_index: usize, light: &openhp1_map::LightActor) -> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use openhp1_map::{LightMap, LightmapImage, PolyFlags};
 
     use super::super::tests::particle_test_scene;
 
     /// Gives the fixture's wall at `x = 0` a 4x4 light map and makes actor
     /// zero a non-static light 20 units in front of it.
-    fn lit_wall_scene(special_lit: bool) -> super::LoadedScene {
+    pub(in crate::loader) fn lit_wall_scene(special_lit: bool) -> super::LoadedScene {
         let mut scene = particle_test_scene();
         let model = &mut scene.actor_render.model;
         model.vectors = vec![glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z];

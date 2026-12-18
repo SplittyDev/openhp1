@@ -1,7 +1,9 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use glam::{Mat3, Vec3};
-use openhp1_map::{LightActor, LightVisibility, LightmapImage, SkyZone, TriangleMesh, light_color};
+use openhp1_map::{
+    LightActor, LightAnimation, LightVisibility, LightmapImage, SkyZone, TriangleMesh, light_color,
+};
 use openhp1_physics::BspCollision;
 
 use crate::{Rotator, unreal_to_render};
@@ -170,6 +172,10 @@ pub struct RenderLight {
     /// spatial falloff.
     pub inner_falloff_scale: f32,
     pub cone: u8,
+    /// `LightPeriod`.
+    pub period: u8,
+    /// `LightPhase`.
+    pub phase: u8,
     pub dark: bool,
     /// `bSpecialLit`: the light reaches only `PF_SpecialLit` surfaces, and
     /// other lights reach only the rest.
@@ -181,6 +187,36 @@ pub struct RenderLight {
 }
 
 impl RenderLight {
+    /// The light's properties as the lighting functions read them.
+    pub fn light_actor(&self) -> LightActor {
+        LightActor {
+            light_type: self.light_type,
+            effect: self.effect,
+            brightness: self.brightness,
+            hue: self.hue,
+            saturation: self.saturation,
+            radius: self.radius,
+            cone: self.cone,
+            period: self.period,
+            phase: self.phase,
+            dark: self.dark,
+            special_lit: self.special_lit,
+            ..LightActor::default()
+        }
+    }
+
+    /// Whether the light changes every frame.
+    pub fn animated(&self) -> bool {
+        openhp1_map::light_is_animated(&self.light_actor())
+    }
+
+    /// This frame's colour: `FGetHSV(Hue, Saturation, 255)` times
+    /// `URender::GlobalLighting`'s animated brightness.
+    pub fn animated_color(&self, animation: &LightAnimation) -> Vec3 {
+        openhp1_map::hsv_color(self.hue, self.saturation, 255)
+            * animation.brightness(&self.light_actor(), self.actor_index)
+    }
+
     pub fn color(&self) -> Vec3 {
         light_color(self.hue, self.saturation, self.brightness)
     }
@@ -342,6 +378,9 @@ pub struct RenderScene {
     /// This frame's dynamic lights (`URender::SetupDynamics`), which have no
     /// shadow mask and reach every light-mapped surface within their radius.
     pub dynamic_lights: Vec<RenderLight>,
+    /// `Level.TimeSeconds` and the light manager's random tables this
+    /// frame, which animate `LightType` and `LightEffect`.
+    pub light_animation: LightAnimation,
     pub coronas: Vec<Corona>,
     /// World BSP collision used by the original actor-to-camera corona trace.
     pub corona_visibility: CoronaVisibility,
@@ -491,6 +530,8 @@ mod tests {
             world_radius: 1625.0,
             inner_falloff_scale: 1.0,
             cone: 128,
+            period: 0,
+            phase: 0,
             dark: false,
             volume_brightness: 64,
             volume_fog: 0,
@@ -503,6 +544,7 @@ mod tests {
         };
         let mut scene = RenderScene {
             dynamic_lights: Vec::new(),
+            light_animation: Default::default(),
             mesh: TriangleMesh::default(),
             textures: Vec::new(),
             lightmaps: Vec::new(),

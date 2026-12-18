@@ -24,6 +24,21 @@ struct GpuLight {
     color: [f32; 4],
     visibility: [f32; 4],
     effect: [u32; 4],
+    animation: [i32; 4],
+}
+
+/// The light manager's two random tables.
+const LIGHT_RANDOMS: usize = 512;
+
+/// The fresh random table followed by the drifting one.
+fn light_randoms(scene: &RenderScene) -> Vec<f32> {
+    let randoms = &scene.light_animation.randoms;
+    randoms
+        .fresh()
+        .iter()
+        .chain(randoms.watery())
+        .copied()
+        .collect()
 }
 
 /// The fewest dynamic-light slots allocated, so a light turning on does not
@@ -35,6 +50,7 @@ pub(super) struct ModernLighting {
     light_buffer: wgpu::Buffer,
     dynamic_light_buffer: wgpu::Buffer,
     dynamic_light_slots: usize,
+    random_buffer: wgpu::Buffer,
     pub(super) bind_group: wgpu::BindGroup,
     lightmap_count: usize,
     light_count: usize,
@@ -52,6 +68,7 @@ impl ModernLighting {
                 storage_layout_entry(0),
                 storage_layout_entry(1),
                 storage_layout_entry(4),
+                storage_layout_entry(5),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -95,6 +112,11 @@ impl ModernLighting {
             "OpenHP1 modern dynamic lights",
             &dynamic_gpu_lights(scene, dynamic_light_slots),
         );
+        let random_buffer = storage_buffer(
+            device,
+            "OpenHP1 modern light randoms",
+            &light_randoms(scene),
+        );
         let visibility_texture = texture(
             device,
             queue,
@@ -127,6 +149,10 @@ impl ModernLighting {
                     resource: dynamic_light_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: random_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&visibility_view),
                 },
@@ -141,6 +167,7 @@ impl ModernLighting {
             light_buffer,
             dynamic_light_buffer,
             dynamic_light_slots,
+            random_buffer,
             bind_group,
             lightmap_count: lightmaps.len(),
             light_count: lights.len(),
@@ -148,7 +175,8 @@ impl ModernLighting {
             atlas_size,
             memory_bytes: atlas.image.rgba.len()
                 + lightmaps.len() * size_of::<GpuLightmap>()
-                + (lights.len() + dynamic_light_slots) * size_of::<GpuLight>(),
+                + (lights.len() + dynamic_light_slots) * size_of::<GpuLight>()
+                + LIGHT_RANDOMS * size_of::<f32>(),
             _visibility_texture: visibility_texture,
         }
     }
@@ -188,6 +216,11 @@ impl ModernLighting {
             &self.dynamic_light_buffer,
             0,
             bytemuck::cast_slice(&dynamic_gpu_lights(scene, self.dynamic_light_slots)),
+        );
+        queue.write_buffer(
+            &self.random_buffer,
+            0,
+            bytemuck::cast_slice(&light_randoms(scene)),
         );
         true
     }
@@ -248,7 +281,8 @@ fn gpu_data(
     let lightmaps = scene
         .realtime_lightmaps
         .iter()
-        .map(|lightmap| {
+        .enumerate()
+        .map(|(lightmap_index, lightmap)| {
             let first = lights.len();
             for light in &lightmap.lights {
                 let region = visibility_rectangles[rectangle];
@@ -262,6 +296,7 @@ fn gpu_data(
                         region.y as f32 / atlas_size[1] as f32,
                     ],
                     0,
+                    &scene.light_animation,
                 ));
             }
             GpuLightmap {
@@ -270,7 +305,9 @@ fn gpu_data(
                     first as u32,
                     (lights.len() - first) as u32,
                     u32::from(lightmap.special_lit),
-                    0,
+                    scene.lightmaps.get(lightmap_index).map_or(0, |image| {
+                        image.width.min(0xffff) | (image.height.min(0xffff) << 16)
+                    }),
                 ],
             }
         })
@@ -285,13 +322,18 @@ fn dynamic_gpu_lights(scene: &RenderScene, slots: usize) -> Vec<GpuLight> {
     let mut lights = scene
         .dynamic_lights
         .iter()
-        .map(|light| gpu_light(light, [-1.0, 0.0, 0.0, 0.0], 1))
+        .map(|light| gpu_light(light, [-1.0, 0.0, 0.0, 0.0], 1, &scene.light_animation))
         .collect::<Vec<_>>();
     lights.resize(slots.max(lights.len()), GpuLight::zeroed());
     lights
 }
 
-fn gpu_light(light: &openhp1_scene::RenderLight, visibility: [f32; 4], active: u32) -> GpuLight {
+fn gpu_light(
+    light: &openhp1_scene::RenderLight,
+    visibility: [f32; 4],
+    active: u32,
+    animation: &openhp1_scene::LightAnimation,
+) -> GpuLight {
     GpuLight {
         position_radius: [
             light.location.x,
@@ -305,15 +347,12 @@ fn gpu_light(light: &openhp1_scene::RenderLight, visibility: [f32; 4], active: u
             light.direction.z,
             1.0 - f32::from(light.cone) / 255.0,
         ],
-        // `w` carries the inner-radius falloff scale.
-        // A light whose `LightType` is off adds nothing.
-        color: if light.light_type == 0 {
-            glam::Vec3::ZERO
-        } else {
-            light.color()
-        }
-        .extend(light.inner_falloff_scale)
-        .to_array(),
+        // `w` carries the inner-radius falloff scale. A light whose
+        // `LightType` is off adds nothing.
+        color: light
+            .animated_color(animation)
+            .extend(light.inner_falloff_scale)
+            .to_array(),
         visibility,
         effect: [
             u32::from(light.effect),
@@ -321,6 +360,7 @@ fn gpu_light(light: &openhp1_scene::RenderLight, visibility: [f32; 4], active: u
             active,
             u32::from(light.special_lit),
         ],
+        animation: [animation.wave_offset(&light.light_actor()), 0, 0, 0],
     }
 }
 
@@ -337,6 +377,7 @@ mod tests {
     fn packs_authored_light_range_visibility_and_unclamped_ambient() {
         let scene = RenderScene {
             dynamic_lights: Vec::new(),
+            light_animation: Default::default(),
             mesh: TriangleMesh::default(),
             textures: Vec::new(),
             lightmaps: Vec::new(),
@@ -358,6 +399,8 @@ mod tests {
                     world_radius: 200.0,
                     inner_falloff_scale: 1.0,
                     cone: 128,
+                    period: 0,
+                    phase: 0,
                     dark: true,
                     volume_brightness: 64,
                     volume_fog: 0,

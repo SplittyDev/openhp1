@@ -1,3 +1,4 @@
+mod animation;
 mod lightmap;
 mod vertex;
 
@@ -8,6 +9,7 @@ use openhp1_package::{ObjectReference, Package, PropertyKind};
 
 use crate::{Actor, ActorProperties, Error, Level, Result, Rotator, decode::skip_object_stack};
 
+pub use animation::{LightAnimation, LightRandoms, effect_is_animated, light_is_animated};
 pub use lightmap::{
     AuthoredLight, AuthoredLightmap, BrushLightmap, DYNAMIC_LIGHT_VISIBILITY,
     DynamicLightmapSurface, LightVisibility, LightmapImage, SurfaceFrame,
@@ -36,6 +38,10 @@ pub struct LightActor {
     pub radius: u8,
     pub radius_inner: u8,
     pub cone: u8,
+    /// `LightPeriod`.
+    pub period: u8,
+    /// `LightPhase`.
+    pub phase: u8,
     pub dark: bool,
     pub volume_brightness: u8,
     pub volume_fog: u8,
@@ -58,6 +64,8 @@ impl Default for LightActor {
             radius: 0,
             radius_inner: 0,
             cone: 0,
+            period: 0,
+            phase: 0,
             dark: false,
             volume_brightness: 0,
             volume_fog: 0,
@@ -83,6 +91,8 @@ impl LightActor {
             light_radius,
             light_radius_inner,
             light_cone,
+            light_period,
+            light_phase,
             dark_light,
             volume_brightness,
             volume_fog,
@@ -111,6 +121,8 @@ impl LightActor {
         set(&mut self.radius, light_radius);
         set(&mut self.radius_inner, light_radius_inner);
         set(&mut self.cone, light_cone);
+        set(&mut self.period, light_period);
+        set(&mut self.phase, light_phase);
         set(&mut self.volume_brightness, volume_brightness);
         set(&mut self.volume_fog, volume_fog);
         set(&mut self.volume_radius, volume_radius);

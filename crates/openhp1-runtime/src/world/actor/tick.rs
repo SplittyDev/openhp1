@@ -711,6 +711,16 @@ impl ScriptRuntime {
         self.clear_player_motion_input()
     }
 
+    /// `Level.TimeSeconds`, which `Render.dll` animates lights with (HP1
+    /// `0x10b1ef2f`).
+    pub fn level_time_seconds(&mut self) -> DispatchResult<f32> {
+        let actor = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
+        self.actor_float_property(actor, "TimeSeconds")?
+            .ok_or_else(|| DispatchError::UnresolvedObject {
+                message: "LevelInfo.TimeSeconds is not a float".to_owned(),
+            })
+    }
+
     fn tick_level_time(&mut self, delta_time: f32) -> DispatchResult<()> {
         let actor = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
         let time = self

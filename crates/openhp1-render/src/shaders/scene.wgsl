@@ -50,6 +50,10 @@ struct RealtimeLight {
     color: vec4<f32>,
     visibility: vec4<f32>,
     effect: vec4<u32>,
+    // `x` is the wave time term of LE_SlowWave, LE_FastWave and
+    // LE_Interference: trunc(TimeSeconds * 2^20 / LightPeriod) plus
+    // LightPhase * 256.
+    animation: vec4<i32>,
 };
 
 @group(2) @binding(0)
@@ -68,6 +72,11 @@ var visibility_sampler: sampler;
 // `effect.w` is the light's bSpecialLit.
 @group(2) @binding(4)
 var<storage, read> dynamic_lights: array<RealtimeLight>;
+
+// The light manager's random tables this frame: 256 fresh values, then 256
+// that drift toward them (Render.dll `0x10b1d020`).
+@group(2) @binding(5)
+var<storage, read> light_randoms: array<f32>;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -551,6 +560,14 @@ fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f
     let lightmap = realtime_lightmaps[input.lighting_index];
     var illumination = lightmap.ambient.rgb;
     let normal = normalize(input.world_normal);
+    // The waver effects index the random tables by texel.
+    let lightmap_size = vec2(lightmap.light_range.w & 0xffffu, lightmap.light_range.w >> 16u);
+    let texel = vec2<u32>(clamp(
+        floor(input.lighting_coordinates * vec2<f32>(lightmap_size)),
+        vec2(0.0),
+        vec2<f32>(max(lightmap_size, vec2(1u)) - vec2(1u)),
+    ));
+    let texel_index = texel.y * lightmap_size.x + texel.x;
     let end = lightmap.light_range.x + lightmap.light_range.y;
     for (var index = lightmap.light_range.x; index < end; index++) {
         illumination = add_realtime_light(
@@ -559,6 +576,7 @@ fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f
             input.world_position,
             normal,
             input.lighting_coordinates,
+            texel_index,
         );
     }
     // Render.dll links each frame's dynamic lights to every light-mapped
@@ -574,6 +592,7 @@ fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f
             input.world_position,
             normal,
             input.lighting_coordinates,
+            texel_index,
         );
     }
     return vec4(color.rgb * illumination * 2.0, color.a);
@@ -585,6 +604,7 @@ fn add_realtime_light(
     world_position: vec3<f32>,
     normal: vec3<f32>,
     lighting_coordinates: vec2<f32>,
+    texel_index: u32,
 ) -> vec3<f32> {
     let offset = light.position_radius.xyz - world_position;
     let distance_squared = dot(offset, offset);
@@ -630,6 +650,35 @@ fn add_realtime_light(
                     * spot * spot;
             }
         }
+        // LE_SlowWave and LE_FastWave (HP1 `0x10b04360`, `0x10b04700`).
+        case 5u, 6u: {
+            if distance_squared < radius_squared {
+                let visibility = light_visibility(light, visibility_uv);
+                let distance = sqrt(distance_squared);
+                let normalized = distance / light.position_radius.w;
+                let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
+                let scale = select(512.0, 1024.0, light.effect.x == 5u);
+                let angle = i32(round(distance * scale)) - light.animation.x;
+                strength = visibility * min(falloff * light.color.w, 1.0)
+                    * (sin_table(angle) * 0.3 + 0.7);
+            }
+        }
+        // LE_Interference (HP1 `0x10b05330`), from the light to the texel in
+        // Unreal axes: render x and z are Unreal's horizontal axes, render y
+        // is Unreal z.
+        case 16u: {
+            if distance_squared < radius_squared {
+                let visibility = light_visibility(light, visibility_uv);
+                let normalized = sqrt(distance_squared) / light.position_radius.w;
+                let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
+                let away = -offset;
+                let angle = atan2(length(away.xz), away.y) * 11.0
+                    + f32(light.animation.x) * 9.58738e-5;
+                let units = i32(round(angle * 65536.0 * 0.15915494));
+                strength = visibility * min(falloff * light.color.w, 1.0)
+                    * (sin_table(units + 0x4000) + 1.0) * 0.5;
+            }
+        }
         case 4u: {}
         // Render.dll's default spatial light function.
         case 0u, 1u, 2u, 3u, 7u, 11u, 15u, 19u: {
@@ -652,11 +701,26 @@ fn add_realtime_light(
             }
         }
     }
+    // LE_TorchWaver, LE_FireWaver and LE_WateryShimmer scale each texel by
+    // a random factor (HP1 `0x10b03430`).
+    let random = texel_index & 0xffu;
+    switch light.effect.x {
+        case 1u: { strength *= light_randoms[random] * 0.05 + 0.95; }
+        case 2u: { strength *= light_randoms[random] * 0.2 + 0.8; }
+        case 3u: { strength *= light_randoms[256u + random] * 0.4 + 0.6; }
+        default: {}
+    }
     let contribution = min(light.color.rgb * strength, vec3(1.0));
     if light.effect.y != 0u {
         return max(illumination - contribution, vec3(0.0));
     }
     return illumination + contribution;
+}
+
+// `GMath.SinTab`: 16384 samples of a 65536-unit turn.
+fn sin_table(angle: i32) -> f32 {
+    let index = (angle >> 2u) & 0x3fff;
+    return sin(f32(index) * (6.2831853 / 16384.0));
 }
 
 // A dynamic light has no shadow mask: Render.dll fills its shadow buffer

@@ -658,6 +658,8 @@ mod tests {
             world_radius: (f32::from(radius) + 1.0) * 25.0,
             inner_falloff_scale: 1.0,
             cone: 128,
+            period: 0,
+            phase: 0,
             dark: false,
             volume_brightness: 0,
             volume_fog: 0,

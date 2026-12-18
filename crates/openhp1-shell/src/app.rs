@@ -1010,6 +1010,7 @@ impl Graphics {
             runtime.set_particle_counts(actor, emitted)?;
         }
         scene.sync_weapon_attachments(runtime.weapon_attachments()?)?;
+        scene.animate_lights(runtime.level_time_seconds()?)?;
         scene.refresh_dynamic_lights()?;
         scene.refresh_corona_movers()?;
 
@@ -1394,6 +1395,18 @@ impl Graphics {
         }
         if let Ok(player) = self.runtime.player_ui_state() {
             self.game_ui.set_player_state(player);
+        }
+        match self
+            .runtime
+            .level_time_seconds()
+            .map_err(anyhow::Error::from)
+            .and_then(|time| self.scene.animate_lights(time))
+        {
+            Ok(true) => self.vertices_dirty = true,
+            Ok(false) => {}
+            Err(error) => {
+                self.last_error = Some(format!("light animation failed: {error:#}"));
+            }
         }
         match self.scene.refresh_dynamic_lights() {
             Ok(true) => self.vertices_dirty = true,

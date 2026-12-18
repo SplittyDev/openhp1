@@ -57,9 +57,30 @@ on world BSP geometry.
    static lights: `Render.dll`'s three-light cap, fade, clamped incidence and
    linear inner falloff for actors are not modelled. Modern applies dynamic
    lights to mover brush light maps as to world ones, but Classic does not
-   composite them there. `LightType` time modulation
-   (`URender::GlobalLighting`) and the animated `LightEffect`s are not
-   modelled either. Light colour is `Render.dll`'s linear
+   composite them there. Lights animate from `Level.TimeSeconds`.
+   `URender::GlobalLighting` (HP1 `0x10b06810`) scales `LightBrightness / 255`
+   through a ten-entry `LightType` table (`0x10b38288`) and clamps it:
+   Pulse `0.6 + 0.39 sin`, SubtlePulse `0.9 + 0.09 sin`, Blink on odd rounded
+   phase, Flicker from a per-frame random entry (dark below 0.5), and Strobe
+   on a shared toggle; the phase is `TimeSeconds * 35 * 65536 / LightPeriod +
+   LightPhase * 256` in 65536-unit turns, read from `GMath`'s 16384-sample
+   sine table. The palette types 8 and 9 read the `Skin` palette and are not
+   modelled; no shipped map places one. `LE_SlowWave` and `LE_FastWave`
+   (`0x10b04360`, `0x10b04700`) multiply the non-incidence falloff by `0.7 +
+   0.3 sin(distance * 1024 or 512 - T)`, and `LE_Interference` (`0x10b05330`)
+   by `(cos(atan2(|xy|, z) * 11 + T) + 1) / 2`, with `T = trunc(TimeSeconds *
+   2^20 / LightPeriod) + LightPhase * 256`. The light map merge
+   (`0x10b03430`) scales each texel of `LE_TorchWaver`, `LE_FireWaver` and
+   `LE_WateryShimmer` by `0.95 + 0.05r`, `0.8 + 0.2r` and `0.6 + 0.4w`; the
+   light manager (`0x10b1d020`, called once a frame with `TimeSeconds` from
+   `0x10b1ef2f`) refills `r` with `appFrand` and lets `w` drift toward it
+   sixteen entries per 1/35 s. `AddLight` relights a static light every frame
+   when its type is not steady or its effect is one of these. Classic rebuilds
+   the world and mover light maps whose light lists name an animated light;
+   Modern evaluates the same functions per pixel from the uploaded tables.
+   Flicker's random entry uses the light's export or actor index where
+   `Render.dll` uses the low byte of the actor's address. Actor vertex
+   lighting does not animate yet. Light colour is `Render.dll`'s linear
    `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255` (HP1
    `0x10b0685d`), using `Engine.dll`'s exact `FGetHSV`: a hue/saturation mix
    times `clamp(0.7 / (sqrt(x) + 0.01) * x, 0, 1)`, `x = V * 1.4 / 255`.

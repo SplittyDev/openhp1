@@ -2972,6 +2972,7 @@ mod tests {
     fn attachment_batches_group_only_by_bound_resources_and_pipeline() {
         let scene = RenderScene {
             dynamic_lights: Vec::new(),
+            light_animation: Default::default(),
             mesh: TriangleMesh {
                 indices: (0..9).collect(),
                 triangle_surfaces: vec![0, 1, 2],
@@ -3030,6 +3031,7 @@ mod tests {
             material_bindings(
                 &RenderScene {
                     dynamic_lights: Vec::new(),
+                    light_animation: Default::default(),
                     textures: vec![checkerboard(), checkerboard(), checkerboard()],
                     mesh: TriangleMesh::default(),
                     lightmaps: vec![],
@@ -3123,6 +3125,7 @@ mod tests {
         ];
         let scene = RenderScene {
             dynamic_lights: Vec::new(),
+            light_animation: Default::default(),
             mesh: TriangleMesh {
                 indices: (0..6).collect(),
                 triangle_surfaces: vec![0, 1],

@@ -6,9 +6,10 @@ use openhp1_package::{ObjectReference, Package};
 use crate::{Error, Model, Result, decode::index};
 
 use super::{
-    AmbientLight, LightActor, LightLookup, decode_ambient, decode_level_ambient,
-    default_light_falloff, light_color, lightmap_ambient_color, non_incidence_falloff,
-    uses_default_light_falloff,
+    AmbientLight, LightActor, LightLookup,
+    animation::{LightAnimation, interference_factor, wave_factor},
+    decode_ambient, decode_level_ambient, default_light_falloff, hsv_color, lightmap_ambient_color,
+    non_incidence_falloff, uses_default_light_falloff,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,6 +44,10 @@ pub struct AuthoredLight {
     pub world_radius: f32,
     pub radius_inner: u8,
     pub cone: u8,
+    /// `LightPeriod`.
+    pub period: u8,
+    /// `LightPhase`.
+    pub phase: u8,
     pub dark: bool,
     pub special_lit: bool,
     pub volume_brightness: u8,
@@ -174,9 +179,10 @@ impl Model {
         &self,
         package: &Package,
         lights: &HashMap<usize, LightActor>,
+        animation: &LightAnimation,
     ) -> Result<Vec<LightmapImage>> {
         Ok(self
-            .build_lightmap_images(package, lights, &HashMap::new(), None)?
+            .build_lightmap_images(package, lights, &HashMap::new(), None, animation)?
             .into_iter()
             .map(|(_, image)| image)
             .collect())
@@ -235,7 +241,8 @@ impl Model {
         lightmap_index: usize,
         surface: &DynamicLightmapSurface,
         image: &LightmapImage,
-        lights: &[LightActor],
+        lights: &[(usize, LightActor)],
+        animation: &LightAnimation,
     ) -> Result<LightmapImage> {
         let lightmap = self
             .light_maps
@@ -275,8 +282,16 @@ impl Model {
             .collect::<Vec<_>>();
         let shadow = vec![DYNAMIC_LIGHT_VISIBILITY; pixels.len()];
         let normal = normal.normalize_or_zero();
-        for light in lights {
-            add_light(&mut pixels, &locations, normal, &shadow, *light);
+        for &(key, light) in lights {
+            add_light(
+                &mut pixels,
+                &locations,
+                normal,
+                &shadow,
+                light,
+                key,
+                animation,
+            );
         }
         Ok(lightmap_image(width, height, &pixels))
     }
@@ -301,24 +316,74 @@ impl Model {
         light_export: usize,
         lights: &HashMap<usize, LightActor>,
         brightnesses: &HashMap<usize, u8>,
+        animation: &LightAnimation,
     ) -> Result<Vec<(usize, LightmapImage)>> {
-        self.build_lightmap_images(package, lights, brightnesses, Some(light_export))
+        self.build_lightmap_images(
+            package,
+            lights,
+            brightnesses,
+            Some(&|lightmap_index| self.lightmap_uses_light(lightmap_index, light_export)),
+            animation,
+        )
     }
 
+    /// Rebuilds the world light maps `indices` names, as each frame does for
+    /// those an animated light reaches.
+    pub fn relight_lightmap_indices(
+        &self,
+        package: &Package,
+        indices: &std::collections::HashSet<usize>,
+        lights: &HashMap<usize, LightActor>,
+        brightnesses: &HashMap<usize, u8>,
+        animation: &LightAnimation,
+    ) -> Result<Vec<(usize, LightmapImage)>> {
+        self.build_lightmap_images(
+            package,
+            lights,
+            brightnesses,
+            Some(&|lightmap_index| Ok(indices.contains(&lightmap_index))),
+            animation,
+        )
+    }
+
+    /// The light exports each light map's serialized light list names.
+    pub fn lightmap_light_exports(&self, lightmap_index: usize) -> Result<Vec<usize>> {
+        let lightmap = &self.light_maps[lightmap_index];
+        let Ok(mut list_index) = usize::try_from(lightmap.light_actors) else {
+            return Ok(Vec::new());
+        };
+        let mut exports = Vec::new();
+        loop {
+            let reference = *self.lights.get(list_index).ok_or(Error::InvalidLightList {
+                index: lightmap_index,
+                offset: lightmap.light_actors,
+                length: self.lights.len(),
+            })?;
+            list_index += 1;
+            match reference {
+                ObjectReference::None => return Ok(exports),
+                ObjectReference::Export(export_index) => exports.push(export_index),
+                _ => {}
+            }
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
     fn build_lightmap_images(
         &self,
         package: &Package,
         lights: &HashMap<usize, LightActor>,
         brightnesses: &HashMap<usize, u8>,
-        changed_light: Option<usize>,
+        selected: Option<&dyn Fn(usize) -> Result<bool>>,
+        animation: &LightAnimation,
     ) -> Result<Vec<(usize, LightmapImage)>> {
         let context = self.lightmap_context(package)?;
         let mut ambient_cache = HashMap::new();
         let mut light_cache = LightLookup::new(lights);
         let mut images = Vec::with_capacity(self.light_maps.len());
         for lightmap_index in 0..self.light_maps.len() {
-            if let Some(light_export) = changed_light
-                && !self.lightmap_uses_light(lightmap_index, light_export)?
+            if let Some(selected) = selected
+                && !selected(lightmap_index)?
             {
                 continue;
             }
@@ -337,6 +402,7 @@ impl Model {
                     ambient,
                     brightnesses,
                     &mut light_cache,
+                    animation,
                 )?,
             ));
         }
@@ -452,6 +518,8 @@ impl Model {
                     world_radius: light.world_radius(),
                     radius_inner: light.radius_inner,
                     cone: light.cone,
+                    period: light.period,
+                    phase: light.phase,
                     dark: light.dark,
                     special_lit: light.special_lit,
                     volume_brightness: light.volume_brightness,
@@ -492,6 +560,7 @@ impl Model {
         center: Vec3,
         lights: &HashMap<usize, LightActor>,
         brightnesses: &HashMap<usize, u8>,
+        animation: &LightAnimation,
     ) -> Result<BrushLightmap> {
         index(
             i32::try_from(lightmap_index).unwrap_or(i32::MAX),
@@ -512,6 +581,7 @@ impl Model {
                 ambient,
                 brightnesses,
                 &mut light_cache,
+                animation,
             )?,
             authored: self.authored_lightmap(
                 package,
@@ -563,6 +633,7 @@ impl Model {
         ambient: AmbientLight,
         brightnesses: &HashMap<usize, u8>,
         light_cache: &mut LightLookup<'_>,
+        animation: &LightAnimation,
     ) -> Result<LightmapImage> {
         let frame = surface_index
             .map(|surface_index| self.surface_frame(surface_index))
@@ -574,6 +645,7 @@ impl Model {
             ambient,
             brightnesses,
             light_cache,
+            animation,
         )
     }
 
@@ -585,6 +657,7 @@ impl Model {
         ambient: AmbientLight,
         brightnesses: &HashMap<usize, u8>,
         light_cache: &mut LightLookup<'_>,
+        animation: &LightAnimation,
     ) -> Result<LightmapImage> {
         let lightmap = &self.light_maps[lightmap_index];
         let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
@@ -624,7 +697,7 @@ impl Model {
             height,
         )?;
 
-        for (_, light, shadow) in self.lightmap_lights(
+        for (key, light, shadow) in self.lightmap_lights(
             package,
             lightmap_index,
             (width, height),
@@ -632,7 +705,15 @@ impl Model {
             light_cache,
             false,
         )? {
-            add_light(&mut pixels, &locations, normal, &shadow, light);
+            add_light(
+                &mut pixels,
+                &locations,
+                normal,
+                &shadow,
+                light,
+                key,
+                animation,
+            );
         }
         Ok(lightmap_image(width, height, &pixels))
     }
@@ -833,18 +914,29 @@ fn blur_shadow_bits(bits: &[u8], width: usize, height: usize) -> Vec<f32> {
     result
 }
 
+/// Adds one light to a light map. `key` identifies the light for
+/// `LT_Flicker`'s random entry.
+#[allow(clippy::too_many_arguments)]
 fn add_light(
     pixels: &mut [Vec3],
     locations: &[Vec3],
     normal: Vec3,
     shadow: &[f32],
     light: LightActor,
+    key: usize,
+    animation: &LightAnimation,
 ) {
     let radius = light.world_radius();
     let radius_squared = radius * radius;
-    let color = light_color(light.hue, light.saturation, light.brightness);
+    let color = hsv_color(light.hue, light.saturation, 255) * animation.brightness(&light, key);
+    if color == Vec3::ZERO {
+        return;
+    }
     let spot_direction = spotlight_direction(light.rotation);
-    for ((pixel, point), &shadow) in pixels.iter_mut().zip(locations).zip(shadow) {
+    let wave_offset = animation.wave_offset(&light);
+    for (texel, ((pixel, point), &shadow)) in
+        pixels.iter_mut().zip(locations).zip(shadow).enumerate()
+    {
         let direction = light.location - *point;
         let distance_squared = direction.length_squared();
         let distance = distance_squared.sqrt();
@@ -853,6 +945,22 @@ fn add_light(
                 shadow * non_incidence_falloff(distance / radius, light.inner_falloff_scale())
             }
             13 => 0.0,
+            // LE_SlowWave and LE_FastWave (HP1 `0x10b04360`, `0x10b04700`):
+            // the non-incidence falloff times a travelling wave.
+            5 | 6 if distance_squared < radius_squared => {
+                let scale = if light.effect == 5 { 1024.0 } else { 512.0 };
+                shadow
+                    * non_incidence_falloff(distance / radius, light.inner_falloff_scale())
+                    * wave_factor(distance, scale, wave_offset)
+            }
+            5 | 6 => 0.0,
+            // LE_Interference (HP1 `0x10b05330`).
+            16 if distance_squared < radius_squared => {
+                shadow
+                    * non_incidence_falloff(distance / radius, light.inner_falloff_scale())
+                    * interference_factor(-direction, wave_offset)
+            }
+            16 => 0.0,
             14 => {
                 let normalized = distance / radius;
                 shadow
@@ -901,6 +1009,7 @@ fn add_light(
             }
             _ => 0.0,
         };
+        let illumination = illumination * animation.waver(light.effect, texel);
         let contribution = (color * illumination).min(Vec3::ONE);
         if light.dark {
             *pixel = (*pixel - contribution).max(Vec3::ZERO);
@@ -941,6 +1050,65 @@ fn lightmap_image(width: usize, height: usize, pixels: &[Vec3]) -> LightmapImage
 mod tests {
     use super::*;
 
+    fn animated_light(light_type: u8, effect: u8) -> LightActor {
+        LightActor {
+            location: Vec3::new(40.0, 0.0, 0.0),
+            light_type,
+            effect,
+            brightness: 255,
+            saturation: 255,
+            radius: 8,
+            period: 32,
+            ..LightActor::default()
+        }
+    }
+
+    fn lit(light: LightActor, animation: &LightAnimation) -> Vec<Vec3> {
+        let locations = (0..32)
+            .map(|step| Vec3::new(0.0, step as f32 * 4.0, 0.0))
+            .collect::<Vec<_>>();
+        let mut pixels = vec![Vec3::ZERO; locations.len()];
+        add_light(
+            &mut pixels,
+            &locations,
+            Vec3::X,
+            &vec![1.0; locations.len()],
+            light,
+            0,
+            animation,
+        );
+        pixels
+    }
+
+    #[test]
+    fn animated_lights_change_light_maps_over_time() {
+        for (light_type, effect) in [(2, 0), (7, 0), (1, 5), (1, 6), (1, 16)] {
+            let light = animated_light(light_type, effect);
+            let mut animation = LightAnimation::default();
+            animation.tick(1.0);
+            let before = lit(light, &animation);
+            animation.tick(1.3);
+            let after = lit(light, &animation);
+            assert!(before.iter().any(|pixel| *pixel != Vec3::ZERO));
+            assert_ne!(before, after, "type {light_type} effect {effect}");
+        }
+    }
+
+    #[test]
+    fn wavers_scale_each_texel_by_its_random_entry() {
+        let steady = animated_light(1, 0);
+        let mut animation = LightAnimation::default();
+        animation.tick(2.0);
+        let base = lit(steady, &animation);
+        for effect in [1, 2, 3] {
+            let waver = lit(LightActor { effect, ..steady }, &animation);
+            for (texel, (waver, base)) in waver.iter().zip(&base).enumerate() {
+                let expected = *base * animation.waver(effect, texel);
+                assert!((*waver - expected).length() < 0.000_01);
+            }
+        }
+    }
+
     #[test]
     fn shadow_mask_uses_little_endian_bits_and_ue1_blur() {
         assert_eq!(blur_shadow_bits(&[0b0000_0001], 1, 1), vec![2.0]);
@@ -960,12 +1128,28 @@ mod tests {
         let locations = [Vec3::ZERO];
         let shadow = [1.0];
         let mut authored = [Vec3::ZERO];
-        add_light(&mut authored, &locations, Vec3::X, &shadow, light);
+        add_light(
+            &mut authored,
+            &locations,
+            Vec3::X,
+            &shadow,
+            light,
+            0,
+            &LightAnimation::default(),
+        );
         assert!(authored[0].length_squared() > 0.0);
 
         light.brightness = 0;
         let mut dark = [Vec3::ZERO];
-        add_light(&mut dark, &locations, Vec3::X, &shadow, light);
+        add_light(
+            &mut dark,
+            &locations,
+            Vec3::X,
+            &shadow,
+            light,
+            0,
+            &LightAnimation::default(),
+        );
         assert_eq!(dark[0], Vec3::ZERO);
     }
 
@@ -981,7 +1165,15 @@ mod tests {
             ..Default::default()
         };
         let mut pixels = [Vec3::splat(0.1)];
-        add_light(&mut pixels, &[Vec3::ZERO], Vec3::X, &[1.0], light);
+        add_light(
+            &mut pixels,
+            &[Vec3::ZERO],
+            Vec3::X,
+            &[1.0],
+            light,
+            0,
+            &LightAnimation::default(),
+        );
         assert_eq!(pixels[0], Vec3::ZERO);
     }
 
@@ -1015,6 +1207,8 @@ mod tests {
             Vec3::X,
             &[1.0],
             near_far_light,
+            0,
+            &LightAnimation::default(),
         );
         assert_eq!(unscaled[0], Vec3::ZERO);
         let mut scaled = [Vec3::ZERO];
@@ -1027,6 +1221,8 @@ mod tests {
                 draw_scale: 15.0,
                 ..near_far_light
             },
+            0,
+            &LightAnimation::default(),
         );
         assert!(scaled[0].length_squared() > 0.0);
     }
@@ -1064,8 +1260,16 @@ mod tests {
             ..Default::default()
         };
         let mut pixels = [Vec3::ZERO];
-        add_light(&mut pixels, &[Vec3::ZERO], Vec3::X, &[1.0], light);
-        let expected = light_color(0, 0, 255) * (1.0 + 2.0 * 0.125 - 3.0 * 0.25);
+        add_light(
+            &mut pixels,
+            &[Vec3::ZERO],
+            Vec3::X,
+            &[1.0],
+            light,
+            0,
+            &LightAnimation::default(),
+        );
+        let expected = crate::light_color(0, 0, 255) * (1.0 + 2.0 * 0.125 - 3.0 * 0.25);
         assert!(
             (pixels[0] - expected).abs().max_element() < 1e-5,
             "{}",

@@ -54,6 +54,8 @@ pub struct ActorProperties {
     pub light_radius_inner: Option<u8>,
     pub light_effect: Option<u8>,
     pub light_cone: Option<u8>,
+    pub light_period: Option<u8>,
+    pub light_phase: Option<u8>,
     pub dark_light: Option<bool>,
     pub special_lit: Option<bool>,
     pub volume_brightness: Option<u8>,
@@ -216,6 +218,12 @@ impl ActorProperties {
                 }
                 ("LightCone", PropertyKind::Byte, _) => {
                     properties.light_cone = Some(value.read_u8()?);
+                }
+                ("LightPeriod", PropertyKind::Byte, _) => {
+                    properties.light_period = Some(value.read_u8()?);
+                }
+                ("LightPhase", PropertyKind::Byte, _) => {
+                    properties.light_phase = Some(value.read_u8()?);
                 }
                 ("bDarkLight", PropertyKind::Bool, _) => {
                     properties.dark_light = property.bool_value;

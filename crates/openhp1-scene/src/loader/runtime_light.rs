@@ -144,47 +144,54 @@ impl LoadedScene {
             light_export,
             &self.actor_render.lights,
             &self.actor_render.light_brightnesses,
+            &self.actor_render.light_animation,
         )?;
         let mut lightmaps_changed = false;
         for (index, image) in lightmaps {
             lightmaps_changed |= self.replace_static_lightmap(index, image)?;
         }
-        let world_lightmaps = self.actor_render.model.light_maps.len();
-        for (offset, lightmap) in self.actor_render.brush_lightmaps.iter().enumerate() {
-            if !lightmap
+        for offset in 0..self.actor_render.brush_lightmaps.len() {
+            let lightmap = &self.actor_render.brush_lightmaps[offset];
+            if lightmap
                 .model
                 .lightmap_uses_light(lightmap.lightmap, light_export)?
             {
-                continue;
+                lightmaps_changed |= self.relight_brush_lightmap(offset)?;
             }
-            let image = lightmap
-                .model
-                .brush_lightmap(
-                    &self.actor_render.map,
-                    &self.actor_render.model,
-                    lightmap.lightmap,
-                    lightmap.frame,
-                    lightmap.center,
-                    &self.actor_render.lights,
-                    &self.actor_render.light_brightnesses,
-                )?
-                .image;
-            let index = world_lightmaps + offset;
-            let destination = self
-                .render
-                .lightmaps
-                .get_mut(index)
-                .context("relit mover image refers to a missing scene lightmap")?;
-            if *destination == image {
-                continue;
-            }
-            *destination = image;
-            if !self.changed_lightmaps.contains(&index) {
-                self.changed_lightmaps.push(index);
-            }
-            lightmaps_changed = true;
         }
         Ok(lightmaps_changed)
+    }
+
+    /// Rebuilds mover light map `offset` from its brush model's light list.
+    pub(super) fn relight_brush_lightmap(&mut self, offset: usize) -> Result<bool> {
+        let lightmap = &self.actor_render.brush_lightmaps[offset];
+        let image = lightmap
+            .model
+            .brush_lightmap(
+                &self.actor_render.map,
+                &self.actor_render.model,
+                lightmap.lightmap,
+                lightmap.frame,
+                lightmap.center,
+                &self.actor_render.lights,
+                &self.actor_render.light_brightnesses,
+                &self.actor_render.light_animation,
+            )?
+            .image;
+        let index = self.actor_render.model.light_maps.len() + offset;
+        let destination = self
+            .render
+            .lightmaps
+            .get_mut(index)
+            .context("relit mover image refers to a missing scene lightmap")?;
+        if *destination == image {
+            return Ok(false);
+        }
+        *destination = image;
+        if !self.changed_lightmaps.contains(&index) {
+            self.changed_lightmaps.push(index);
+        }
+        Ok(true)
     }
 
     pub fn take_changed_lightmaps(&mut self) -> Vec<usize> {

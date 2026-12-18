@@ -600,6 +600,7 @@ mod tests {
     ) -> RenderScene {
         RenderScene {
             dynamic_lights: Vec::new(),
+            light_animation: Default::default(),
             mesh: openhp1_scene::TriangleMesh {
                 indices: indices.collect(),
                 triangle_surfaces,

@@ -8,9 +8,9 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use openhp1_map::{
-    Actor, ActorProperties, ActorVertexLighting, BrushPolys, BspNode, Level, LightActor, Model,
-    PolyFlags, TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at, hue_saturation_color,
-    light_inner_falloff_scale, light_world_radius,
+    Actor, ActorProperties, ActorVertexLighting, BrushPolys, BspNode, Level, LightActor,
+    LightAnimation, Model, PolyFlags, TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at,
+    hue_saturation_color, light_inner_falloff_scale, light_world_radius,
 };
 use openhp1_mesh::{Mesh, MeshAnimationSequence, SkeletalAnimation};
 use openhp1_package::{
@@ -37,6 +37,7 @@ use crate::{
 mod corona_movers;
 mod dynamic_light;
 mod geometry_reuse;
+mod light_animation;
 mod lumos;
 mod runtime_display;
 mod runtime_light;
@@ -85,6 +86,10 @@ pub struct LoadedScene {
     dynamic_base_lightmaps: HashMap<usize, openhp1_map::LightmapImage>,
     /// Actors whose lighting includes a dynamic light.
     dynamically_lit_actors: HashSet<usize>,
+    /// The world light maps whose light list names each light export.
+    lightmaps_by_light: Option<HashMap<usize, Vec<usize>>>,
+    /// The light exports that were animated last frame.
+    animated_light_exports: HashSet<usize>,
     /// Brush collision of movers that may hide coronas, by brush model.
     mover_collisions: HashMap<SceneObjectId, Option<Arc<BspCollision>>>,
     particles: HashMap<usize, ParticleSystem>,
@@ -111,6 +116,9 @@ struct ActorRenderContext {
     /// keyed by export index.
     lights: HashMap<usize, LightActor>,
     light_brightnesses: HashMap<usize, u8>,
+    /// `Level.TimeSeconds` and the light manager's random tables, which
+    /// animate `LightType` and `LightEffect`.
+    light_animation: LightAnimation,
     class_cache: HashMap<SceneObjectId, ClassState>,
     mesh_cache: HashMap<SceneObjectId, Option<Arc<Mesh>>>,
     brush_cache: HashMap<SceneObjectId, Option<Arc<BrushPolys>>>,
@@ -226,8 +234,10 @@ impl LoadedScene {
             &mut class_cache,
             &mut lights,
         );
+        let mut light_animation = LightAnimation::default();
+        light_animation.tick(0.0);
         let mut lightmaps = model
-            .lightmap_images(&package, &lights)
+            .lightmap_images(&package, &lights, &light_animation)
             .context("failed to reconstruct static lightmaps")?;
         let fake_backdrop_surfaces = model
             .surfaces
@@ -305,6 +315,7 @@ impl LoadedScene {
             vertex_lighting,
             lights,
             light_brightnesses: HashMap::new(),
+            light_animation,
             class_cache,
             mesh_cache: HashMap::new(),
             brush_cache: HashMap::new(),
@@ -388,6 +399,8 @@ impl LoadedScene {
                         world_radius: light.world_radius,
                         inner_falloff_scale: light_inner_falloff_scale(light.radius_inner),
                         cone: light.cone,
+                        period: light.period,
+                        phase: light.phase,
                         dark: light.dark,
                         special_lit: light.special_lit,
                         volume_brightness: light.volume_brightness,
@@ -463,6 +476,7 @@ impl LoadedScene {
             levels,
             render: RenderScene {
                 dynamic_lights: Vec::new(),
+                light_animation: Default::default(),
                 mesh,
                 textures,
                 lightmaps,
@@ -507,6 +521,8 @@ impl LoadedScene {
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: HashMap::new(),
             dynamically_lit_actors: HashSet::new(),
+            lightmaps_by_light: None,
+            animated_light_exports: HashSet::new(),
             mover_collisions: HashMap::new(),
             particles: HashMap::new(),
             free_geometry: Vec::new(),
@@ -4366,6 +4382,7 @@ fn append_scene_actor_brush(
         vertex_lighting,
         lights,
         light_brightnesses,
+        light_animation,
         class_cache,
         brush_cache,
         decoded_textures,
@@ -4425,6 +4442,7 @@ fn append_scene_actor_brush(
         model: &brush_model,
         lights: brush_lights,
         brightnesses: light_brightnesses,
+        animation: light_animation,
         lightmaps: brush_lightmaps,
     });
     match append_actor_brush(
@@ -4561,6 +4579,7 @@ struct BrushLighting<'a> {
     model: &'a Arc<Model>,
     lights: &'a HashMap<usize, LightActor>,
     brightnesses: &'a HashMap<usize, u8>,
+    animation: &'a LightAnimation,
     lightmaps: &'a mut Vec<SceneBrushLightmap>,
 }
 
@@ -4723,6 +4742,7 @@ fn brush_polygon_lightmap(
         center,
         lighting.lights,
         lighting.brightnesses,
+        lighting.animation,
     )?;
     lit.authored.special_lit = polygon.poly_flags.contains(PolyFlags::SPECIAL_LIT);
     let index = world.light_maps.len() + lighting.lightmaps.len();
@@ -8204,6 +8224,7 @@ mod tests {
             levels: Vec::new(),
             render: crate::RenderScene {
                 dynamic_lights: Vec::new(),
+                light_animation: Default::default(),
                 mesh: openhp1_map::TriangleMesh {
                     positions: vec![glam::Vec3::ZERO; 4],
                     texture_coordinates: vec![glam::Vec2::ZERO; 4],
@@ -8279,6 +8300,8 @@ mod tests {
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: Default::default(),
             dynamically_lit_actors: Default::default(),
+            lightmaps_by_light: None,
+            animated_light_exports: Default::default(),
             mover_collisions: Default::default(),
             particles: [(
                 0,
@@ -8329,6 +8352,7 @@ mod tests {
                 vertex_lighting,
                 lights: Default::default(),
                 light_brightnesses: Default::default(),
+                light_animation: Default::default(),
                 class_cache: Default::default(),
                 mesh_cache: Default::default(),
                 brush_cache: Default::default(),

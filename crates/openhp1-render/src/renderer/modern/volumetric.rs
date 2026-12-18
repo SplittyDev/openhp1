@@ -734,6 +734,8 @@ mod tests {
             world_radius: 200.0,
             inner_falloff_scale: 1.0,
             cone: 128,
+            period: 0,
+            phase: 0,
             dark: false,
             volume_brightness: 64,
             volume_fog: 128,
@@ -772,6 +774,7 @@ mod tests {
         large_fallback.radius = 255;
         let scene = RenderScene {
             dynamic_lights: Vec::new(),
+            light_animation: Default::default(),
             mesh: TriangleMesh::default(),
             textures: vec![TextureImage {
                 width: 2,
