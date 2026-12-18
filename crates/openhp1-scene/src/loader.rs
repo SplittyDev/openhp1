@@ -1832,7 +1832,7 @@ impl LoadedScene {
             .collect()
     }
 
-    pub(crate) fn runtime_weapon_poses(&self) -> Result<Vec<(usize, [f32; 3], [i32; 3])>> {
+    pub fn runtime_weapon_poses(&self) -> Result<Vec<(usize, [f32; 3], [i32; 3])>> {
         let mut poses = Vec::new();
         for animation in &self.animations {
             let Some(transform) = animation.weapon_rotation_frame()? else {
