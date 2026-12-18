@@ -236,8 +236,31 @@ impl ConsoleCommandHost for ConsoleCommands {
                 response.output = config_value(&state, remaining[0], remaining[1])
             }
             "set" if remaining.len() >= 2 && remaining[0].eq_ignore_ascii_case("input") => {
+                // HP2 `Core.dll` `UObject::StaticExec` sends `SET` to
+                // `GlobalSetProperty` (`0x1015f300`) with Immediate set. It
+                // updates every live object and the class defaults, then
+                // calls `SaveConfig` at once rather than waiting for `FLUSH`.
                 let value = remaining[2..].join(" ");
-                set_config_value(&mut state, "User", "Engine.Input", remaining[1], value);
+                if state.persist {
+                    state.pending_config.remove(&(
+                        "user".to_owned(),
+                        "engine.input".to_owned(),
+                        remaining[1].to_ascii_lowercase(),
+                    ));
+                    response.handled = state
+                        .packages
+                        .save_config(
+                            "User",
+                            &[ConfigEntry {
+                                section: "Engine.Input".to_owned(),
+                                key: remaining[1].to_owned(),
+                                values: vec![value],
+                            }],
+                        )
+                        .is_ok();
+                } else {
+                    set_config_value(&mut state, "User", "Engine.Input", remaining[1], value);
+                }
             }
             "set" if remaining.len() >= 3 => {
                 let section = config_section(&state, remaining[0]);
@@ -780,7 +803,23 @@ mod tests {
             "PlayerPawn",
             "set ini:Engine.Engine.AudioDevice MusicVolume 200",
         );
-        commands.console_command(0, "PlayerPawn", "SET Input W Jump");
+        assert!(
+            commands
+                .console_command(0, "PlayerPawn", "SET Input W Jump")
+                .handled
+        );
+        // `SET` saves the user configuration at once, before any `FLUSH`,
+        // so the live key bindings read it back immediately.
+        assert_eq!(
+            fs::read_to_string(settings.join("User.ini")).unwrap(),
+            "[Engine.Input]\nW=Jump\n",
+        );
+        assert_eq!(
+            commands
+                .config_value("User", "Engine.Input", "W")
+                .as_deref(),
+            Some("Jump")
+        );
         commands.console_command(
             0,
             "PlayerPawn",
@@ -793,7 +832,7 @@ mod tests {
         assert!(overlay.contains("[Galaxy.GalaxyAudioSubsystem]\nmusicvolume=200"));
         assert_eq!(
             fs::read_to_string(settings.join("User.ini")).unwrap(),
-            "[Engine.Input]\nw=Jump\n",
+            "[Engine.Input]\nW=Jump\n",
         );
         commands
             .save_config_value(

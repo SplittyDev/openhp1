@@ -989,8 +989,16 @@ unimplemented rather than inventing an empty result.
 The host reads configuration from the shared settings overlay. `FLUSH` writes
 only queued changes through that overlay (and only the headless scan's
 in-memory changes are discarded); it never modifies the installed `System`
-directory. `SaveGame N` writes `Saves/saveN.usa` below the same settings
-directory. `open` and `start` with that save name load it. HP2's
+directory. `SET Input <key> <binding>` does not wait for `FLUSH`. HP2
+`Core.dll` `UObject::StaticExec` sends `SET` to `GlobalSetProperty`
+(`0x1015f300`) with Immediate set. That updates the live objects and the class
+defaults, then calls `SaveConfig` straight away. The host therefore writes the
+binding to `User.ini` at once, and the shell picks it up the next time it
+captures input. `HPMenu.FEInputPage.SetKey` depends on this: assigning a key
+that is already an action's second binding sends `SET Input` for the first
+key with the action removed.
+
+`SaveGame N` writes `Saves/saveN.usa` below the same settings directory. `open` and `start` with that save name load it. HP2's
 `UGameEngine::Exec` (`Engine.dll` `0x103a29b5`) always takes `LoadGame`, and
 when its argument starts with a digit it formats `SaveN.usa` below the save
 path and calls `LevelInfo.ServerTravel` with it (`0x103a2b8a`). The script then
