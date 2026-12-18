@@ -554,6 +554,38 @@ fn step(
     if let Err(error) = openhp1_scene::sync_runtime_pose(scene, runtime) {
         errors.record(frame, "pose sync", error);
     }
+    // The game shell's per-frame lighting, seen from the origin.
+    if let Err(error) = scene.refresh_mover_lightmaps() {
+        errors.record(frame, "mover lighting", error);
+    }
+    match runtime.level_time_seconds() {
+        Ok(time) => {
+            if let Err(error) = scene.animate_lights(time) {
+                errors.record(frame, "light animation", error);
+            }
+        }
+        Err(error) => errors.record(frame, "level time", error),
+    }
+    if let Err(error) = scene.refresh_dynamic_lights() {
+        errors.record(frame, "dynamic lighting", error);
+    }
+    if let Err(error) = scene.refresh_corona_movers() {
+        errors.record(frame, "corona movers", error);
+    }
+    for actor in scene.life_span_sprite_actors() {
+        match runtime.actor_life_span(actor) {
+            Ok(Some((life_span, default))) => {
+                if let Err(error) = scene.set_sprite_life_span(actor, life_span, default) {
+                    errors.record(frame, "sprite frame", error);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => errors.record(frame, "sprite life span", error),
+        }
+    }
+    if let Err(error) = scene.light_actors(glam::Vec3::ZERO, Default::default(), delta_time()) {
+        errors.record(frame, "actor lighting", error);
+    }
     if std::env::var_os("PROBE_AIM_MOUSE").is_some()
         && let Some((start, end)) = std::env::var("PROBE_AIM").ok().and_then(|v| {
             let (a, b) = v.split_once(',')?;
