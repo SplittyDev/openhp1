@@ -41,6 +41,7 @@ mod dynamic_light;
 mod geometry_reuse;
 mod light_animation;
 mod lumos;
+mod mover_lightmaps;
 mod runtime_display;
 mod runtime_light;
 mod scripted_texture;
@@ -145,8 +146,19 @@ struct ActorRenderContext {
 struct SceneBrushLightmap {
     model: Arc<Model>,
     lightmap: usize,
+    /// The mover that owns the polygon.
+    actor_index: usize,
+    /// The polygon in brush space.
+    polygon: openhp1_map::BrushPolygon,
+    /// The mover's `Location` and `Rotation` when the light map was last
+    /// lit. `Render.dll` rebuilds a cached mover light map when either
+    /// changes (HP1 `0x10b08a9b`).
+    location: Vec3,
+    rotation: Rotator,
     frame: openhp1_map::SurfaceFrame,
     center: Vec3,
+    /// The light map laid out on `frame`, for adding dynamic lights.
+    surface: Option<openhp1_map::DynamicLightmapSurface>,
     image: openhp1_map::LightmapImage,
     authored: openhp1_map::AuthoredLightmap,
 }
@@ -697,6 +709,17 @@ impl LoadedScene {
             &mut self.sprites,
             &mut self.water_animations,
         );
+        // A spawned mover's polygon light maps follow the existing ones.
+        let lit = self.actor_render.model.light_maps.len();
+        for lightmap in self
+            .actor_render
+            .brush_lightmaps
+            .iter()
+            .skip(self.render.lightmaps.len().saturating_sub(lit))
+        {
+            self.changed_lightmaps.push(self.render.lightmaps.len());
+            self.render.lightmaps.push(lightmap.image.clone());
+        }
         if let Some(render) = actor.render.take() {
             actor.render = Some(self.place_actor_geometry(actor_index, &mark, render));
         }
@@ -4077,6 +4100,7 @@ fn append_scene_actor_render(
         append_scene_actor_brush(
             actor_render,
             scene_actor,
+            actor_index,
             state,
             render_mesh,
             textures,
@@ -4387,6 +4411,7 @@ fn particle_render_primitive_positions(
 fn append_scene_actor_brush(
     actor_render: &mut ActorRenderContext,
     scene_actor: &mut SceneActor,
+    actor_index: usize,
     state: &ActorState,
     render_mesh: &mut openhp1_map::TriangleMesh,
     textures: &mut Vec<TextureImage>,
@@ -4462,6 +4487,9 @@ fn append_scene_actor_brush(
         &HashMap::new()
     };
     let brush_lighting = (!state.dynamic_light_mover).then_some(BrushLighting {
+        actor_index,
+        location: state.location,
+        rotation: state.rotation,
         package: &brush_object.package,
         model: &brush_model,
         lights: brush_lights,
@@ -4599,6 +4627,9 @@ struct AppendedActorMesh {
 
 /// The brush model whose light maps light a mover's polygons.
 struct BrushLighting<'a> {
+    actor_index: usize,
+    location: Vec3,
+    rotation: Rotator,
     package: &'a Arc<Package>,
     model: &'a Arc<Model>,
     lights: &'a HashMap<usize, LightActor>,
@@ -4774,12 +4805,21 @@ fn brush_polygon_lightmap(
         lighting.animation,
     )?;
     lit.authored.special_lit = polygon.poly_flags.contains(PolyFlags::SPECIAL_LIT);
+    let surface =
+        lighting
+            .model
+            .dynamic_lightmap_surface(brush_index, frame, lit.authored.special_lit)?;
     let index = world.light_maps.len() + lighting.lightmaps.len();
     lighting.lightmaps.push(SceneBrushLightmap {
         model: Arc::clone(lighting.model),
         lightmap: brush_index,
+        actor_index: lighting.actor_index,
+        polygon: polygon.clone(),
+        location: lighting.location,
+        rotation: lighting.rotation,
         frame,
         center,
+        surface,
         image: lit.image,
         authored: lit.authored,
     });

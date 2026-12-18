@@ -46,24 +46,25 @@ impl LoadedScene {
         Ok(true)
     }
 
-    /// Re-adds the dynamic lights to every world light map they reach, and
-    /// restores the static image of each light map they no longer reach.
+    /// Re-adds the dynamic lights to every world and mover light map they
+    /// reach, and restores the static image of each light map they no longer
+    /// reach.
     fn composite_dynamic_lightmaps(&mut self) -> Result<()> {
-        if self.dynamic_lightmap_surfaces.is_none() {
-            if self.dynamic_lights.is_empty() {
-                return Ok(());
-            }
-            self.dynamic_lightmap_surfaces = Some(
-                self.actor_render
-                    .model
-                    .dynamic_lightmap_surfaces()
-                    .context("failed to locate light maps for dynamic lights")?,
-            );
+        if !self.dynamic_lights.is_empty() {
+            self.ensure_dynamic_lightmap_surfaces()?;
         }
+        let world = self.actor_render.model.light_maps.len();
         let surfaces = self
             .dynamic_lightmap_surfaces
-            .as_ref()
-            .expect("computed above");
+            .iter()
+            .flatten()
+            .copied()
+            .chain(
+                self.actor_render
+                    .brush_lightmaps
+                    .iter()
+                    .map(|lightmap| lightmap.surface),
+            );
         let mut reached = std::collections::BTreeMap::<
             usize,
             (
@@ -71,15 +72,21 @@ impl LoadedScene {
                 Vec<(usize, openhp1_map::LightActor)>,
             ),
         >::new();
-        for (index, surface) in surfaces.iter().enumerate() {
+        // World surfaces are listed only once a dynamic light has existed.
+        let offset = if self.dynamic_lightmap_surfaces.is_some() {
+            0
+        } else {
+            world
+        };
+        for (index, surface) in surfaces.enumerate() {
             let Some(surface) = surface else {
                 continue;
             };
             for &(actor_index, light) in &self.dynamic_lights {
                 if surface.reached_by(&light) {
                     reached
-                        .entry(index)
-                        .or_insert_with(|| (*surface, Vec::new()))
+                        .entry(index + offset)
+                        .or_insert_with(|| (surface, Vec::new()))
                         .1
                         .push((actor_index, light));
                 }
@@ -104,6 +111,37 @@ impl LoadedScene {
         Ok(())
     }
 
+    fn ensure_dynamic_lightmap_surfaces(&mut self) -> Result<()> {
+        if self.dynamic_lightmap_surfaces.is_none() {
+            self.dynamic_lightmap_surfaces = Some(
+                self.actor_render
+                    .model
+                    .dynamic_lightmap_surfaces()
+                    .context("failed to locate light maps for dynamic lights")?,
+            );
+        }
+        Ok(())
+    }
+
+    /// The surface of scene light map `index`: a world surface, or a mover
+    /// polygon at its current placement.
+    fn dynamic_lightmap_surface(&mut self, index: usize) -> Result<Option<DynamicLightmapSurface>> {
+        let world = self.actor_render.model.light_maps.len();
+        if let Some(offset) = index.checked_sub(world) {
+            return Ok(self
+                .actor_render
+                .brush_lightmaps
+                .get(offset)
+                .context("dynamic light reaches a missing mover lightmap")?
+                .surface);
+        }
+        self.ensure_dynamic_lightmap_surfaces()?;
+        Ok(self
+            .dynamic_lightmap_surfaces
+            .as_ref()
+            .and_then(|surfaces| surfaces.get(index).copied().flatten()))
+    }
+
     /// Adds `lights` to the static image of light map `index`.
     fn composite_lightmap(
         &mut self,
@@ -123,8 +161,17 @@ impl LoadedScene {
                 self.dynamic_base_lightmaps.entry(index).or_insert(image)
             }
         };
-        let image = self.actor_render.model.add_dynamic_lights(
-            index,
+        // A mover polygon's light map belongs to its brush model.
+        let world = self.actor_render.model.light_maps.len();
+        let (model, local) = match index.checked_sub(world) {
+            Some(offset) => {
+                let lightmap = &self.actor_render.brush_lightmaps[offset];
+                (&*lightmap.model, lightmap.lightmap)
+            }
+            None => (&self.actor_render.model, index),
+        };
+        let image = model.add_dynamic_lights(
+            local,
             surface,
             base,
             lights,
@@ -150,32 +197,37 @@ impl LoadedScene {
         Ok(())
     }
 
-    /// Stores a rebuilt static light map image. When dynamic lights reach the
-    /// light map, they are added on top of it again.
+    /// Stores a rebuilt static light map image and adds the dynamic lights
+    /// that reach the light map on top of it. Returns whether the stored
+    /// image changed.
     pub(super) fn replace_static_lightmap(
         &mut self,
         index: usize,
         image: LightmapImage,
     ) -> Result<bool> {
-        let Some(base) = self.dynamic_base_lightmaps.get_mut(&index) else {
-            let changed = self.render.lightmaps.get(index) != Some(&image);
-            self.replace_lightmap(index, image)?;
-            return Ok(changed);
+        let surface = if self.dynamic_lights.is_empty() {
+            None
+        } else {
+            self.dynamic_lightmap_surface(index)?
         };
-        *base = image;
-        let surface = self
-            .dynamic_lightmap_surfaces
-            .as_ref()
-            .and_then(|surfaces| surfaces.get(index).copied().flatten())
-            .context("composited lightmap has no dynamic light surface")?;
-        let lights = self
-            .dynamic_lights
-            .iter()
-            .copied()
-            .filter(|(_, light)| surface.reached_by(light))
-            .collect::<Vec<_>>();
+        let lights = surface.map_or_else(Vec::new, |surface| {
+            self.dynamic_lights
+                .iter()
+                .copied()
+                .filter(|(_, light)| surface.reached_by(light))
+                .collect::<Vec<_>>()
+        });
         let before = self.render.lightmaps.get(index).cloned();
-        self.composite_lightmap(index, &surface, &lights)?;
+        match surface.filter(|_| !lights.is_empty()) {
+            Some(surface) => {
+                self.dynamic_base_lightmaps.insert(index, image);
+                self.composite_lightmap(index, &surface, &lights)?;
+            }
+            None => {
+                self.dynamic_base_lightmaps.remove(&index);
+                self.replace_lightmap(index, image)?;
+            }
+        }
         Ok(self.render.lightmaps.get(index) != before.as_ref())
     }
 }

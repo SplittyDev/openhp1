@@ -198,37 +198,59 @@ impl Model {
                 result.push(None);
                 continue;
             };
-            let frame = self.surface_frame(surface_index)?;
-            let lightmap = &self.light_maps[lightmap_index];
-            let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
-            let locations = lightmap_locations(
-                lightmap_index,
-                lightmap,
-                frame.base,
-                frame.texture_u,
-                frame.texture_v,
-                width,
-                height,
-            )?;
-            let Some(&first) = locations.first() else {
-                result.push(None);
-                continue;
-            };
-            let (minimum, maximum) = locations
-                .iter()
-                .fold((first, first), |(minimum, maximum), point| {
-                    (minimum.min(*point), maximum.max(*point))
-                });
-            result.push(Some(DynamicLightmapSurface {
-                frame,
-                special_lit: self.surfaces[surface_index]
-                    .poly_flags
-                    .contains(crate::PolyFlags::SPECIAL_LIT),
-                minimum,
-                maximum,
-            }));
+            result.push(
+                self.dynamic_lightmap_surface(
+                    lightmap_index,
+                    self.surface_frame(surface_index)?,
+                    self.surfaces[surface_index]
+                        .poly_flags
+                        .contains(crate::PolyFlags::SPECIAL_LIT),
+                )?,
+            );
         }
         Ok(result)
+    }
+
+    /// The surface of light map `lightmap_index` laid out on `frame`, for
+    /// adding dynamic lights. A mover polygon passes its current world frame.
+    pub fn dynamic_lightmap_surface(
+        &self,
+        lightmap_index: usize,
+        frame: SurfaceFrame,
+        special_lit: bool,
+    ) -> Result<Option<DynamicLightmapSurface>> {
+        let lightmap = self
+            .light_maps
+            .get(lightmap_index)
+            .ok_or(Error::InvalidIndex {
+                field: "dynamic lightmap",
+                value: i32::try_from(lightmap_index).unwrap_or(i32::MAX),
+                length: self.light_maps.len(),
+            })?;
+        let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
+        let locations = lightmap_locations(
+            lightmap_index,
+            lightmap,
+            frame.base,
+            frame.texture_u,
+            frame.texture_v,
+            width,
+            height,
+        )?;
+        let Some(&first) = locations.first() else {
+            return Ok(None);
+        };
+        let (minimum, maximum) = locations
+            .iter()
+            .fold((first, first), |(minimum, maximum), point| {
+                (minimum.min(*point), maximum.max(*point))
+            });
+        Ok(Some(DynamicLightmapSurface {
+            frame,
+            special_lit,
+            minimum,
+            maximum,
+        }))
     }
 
     /// Adds dynamic lights to a world light map's static image, as

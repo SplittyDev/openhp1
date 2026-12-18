@@ -179,19 +179,7 @@ impl LoadedScene {
             )?
             .image;
         let index = self.actor_render.model.light_maps.len() + offset;
-        let destination = self
-            .render
-            .lightmaps
-            .get_mut(index)
-            .context("relit mover image refers to a missing scene lightmap")?;
-        if *destination == image {
-            return Ok(false);
-        }
-        *destination = image;
-        if !self.changed_lightmaps.contains(&index) {
-            self.changed_lightmaps.push(index);
-        }
-        Ok(true)
+        self.replace_static_lightmap(index, image)
     }
 
     pub fn take_changed_lightmaps(&mut self) -> Vec<usize> {

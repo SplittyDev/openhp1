@@ -52,9 +52,9 @@ on world BSP geometry.
    copy of each reached static light map, saturating on top of it, and
    restores the static image once none reaches it; Modern evaluates them from
    a fixed-size slot buffer. Actor vertex lighting is described below.
-   Modern applies dynamic
-   lights to mover brush light maps as to world ones, but Classic does not
-   composite them there. Lights animate from `Level.TimeSeconds`.
+   Both paths apply dynamic
+   lights to mover brush light maps as to world ones; Classic composites
+   them onto the mover polygon's light map at its current placement. Lights animate from `Level.TimeSeconds`.
    `URender::GlobalLighting` (HP1 `0x10b06810`) scales `LightBrightness / 255`
    through a ten-entry `LightType` table (`0x10b38288`) and clamps it:
    Pulse `0.6 + 0.39 sin`, SubtlePulse `0.9 + 0.09 sin`, Blink on odd rounded
@@ -687,9 +687,14 @@ its lighting. Movers with `bDynamicLightMover` (`Mover+0x38` bit 5, actor
 `+0x340`, set in HP2's Adv7SlythComRoom and Grandstaircase_hub) take another
 `Render.dll` branch. It lights their light maps from the lights reaching the
 actor's current leaf (`+0xb8`), without the baked light list or shadow bits.
-That branch is not modelled yet, so those movers keep vertex lighting. Classic
-mover images are built at the mover's initial placement and are not yet
-rebuilt when it moves.
+That branch is not modelled yet, so those movers keep vertex lighting.
+`Render.dll` caches each mover light map with the mover's `Location`,
+`Rotation` and leaf, and rebuilds it when they differ (HP1 `0x10b08a9b`).
+Classic likewise relights a mover's polygon light maps at its new world frame
+whenever its `Location` or `Rotation` changes
+(`LoadedScene::refresh_mover_lightmaps`). It then adds the dynamic lights
+that reach the moved light map. Modern already lights mover texels at their
+current world positions.
 Mesh actors instead pivot around
 their `Location + PrePivot` origin. Sprite actors use texture-sized quads
 aligned to the active UE1 view axes. Both games' `Render.dll` sprite setup
