@@ -516,8 +516,10 @@ Static `bMeshEnviroMap` uses camera-relative reflection coordinates with the
 native Actor → Region.Zone → LevelInfo texture fallback. `HPBase.spellEcto`
 authors the actor-texture branch but was cut; a full-package import scan finds
 no shipped user, and no class or map authors either fallback value. Effective
-but unsupported `Texture`, `bUnlit`, or dynamic
-`bMeshEnviroMap` assignments remain deduplicated diagnostics. `ParticleFX` is
+but unsupported `bUnlit` or dynamic `bMeshEnviroMap` assignments remain
+deduplicated diagnostics. A restored save reports such a property only when
+its saved value differs from the one the scene was built with: the actor's
+pre-restore value, else its class default, else the property's zero value. `ParticleFX` is
 excluded because its live instance state is synchronized separately each
 frame.
 

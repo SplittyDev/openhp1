@@ -648,7 +648,6 @@ fn is_unsupported_scene_property(name: &str) -> bool {
         "LightRadius",
         "LightSaturation",
         "LODBias",
-        "Texture",
         "VolumeBrightness",
     ]
     .iter()
@@ -1418,7 +1417,7 @@ mod tests {
     #[test]
     fn identifies_scene_properties_that_runtime_does_not_project() {
         assert!(!is_unsupported_scene_property("MultiSkins"));
-        assert!(is_unsupported_scene_property("Texture"));
+        assert!(!is_unsupported_scene_property("Texture"));
         assert!(is_unsupported_scene_property("bUnlit"));
         assert!(is_unsupported_scene_property("bMeshEnviroMap"));
         assert!(!is_unsupported_scene_property("DrawScale"));
