@@ -4429,9 +4429,12 @@ fn append_scene_actor_brush(
         water_animations,
     ) {
         Ok(Some(render)) => scene_actor.render = Some(render),
-        // A brush whose Polys hold no polygon of three vertices, such as an
-        // empty CSG brush, has nothing to draw.
-        Ok(None) => {}
+        // A brush whose Polys hold no polygon, such as an empty CSG brush,
+        // has nothing to draw.
+        Ok(None) if polys.polygons.is_empty() => {}
+        Ok(None) => scene_actor
+            .diagnostics
+            .push("brush contains no renderable polygons".to_owned()),
         Err(error) => scene_actor
             .diagnostics
             .push(format!("brush assembly failed: {error}")),
