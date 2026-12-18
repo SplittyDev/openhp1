@@ -256,20 +256,19 @@ impl LoadedScene {
         self.actors[actor_index].mesh_transform = Some(transform * current);
         // `DrawLodMesh` derives normals from the drawn positions, whose scale
         // the padded normalization depends on (see `drawn_corner_normals`).
-        let faces = self.actors[actor_index]
+        let mesh = self.actors[actor_index]
             .mesh
             .as_ref()
             .and_then(|mesh| self.actor_render.mesh_cache.get(mesh))
             .and_then(Option::as_ref)
-            .map(|mesh| mesh.animation_faces())
-            .filter(|faces| faces.len().checked_mul(3) == Some(vertices.len()));
-        if let Some(faces) = faces {
+            .filter(|mesh| mesh.animation_faces().len().checked_mul(3) == Some(vertices.len()));
+        if let Some(mesh) = mesh {
             let corners = self
                 .hidden_actor_positions
                 .get(&actor_index)
                 .map(Vec::as_slice)
                 .unwrap_or(&self.render.mesh.positions[vertices.clone()]);
-            let normals = super::drawn_corner_normals(corners, faces, transform * current);
+            let normals = super::drawn_corner_normals(mesh, corners, transform * current);
             self.render.mesh.normals[vertices].copy_from_slice(&normals);
         } else if ratio < 0.0 {
             for normal in &mut self.render.mesh.normals[vertices] {

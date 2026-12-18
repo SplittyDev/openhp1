@@ -3,7 +3,7 @@ use openhp1_package::{ObjectReader, Package};
 
 use crate::{
     Error, Mesh, MeshAnimationNotify, MeshAnimationSequence, Result,
-    geometry::{classic_triangles, lod_triangles, mirror_skeletal_position},
+    geometry::{NormalRule, classic_triangles, lod_triangles, mirror_skeletal_position},
 };
 
 impl Mesh {
@@ -137,6 +137,11 @@ impl Mesh {
                 }),
             vertices,
             face_vertices: geometry.face_vertices,
+            normal_rule: if class == "Mesh" {
+                NormalRule::DrawMesh
+            } else {
+                NormalRule::DrawLodMesh
+            },
             attachment_vertices: geometry.attachment_vertices,
             skeletal: geometry.skeletal.map(|mesh| mesh.mesh),
         })

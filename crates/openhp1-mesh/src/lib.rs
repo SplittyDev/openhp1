@@ -11,7 +11,6 @@ mod types;
 
 pub use actor::{actor_animation, actor_animation_sequences};
 pub use error::{Error, Result};
-pub use geometry::vertex_normals;
 pub use types::{
     Mesh, MeshAnimationNotify, MeshAnimationSequence, MeshSample, MeshTriangle, MeshVertex,
     SkeletalAnimation, SkeletalPose,

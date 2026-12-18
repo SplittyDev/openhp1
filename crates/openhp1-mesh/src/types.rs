@@ -4,7 +4,7 @@ use openhp1_package::ObjectReference;
 use crate::{
     Error, Result,
     decode::checked,
-    geometry::{mirror_skeletal_position, sample_triangles, vertex_normals},
+    geometry::{NormalRule, mirror_skeletal_position, sample_triangles, vertex_normals},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +69,7 @@ pub struct Mesh {
     pub default_animation: ObjectReference,
     pub(crate) vertices: Vec<Vec3>,
     pub(crate) face_vertices: Vec<[usize; 3]>,
+    pub(crate) normal_rule: NormalRule,
     pub(crate) attachment_vertices: Option<[usize; 3]>,
     pub(crate) skeletal: Option<SkeletalMesh>,
 }
@@ -90,6 +91,12 @@ impl Mesh {
 
     pub fn animation_faces(&self) -> &[[usize; 3]] {
         &self.face_vertices
+    }
+
+    /// The vertex normals `Render.dll` lights `positions`, a pose of this
+    /// mesh's frame vertices, with (see `NormalRule`).
+    pub fn vertex_normals(&self, positions: &[Vec3]) -> Vec<Vec3> {
+        vertex_normals(self.normal_rule, positions, &self.face_vertices)
     }
 
     /// Samples a looping animation sequence at a normalized phase.
@@ -152,7 +159,7 @@ impl Mesh {
             .collect::<Vec<_>>();
         // `DrawLodMesh` lights the frame `GetFrame` interpolated, not
         // interpolated frame normals.
-        let normals = vertex_normals(&vertices, &self.face_vertices);
+        let normals = self.vertex_normals(&vertices);
         Ok(MeshSample {
             positions: vertices,
             normals,
@@ -224,7 +231,7 @@ impl Mesh {
             });
         }
         let (positions, root_motion, bone_transforms) = skin_pose(skeletal, pose);
-        let normals = vertex_normals(&positions, &self.face_vertices);
+        let normals = self.vertex_normals(&positions);
         Ok(MeshSample {
             positions,
             normals,
@@ -246,7 +253,7 @@ impl Mesh {
         let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
         let (positions, root_motion, bone_transforms) =
             animation.sample_pose(skeletal, sequence, phase, extract_root_motion)?;
-        let normals = vertex_normals(&positions, &self.face_vertices);
+        let normals = self.vertex_normals(&positions);
         Ok(MeshSample {
             positions,
             normals,
@@ -778,6 +785,7 @@ mod tests {
             default_animation: ObjectReference::None,
             vertices: Vec::new(),
             face_vertices: Vec::new(),
+            normal_rule: NormalRule::DrawLodMesh,
             attachment_vertices: None,
             skeletal: Some(mesh.clone()),
         };
@@ -1055,6 +1063,7 @@ mod tests {
             default_animation: ObjectReference::None,
             vertices: Vec::new(),
             face_vertices: Vec::new(),
+            normal_rule: NormalRule::DrawLodMesh,
             attachment_vertices: None,
             skeletal: Some(skeletal),
         };

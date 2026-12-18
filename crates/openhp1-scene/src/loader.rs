@@ -2568,10 +2568,13 @@ fn transform_animation_pose_positions(
     }
 }
 
+/// Turns `normals` with a rigid `transform`. Each keeps its length, which
+/// `DrawLodMesh` leaves below one where faces cancel (see
+/// `drawn_corner_normals`).
 fn transform_normals(normals: &mut [Vec3], transform: Mat4) {
     let transform = Mat3::from_mat4(transform).inverse().transpose();
     for normal in normals {
-        *normal = (transform * *normal).normalize_or_zero();
+        *normal = (transform * *normal).normalize_or_zero() * normal.length();
     }
 }
 
@@ -2803,7 +2806,7 @@ fn pose_animation(
                 .map_or(*target, |(from, tween)| from[index].lerp(*target, tween)),
         );
     }
-    let normals = drawn_corner_normals(&corners, faces, animation.transform);
+    let normals = drawn_corner_normals(&animation.mesh, &corners, animation.transform);
     let mut vertices = Vec::with_capacity(animation.vertices.len());
     for (((destination, &source), corner), normal) in animation
         .vertices
@@ -2846,13 +2849,14 @@ fn pose_animation(
     })
 }
 
-/// The normals `URender::DrawLodMesh` lights drawn mesh vertices with,
-/// computed from the drawn world-space positions as retail computes them
-/// from its view-space ones. `corners` holds each face's corner positions in
-/// `faces` order, and the result holds one normal per corner. A mirroring
+/// The normals `Render.dll` lights `mesh`'s drawn vertices with, computed
+/// from the drawn world-space positions as retail computes them from its
+/// view-space ones. `corners` holds each face's corner positions in
+/// `animation_faces` order, and the result holds one normal per corner. A mirroring
 /// `transform` reverses the transformed faces' cross products, so their sums
 /// are negated to keep the orientation the mesh-space faces give.
-fn drawn_corner_normals(corners: &[Vec3], faces: &[[usize; 3]], transform: Mat4) -> Vec<Vec3> {
+fn drawn_corner_normals(mesh: &Mesh, corners: &[Vec3], transform: Mat4) -> Vec<Vec3> {
+    let faces = mesh.animation_faces();
     let orientation = if Mat3::from_mat4(transform).determinant() < 0.0 {
         -1.0
     } else {
@@ -2863,7 +2867,7 @@ fn drawn_corner_normals(corners: &[Vec3], faces: &[[usize; 3]], transform: Mat4)
     for (&source, &corner) in faces.iter().flatten().zip(corners) {
         positions[source] = corner;
     }
-    let normals = openhp1_mesh::vertex_normals(&positions, faces);
+    let normals = mesh.vertex_normals(&positions);
     faces
         .iter()
         .flatten()
@@ -4988,7 +4992,7 @@ fn append_actor_mesh(
         .flat_map(|triangle| triangle.vertices)
         .map(|vertex| transform.transform_point3(vertex.position))
         .collect::<Vec<_>>();
-    let corner_normals = drawn_corner_normals(&corners, faces, transform);
+    let corner_normals = drawn_corner_normals(mesh, &corners, transform);
     for (triangle_index, triangle) in triangles.iter().enumerate() {
         let material_key = (triangle.poly_flags, triangle.texture_index);
         let surface = if let Some(surface) = actor_materials.get(&material_key) {
@@ -7661,6 +7665,19 @@ mod tests {
         assert!(scene.render.actor_submissions[0].translucent_pass);
         assert!(scene.set_actor_opacity(0, 1.0).unwrap());
         assert!(!scene.render.actor_submissions[0].translucent_pass);
+    }
+
+    #[test]
+    fn turning_normals_keeps_their_length() {
+        // A rotation turns each normal without stretching the near-zero ones
+        // that cancelling faces leave back to unit length.
+        let mut normals = [glam::Vec3::X, glam::Vec3::new(0.0, 0.003, 0.004)];
+        super::transform_normals(
+            &mut normals,
+            glam::Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        );
+        assert!(normals[0].abs_diff_eq(glam::Vec3::Y, 1e-6));
+        assert!(normals[1].abs_diff_eq(glam::Vec3::new(-0.003, 0.0, 0.004), 1e-6));
     }
 
     #[test]

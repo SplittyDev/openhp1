@@ -62,20 +62,25 @@ The weapon actor's world location alone is not its render placement.
 
 ## Vertex normals
 
-`Render.dll`'s `URender::DrawLodMesh` lights a mesh with normals it computes
-each draw from the positions `GetFrame` produced, not from stored or
-interpolated normals. Every face adds its unnormalized edge cross product,
+`Render.dll` lights a mesh with normals it computes each draw from the
+positions `GetFrame` produced, not from stored or interpolated normals.
+`URender::DrawMesh` draws `Mesh` objects: it scales each face's cross product
+by `1 / sqrt(|N|^2 + 0.001)`, sums those at each vertex and normalizes the sum
+to unit length (HP1 decompile lines 10412-10424 and 10548-10558, HP2
+`0x10b0e97c`). It hands `LodMesh` and `SkeletalMesh` objects to
+`URender::DrawLodMesh`, which works differently. Every face adds its unnormalized edge cross product,
 twice its area, to each of its three vertices (HP1 `0x10b11419..0x10b114e9`,
 HP2 `0x10b10cd4..0x10b10db0`). Each vertex sum is then scaled by
 `1 / sqrt(|N|^2 + 0.001)` (HP1 `0x10b11aa0`, HP2 `0x10b11373`; retail reads
-the inverse square root from a table). Actor flag bit `0x10` (HP1 offset
+the inverse square root from a table). Actor flag bit `0x10` (`bMeshCurvy`, HP1 offset
 `0x198`, HP2 `0x1bc`) replaces the sums with radial normals; OpenHP1 does not
 model that branch.
 
 Retail draws in view space, so the padding applies at world scale. OpenHP1
 computes the normals from the drawn world-space positions, as a rigid view
 transform leaves the sums unchanged, and keeps the mesh-space orientation
-under a mirroring actor transform.
+under a mirroring actor transform. Turning an actor turns its stored normals
+without changing their length, and a `DrawScale` change recomputes them.
 
 The padding matters for HP2's robes, which are modelled as back-to-back faces
 sharing their vertices rather than as `PF_TwoSided` faces: their sums cancel

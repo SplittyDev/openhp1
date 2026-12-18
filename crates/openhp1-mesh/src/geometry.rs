@@ -33,7 +33,7 @@ pub(crate) fn classic_triangles(
         }
         faces.push(face);
     }
-    let normals = vertex_normals(vertices, &faces);
+    let normals = vertex_normals(NormalRule::DrawMesh, vertices, &faces);
     let decoded = triangles
         .iter()
         .zip(&faces)
@@ -187,7 +187,7 @@ pub(crate) fn lod_triangles(
             checked(vertices, index, "mesh attachment vertex")?;
         }
     }
-    let normals = vertex_normals(vertices, &face_vertices);
+    let normals = vertex_normals(NormalRule::DrawLodMesh, vertices, &face_vertices);
     let mut triangles = Vec::with_capacity(faces.len());
     for ((indices, material_index), face_vertices) in faces.into_iter().zip(&face_vertices) {
         let &(poly_flags, texture_index) =
@@ -415,26 +415,50 @@ pub(crate) fn sample_triangles(
         .collect()
 }
 
-/// The vertex normals `Render.dll`'s `URender::DrawLodMesh` lights a mesh
-/// with, computed from the positions it draws.
+/// The `Render.dll` routine that draws a mesh, which decides how its vertex
+/// normals are built. `URender::DrawMesh` draws `Mesh` objects and hands
+/// `LodMesh` and `SkeletalMesh` objects to `URender::DrawLodMesh`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NormalRule {
+    DrawMesh,
+    DrawLodMesh,
+}
+
+/// The vertex normals `Render.dll` lights a mesh with, computed each draw
+/// from the positions it draws.
 ///
-/// Every face adds its unnormalized edge cross product, twice its area, to
-/// each of its three vertices (HP1 `0x10b11419`, HP2 `0x10b10cd4`). Each sum
-/// is then scaled by `1 / sqrt(|N|^2 + 0.001)` (HP1 `0x10b11aa0`, HP2
-/// `0x10b11373`; retail reads the inverse square root from a table). Faces
-/// that cancel, such as back-to-back faces sharing their vertices, therefore
-/// leave a near-zero normal instead of an arbitrary unit one.
-pub fn vertex_normals(vertices: &[Vec3], faces: &[[usize; 3]]) -> Vec<Vec3> {
+/// `DrawMesh` scales each face's edge cross product by
+/// `1 / sqrt(|N|^2 + 0.001)`, sums those face normals at each vertex and
+/// normalizes the sum to unit length (HP1 `Render.dll` decompile lines
+/// 10412-10424 and 10548-10558; HP2 `0x10b0e97c`).
+///
+/// `DrawLodMesh` instead adds every face's unnormalized cross product, twice
+/// its area, to each of its vertices (HP1 `0x10b11419`, HP2 `0x10b10cd4`) and
+/// scales each sum by `1 / sqrt(|N|^2 + 0.001)` (HP1 `0x10b11aa0`, HP2
+/// `0x10b11373`). Faces that cancel, such as back-to-back faces sharing their
+/// vertices, therefore leave a near-zero normal instead of an arbitrary unit
+/// one. Retail reads both inverse square roots from a table.
+pub(crate) fn vertex_normals(
+    rule: NormalRule,
+    vertices: &[Vec3],
+    faces: &[[usize; 3]],
+) -> Vec<Vec3> {
     let mut normals = vec![Vec3::ZERO; vertices.len()];
     for &[a, b, c] in faces {
-        let normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
+        let mut normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
+        if rule == NormalRule::DrawMesh {
+            normal /= (normal.length_squared() + 0.001).sqrt();
+        }
         normals[a] += normal;
         normals[b] += normal;
         normals[c] += normal;
     }
     normals
         .into_iter()
-        .map(|normal| normal / (normal.length_squared() + 0.001).sqrt())
+        .map(|normal| match rule {
+            NormalRule::DrawMesh => normal.normalize_or_zero(),
+            NormalRule::DrawLodMesh => normal / (normal.length_squared() + 0.001).sqrt(),
+        })
         .collect()
 }
 
@@ -455,7 +479,7 @@ mod tests {
     #[test]
     fn sums_face_cross_products_and_pads_the_normalization() {
         let vertices = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
-        let normals = vertex_normals(&vertices, &[[0, 1, 2], [0, 3, 1]]);
+        let normals = vertex_normals(NormalRule::DrawLodMesh, &vertices, &[[0, 1, 2], [0, 3, 1]]);
         assert_eq!(normals[0], Vec3::new(0.0, 1.0, 1.0) / 2.001_f32.sqrt());
         assert_eq!(normals[1], normals[0]);
         assert_eq!(normals[2], Vec3::Z / 1.001_f32.sqrt());
@@ -466,7 +490,7 @@ mod tests {
     fn weights_shared_vertex_normals_by_face_area() {
         // A face four times the area of the other dominates their vertex.
         let vertices = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Y * 2.0, Vec3::Z];
-        let normals = vertex_normals(&vertices, &[[0, 1, 2], [0, 3, 1]]);
+        let normals = vertex_normals(NormalRule::DrawLodMesh, &vertices, &[[0, 1, 2], [0, 3, 1]]);
         let sum = Vec3::new(0.0, 2.0, 4.0);
         assert_eq!(normals[0], sum / (sum.length_squared() + 0.001).sqrt());
     }
@@ -480,10 +504,20 @@ mod tests {
             Vec3::new(10.7, 0.9, -2.3),
             Vec3::new(-1.3, 9.1, 4.7),
         ];
-        let normals = vertex_normals(&vertices, &[[0, 1, 2], [1, 0, 2]]);
+        let normals = vertex_normals(NormalRule::DrawLodMesh, &vertices, &[[0, 1, 2], [1, 0, 2]]);
         for normal in normals {
             assert!(normal.length() < 0.01, "{normal:?}");
         }
+    }
+
+    #[test]
+    fn draw_mesh_sums_unit_face_normals_and_normalizes_fully() {
+        // Unlike `DrawLodMesh`, the face area does not weight the sum.
+        let vertices = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Y * 2.0, Vec3::Z];
+        let normals = vertex_normals(NormalRule::DrawMesh, &vertices, &[[0, 1, 2], [0, 3, 1]]);
+        let sum = Vec3::Z * (4.0 / 16.001_f32.sqrt()) + Vec3::Y * (2.0 / 4.001_f32.sqrt());
+        assert_eq!(normals[0], sum.normalize());
+        assert!((normals[2].length() - 1.0).abs() < 1e-6);
     }
 
     #[test]
