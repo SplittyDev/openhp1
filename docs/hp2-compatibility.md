@@ -301,8 +301,8 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     follows the spent share of its class's default `LifeSpan`; OpenHP1 does
     not, because neither game uses it. The setup helpers of both games (HP1 `0x10b30c70`) reject
     `DT_RopeSprite` (4), which OpenHP1 therefore no longer draws. No shipped
-    class default or placed map actor in either game uses 4 or 7, and no
-    embedded script source names either; compiled bytecode was not scanned.
+    class default or placed map actor in either game uses 4 or 7, and
+    compiled bytecode in both games only ever assigns `DrawType` 0, 1 or 2.
   - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
     `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
     `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay

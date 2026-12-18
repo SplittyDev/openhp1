@@ -62,7 +62,8 @@ on world BSP geometry.
    LightPhase * 256` in 65536-unit turns, read from `GMath`'s 16384-sample
    sine table. Only the `LightType`s the games use are modelled: placed and
    default lights in both games use only Steady, Pulse, Flicker and
-   SubtlePulse, so Blink, Strobe, BackdropLight and the palette types keep
+   SubtlePulse, and compiled bytecode only ever assigns `LightType` 0, 1 or
+   4, so Blink, Strobe, BackdropLight and the palette types keep
    the steady brightness. `LE_SlowWave` and `LE_FastWave`
    (`0x10b04360`, `0x10b04700`) multiply the non-incidence falloff by `0.7 +
    0.3 sin(distance * 1024 or 512 - T)`, and `LE_Interference` (`0x10b05330`)
