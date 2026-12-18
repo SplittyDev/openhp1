@@ -8280,6 +8280,9 @@ fn scripted_level_server_travel_emits_a_host_travel_action() {
     runtime
         .scripts
         .insert(object_id(&package, 1), log_event_script(1, "server travel"));
+    runtime
+        .fields
+        .insert((class_id.clone(), "nexturl".to_owned()), None);
     for actor in [1, 2] {
         let object = runtime_actor_id(actor);
         runtime.actor_classes.insert(actor, class_id.clone());
@@ -8316,6 +8319,98 @@ fn scripted_level_server_travel_emits_a_host_travel_action() {
             transfer_items: false,
         }) if url == "?Restart"
     ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn scripted_level_server_travel_keeps_the_first_url() {
+    // The compiled `LevelInfo.ServerTravel` stores a URL only while `NextURL`
+    // is empty, so a later request in the same level never travels.
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-server-travel-latch-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(
+        &package_path,
+        synthetic_runtime_package_with_member("LevelInfo", "ServerTravel"),
+    )
+    .unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .scripts
+        .insert(object_id(&package, 1), log_event_script(1, "server travel"));
+    let next_url = runtime_actor_id(100);
+    runtime.fields.insert(
+        (class_id.clone(), "nexturl".to_owned()),
+        Some(next_url.clone()),
+    );
+    for actor in [1, 2] {
+        let object = runtime_actor_id(actor);
+        runtime.actor_classes.insert(actor, class_id.clone());
+        runtime.actor_objects.insert(actor, object.clone());
+        runtime.object_actors.insert(object, actor);
+        runtime.instances.insert(
+            actor,
+            [(
+                next_url.clone(),
+                StoredValue::Value(Value::String(String::new())),
+            )]
+            .into_iter()
+            .collect(),
+        );
+    }
+    let receiver = runtime
+        .object_handle(runtime.actor_objects[&2].clone())
+        .unwrap();
+    let travel = |runtime: &mut ScriptRuntime, url: &str| {
+        let mut caller = runtime.instances.remove(&1).unwrap();
+        let mut actions = Vec::new();
+        runtime
+            .dispatch_context_call(
+                1,
+                &class,
+                receiver,
+                &package,
+                FunctionCall::Virtual(1),
+                &[Value::String(url.to_owned()), Value::Bool(true)],
+                &mut caller,
+                &mut actions,
+                0,
+            )
+            .unwrap();
+        runtime.instances.insert(1, caller);
+        actions
+            .into_iter()
+            .filter_map(|action| match action {
+                ActorAction::ClientTravel { url, .. } => Some(url),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(travel(&mut runtime, "First.unr"), ["First.unr"]);
+    // What the script's `NextURL = URL` leaves behind.
+    runtime.instances.get_mut(&2).unwrap().insert(
+        next_url,
+        StoredValue::Value(Value::String("First.unr".to_owned())),
+    );
+    assert!(travel(&mut runtime, "Second.unr").is_empty());
     fs::remove_dir_all(root).unwrap();
 }
 

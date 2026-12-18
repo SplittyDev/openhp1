@@ -277,7 +277,8 @@ this: `Triggers.OnResolveGameState` disables `Trigger` on triggers outside the
 current GameState, and `Actor.TriggerEvent` calls `A.Trigger(...)` from script.
 When BeanRewardRoom's countdown triggers `EndLevel`, only the in-state
 `TriggerChangeLevel` (`GrandStaircase_hub` at `GSTATE065`) may travel. Without
-the gate all four ran, and the host took the last request, `Grounds_hub`.
+the gate all four would run, and `ServerTravel` would keep the first one,
+`EntryHall_Hub`.
 
 Context latent calls suspend the caller's state while movement and animation
 completion are polled on the actor that received the call.
@@ -1089,6 +1090,16 @@ outside the old level, such as the spell classes in HP2's `harry.SpellBook`.
 Actor-valued travel properties are omitted until the runtime can remap the
 travelling actors; references to the old level's objects are never copied.
 `LevelInfo.ServerTravel` uses the same host action.
+
+The compiled `LevelInfo.ServerTravel` (HP1 and HP2 `Engine.u`) stores the URL
+in `NextURL` and calls `GameInfo.ProcessServerTravel` only while `NextURL` is
+empty, and the engine travels to `NextURL`. The first request a level
+receives therefore wins, and later ones do nothing. The runtime asks the host
+to travel only when `NextURL` was empty before the call. The host console's
+`ChangeLevel` stand-in also stores its URL in `NextURL`. HP2's BeanRewardRoom
+sends four requests when its timer ends and no GameState screens its
+`TriggerChangeLevel` actors; the first, `EntryHall_Hub`, is the one that
+travels.
 
 Before travelling, the player receives `PreClientTravel` once. Native
 `APlayerPawn::execClientTravel` (HP2 `Engine.dll` `0x10414890`) sends it when

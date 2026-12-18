@@ -494,16 +494,32 @@ impl ScriptRuntime {
                 (Some(name), [Value::String(url), Value::Bool(transfer_items)])
                     if object == host_console_id() && name.eq_ignore_ascii_case("ChangeLevel") =>
                 {
-                    // `HPConsole.ChangeLevel` calls `Level.ServerTravel`, whose
+                    // `HPConsole.ChangeLevel` calls `Level.ServerTravel`, which
+                    // keeps only a level's first URL; when it does, its
                     // `GameInfo.ProcessServerTravel` sends the local player
                     // `PreClientTravel` before the travel.
-                    self.send_pre_client_travel(current_actor, current_instance, actions, depth)?;
-                    actions.push(ActorAction::ClientTravel {
-                        actor: current_actor,
-                        url: url.clone(),
-                        travel_type: 0,
-                        transfer_items: *transfer_items,
-                    });
+                    let accepted = match self.level_info {
+                        Some(level) => self.level_takes_server_travel(
+                            level,
+                            Some((current_actor, &mut *current_instance)),
+                            Some(url),
+                        )?,
+                        None => true,
+                    };
+                    if accepted {
+                        self.send_pre_client_travel(
+                            current_actor,
+                            current_instance,
+                            actions,
+                            depth,
+                        )?;
+                        actions.push(ActorAction::ClientTravel {
+                            actor: current_actor,
+                            url: url.clone(),
+                            travel_type: 0,
+                            transfer_items: *transfer_items,
+                        });
+                    }
                 }
                 (Some(name), [Value::Int(story), event_when_done])
                     if object == host_menu_book_id()
@@ -654,7 +670,8 @@ impl ScriptRuntime {
                         .name(name)
                         .eq_ignore_ascii_case("ServerTravel")
                 })
-                && self.class_has_name(&class, "LevelInfo")? =>
+                && self.class_has_name(&class, "LevelInfo")?
+                && self.level_takes_server_travel(actor, None, None)? =>
             {
                 Some((url.clone(), *transfer_items))
             }

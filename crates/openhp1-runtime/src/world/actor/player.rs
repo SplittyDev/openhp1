@@ -149,18 +149,68 @@ impl ScriptRuntime {
         transfer_items: bool,
     ) -> DispatchResult<Vec<ActorAction>> {
         let level = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
+        let accepted = self.level_takes_server_travel(level, None, None)?;
         let mut actions = self.dispatch_actor_event(
             level,
             "ServerTravel",
             &[Value::String(url.to_owned()), Value::Bool(transfer_items)],
         )?;
-        actions.push(ActorAction::ClientTravel {
-            actor: level,
-            url: url.to_owned(),
-            travel_type: 0,
-            transfer_items,
-        });
+        if accepted {
+            actions.push(ActorAction::ClientTravel {
+                actor: level,
+                url: url.to_owned(),
+                travel_type: 0,
+                transfer_items,
+            });
+        }
         Ok(actions)
+    }
+
+    /// Whether `level`'s `LevelInfo.ServerTravel` takes a new URL. The
+    /// compiled event (HP1 and HP2 `Engine.u`) stores the URL in `NextURL`
+    /// only while `NextURL` is empty, and the engine travels to `NextURL`, so
+    /// the first request a level receives wins and later ones do nothing.
+    /// `store` writes an accepted URL to `NextURL` for callers that stand in
+    /// for the script event. `current` lends the instance of the actor whose
+    /// code is running when that actor is `level`.
+    pub(in crate::world) fn level_takes_server_travel(
+        &mut self,
+        level: usize,
+        current: Option<(usize, &mut InstanceState)>,
+        store: Option<&str>,
+    ) -> DispatchResult<bool> {
+        let class = self
+            .actor_classes
+            .get(&level)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor: level })?;
+        let class = self.resolved_object(&class)?;
+        let mut owned = None;
+        let instance = match current {
+            Some((actor, instance)) if actor == level => instance,
+            _ => owned.insert(
+                self.instances
+                    .remove(&level)
+                    .ok_or(DispatchError::ActiveActorContext { actor: level })?,
+            ),
+        };
+        let result = (|| {
+            let next_url = self.optional_actor_string(&class, instance, "NextURL")?;
+            let Some(next_url) = next_url else {
+                return Ok(true);
+            };
+            if !next_url.is_empty() {
+                return Ok(false);
+            }
+            if let Some(url) = store {
+                self.set_actor_value(&class, instance, "NextURL", Value::String(url.to_owned()))?;
+            }
+            Ok(true)
+        })();
+        if let Some(instance) = owned {
+            self.instances.insert(level, instance);
+        }
+        result.map_err(|message: String| DispatchError::UnresolvedObject { message })
     }
 
     /// Runs the part of `ULevel::SpawnPlayActor` that follows `SetPlayer`
