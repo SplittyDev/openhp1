@@ -3994,7 +3994,10 @@ fn append_scene_actor_render(
         );
         return;
     }
-    if state.draw_type == 8 {
+    // `URender::DrawActorSprite` draws `DT_VerticalSprite` (5) and
+    // `DT_Terraform` (6) nowhere: both fall through to its editor-only
+    // overlays (HP2 `Render.dll` `0x10b33380`, HP1 decompile line 13259).
+    if matches!(state.draw_type, 5 | 6 | 8) {
         return;
     }
     if state.draw_type != 2 {

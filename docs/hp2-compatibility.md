@@ -268,7 +268,14 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
   report no runtime errors; `Adv12Chamber.unr` does not load because its
   world model fails to decode. No input, menus, or longer play has been
   tested. The diagnostics that remain across all maps, most common first:
-  - `DrawType` 5 is not projected into the scene. `Fatness` now is.
+  - `Ch3Diffindo` holds 16 jelly beans whose stored properties are corrupt
+    (`DrawType=5`, `Style=36`, `DrawScale=0`, mostly `bSinglePlayer=False`
+    or a near-zero `OddsOfAppearing`); the bean classes themselves inherit
+    `HPawn`'s `DrawType=2`. `Actor.PreBeginPlay` destroys them through
+    `GameInfo.IsRelevant`, in retail and in OpenHP1. Retail's
+    `DrawActorSprite` has no `DT_VerticalSprite` or `DT_Terraform` branch
+    (HP2 `Render.dll` `0x10b33380`), so the scene draws neither and no longer
+    reports them.
   - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
     `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
     `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay
