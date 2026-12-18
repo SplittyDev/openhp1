@@ -414,3 +414,189 @@ fn empty_model() -> Model {
         linked: false,
     }
 }
+
+/// A wall plane facing +Y at y = 0 holding two coplanar polygons: node 0 is a
+/// plain strip from z = 0 to 96 and node 1, reached through node 0's coplanar
+/// link, a HighLedge strip from z = 96 to 128. Both span x = -64 to 64.
+fn coplanar_ledge_model(second_winding_reversed: bool) -> Model {
+    let mut model = empty_model();
+    let plain = BspSurface {
+        texture: ObjectReference::Export(3),
+        poly_flags: PolyFlags::default(),
+        base_point: 0,
+        normal: 0,
+        texture_u: 0,
+        texture_v: 0,
+        light_map: -1,
+        brush_poly: -1,
+        pan_u: 0,
+        pan_v: 0,
+        brush_actor: ObjectReference::None,
+    };
+    model.surfaces.push(plain.clone());
+    model.surfaces.push(BspSurface {
+        poly_flags: PolyFlags::HIGH_LEDGE,
+        ..plain
+    });
+    let quad = |bottom: f32, top: f32| {
+        [
+            Vec3::new(-64.0, 0.0, bottom),
+            Vec3::new(-64.0, 0.0, top),
+            Vec3::new(64.0, 0.0, top),
+            Vec3::new(64.0, 0.0, bottom),
+        ]
+    };
+    let mut ledge = quad(96.0, 128.0);
+    if second_winding_reversed {
+        ledge.reverse();
+    }
+    model.points = quad(0.0, 96.0).into_iter().chain(ledge).collect();
+    model.vertices = (0..8).map(|point| BspVertex { point, side: 0 }).collect();
+    model.nodes = (0..2)
+        .map(|index| BspNode {
+            plane: [0.0, 1.0, 0.0, 0.0],
+            zone_mask: 0,
+            flags: 0,
+            vertex_pool: index * 4,
+            surface: index,
+            back: -1,
+            front: -1,
+            coplanar: if index == 0 { 1 } else { -1 },
+            collision_bound: -1,
+            render_bound: -1,
+            zones: [0; 2],
+            vertex_count: 4,
+            leaves: [0; 2],
+        })
+        .collect();
+    model
+}
+
+#[test]
+fn hit_node_follows_coplanar_chain_within_tolerance() {
+    let collision = BspCollision::from_model(&coplanar_ledge_model(false)).unwrap();
+    let ledge = |location: Vec3, tolerance: f32| {
+        collision
+            .hit_node(0, location, Vec3::Y, tolerance)
+            .is_some_and(|node| collision.node_has_poly_flag(node, PolyFlags::HIGH_LEDGE))
+    };
+
+    // A location inside the plain strip resolves to that strip.
+    assert_eq!(
+        collision.hit_node(0, Vec3::new(0.0, 15.0, 40.0), Vec3::Y, 42.0),
+        Some(0)
+    );
+    // Outside the plain strip, the chain reaches the HighLedge strip.
+    assert!(ledge(Vec3::new(0.0, 15.0, 110.0), 0.0));
+    assert!(!ledge(Vec3::new(0.0, 15.0, 58.0), 0.0));
+    assert_eq!(
+        collision.hit_node(0, Vec3::new(0.0, 15.0, 58.0), Vec3::Y, 42.0),
+        Some(0)
+    );
+    // Past the side of both strips: within tolerance only.
+    assert_eq!(
+        collision.hit_node(0, Vec3::new(100.0, 15.0, 40.0), Vec3::Y, 42.0),
+        Some(0)
+    );
+    assert_eq!(
+        collision.hit_node(0, Vec3::new(110.0, 15.0, 40.0), Vec3::Y, 42.0),
+        None
+    );
+    // A zero tolerance falls back to the last node whose normal matched.
+    assert_eq!(
+        collision.hit_node(0, Vec3::new(500.0, 15.0, 40.0), Vec3::Y, 0.0),
+        Some(1)
+    );
+    // Normals that differ from the plane by more than the 0.99 cosine skip
+    // every node.
+    let tilted = Vec3::new(0.0, 0.9, 0.436).normalize();
+    assert_eq!(
+        collision.hit_node(0, Vec3::new(0.0, 15.0, 40.0), tilted, 42.0),
+        None
+    );
+}
+
+#[test]
+fn hit_node_starts_from_the_hit_item() {
+    let collision = BspCollision::from_model(&coplanar_ledge_model(false)).unwrap();
+
+    // Starting at the HighLedge node, a location below it within tolerance
+    // accepts that node even though the plain strip contains the location.
+    assert_eq!(
+        collision.hit_node(1, Vec3::new(0.0, 15.0, 58.0), Vec3::Y, 42.0),
+        Some(1)
+    );
+    assert_eq!(
+        collision.hit_node(1, Vec3::new(0.0, 15.0, 50.0), Vec3::Y, 42.0),
+        None
+    );
+}
+
+#[test]
+fn hit_node_first_edge_fixes_winding() {
+    let collision = BspCollision::from_model(&coplanar_ledge_model(true)).unwrap();
+
+    assert_eq!(
+        collision.hit_node(1, Vec3::new(0.0, 15.0, 110.0), Vec3::Y, 0.0),
+        Some(1)
+    );
+    assert_eq!(
+        collision.hit_node(1, Vec3::new(0.0, 15.0, 60.0), Vec3::Y, 0.0),
+        Some(1),
+        "a zero-tolerance miss returns the matching node as the fallback"
+    );
+    assert_eq!(
+        collision.hit_node(1, Vec3::new(0.0, 15.0, 60.0), Vec3::Y, 30.0),
+        None
+    );
+}
+
+#[test]
+fn transformed_hit_node_uses_brush_local_space() {
+    let collision = BspCollision::from_model(&coplanar_ledge_model(false)).unwrap();
+    let rotation = Mat3::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let brush = Vec3::new(1000.0, 0.0, 0.0);
+    // The brush's +Y face points along world -X after the rotation.
+    let world = |local: Vec3| rotation * local + brush;
+
+    assert_eq!(
+        collision.transformed_hit_node(
+            0,
+            world(Vec3::new(0.0, 15.0, 120.0)),
+            rotation * Vec3::Y,
+            42.0,
+            brush,
+            rotation,
+            Vec3::ZERO,
+            Vec3::ONE,
+        ),
+        Some(0),
+        "the plain strip contains the location within tolerance first"
+    );
+    assert_eq!(
+        collision.transformed_hit_node(
+            1,
+            world(Vec3::new(0.0, 15.0, 120.0)),
+            rotation * Vec3::Y,
+            42.0,
+            brush,
+            rotation,
+            Vec3::ZERO,
+            Vec3::ONE,
+        ),
+        Some(1)
+    );
+    assert_eq!(
+        collision.transformed_hit_node(
+            1,
+            world(Vec3::new(0.0, 15.0, 120.0)),
+            Vec3::Y,
+            42.0,
+            brush,
+            rotation,
+            Vec3::ZERO,
+            Vec3::ONE,
+        ),
+        None
+    );
+}

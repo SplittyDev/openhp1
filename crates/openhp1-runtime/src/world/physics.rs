@@ -475,6 +475,8 @@ impl ScriptRuntime {
                 self.try_move_actor(actor, class, step_up.to_array(), instance, actions)?;
                 let mut hit =
                     self.try_move_actor(actor, class, move_delta.to_array(), instance, actions)?;
+                let mut hit_location =
+                    Vec3::from_array(self.actor_vector(class, instance, "Location")?);
                 time_left -= time_left * hit.fraction;
                 move_delta = movement_velocity * time_left;
                 self.try_move_actor(actor, class, (-step_up).to_array(), instance, actions)?;
@@ -487,10 +489,14 @@ impl ScriptRuntime {
                         instance,
                         actions,
                     )?;
+                    hit_location =
+                        Vec3::from_array(self.actor_vector(class, instance, "Location")?);
                     time_left -= time_left * hit.fraction;
                 }
                 if hit.fraction < 1.0 {
-                    if player && self.try_mount(actor, class, instance, hit, actions)? {
+                    if player
+                        && self.try_mount(actor, class, instance, hit, hit_location, actions)?
+                    {
                         return Ok(());
                     }
                     let pushable = if let (true, Some(other)) = (player, hit.actor)

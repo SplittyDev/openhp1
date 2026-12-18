@@ -13161,6 +13161,11 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
     runtime.collision_actors.clear();
     runtime.collision_actors_by_min_x.clear();
     let mut mount_actions = Vec::new();
+    let mount_hit_location = Vec3::from_array(
+        runtime
+            .actor_vector(&rejected_class, &mount_instance, "Location")
+            .unwrap(),
+    );
     assert!(
         runtime
             .try_mount(
@@ -13168,6 +13173,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
                 &rejected_class,
                 &mut mount_instance,
                 brush_hit,
+                mount_hit_location,
                 &mut mount_actions,
             )
             .unwrap(),
@@ -13239,6 +13245,11 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
             .set_actor_value(&rejected_class, &mut angled_instance, name, value)
             .unwrap();
     }
+    let angled_hit_location = Vec3::from_array(
+        runtime
+            .actor_vector(&rejected_class, &angled_instance, "Location")
+            .unwrap(),
+    );
     assert!(
         runtime
             .try_mount(
@@ -13246,6 +13257,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
                 &rejected_class,
                 &mut angled_instance,
                 angled_hit,
+                angled_hit_location,
                 &mut Vec::new(),
             )
             .unwrap(),

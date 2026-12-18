@@ -862,7 +862,26 @@ restore its previous transform when the event returns true; matching retail
 brushes. Accepted remaining overlaps receive `EncroachedBy`.
 Pawn mounting follows HP1's native `APawn::Mount` path: the surface must have
 the authored `bHighLedge` flag, whether it belongs to the level BSP or an
-actor-owned brush such as a mover. The original raised, diagonal, and
+actor-owned brush such as a mover. HP1 and HP2 share the `Mount` body (HP2
+`Engine.dll` `0x103f8e90`): it checks the normal's Z, then that the pawn
+faces into the wall, and only then finds the surface with
+`FCheckResult::BspNode(Tolerance)` (HP1 RVA `0xFE8B0`, HP2 `0x1040c250`),
+passing the largest component of `GetCylinderExtent`, so
+`max(CollisionRadius, CollisionHeight)`. That search starts at the hit's
+plane node and follows its coplanar chain. It takes the first node whose
+plane normal is within `0.99` of the hit normal and whose polygon contains
+`Hit.Location`, the pawn's location at the hit, within the tolerance past
+every edge. If the location is outside the first edge, the remaining edges
+are tested with the opposite sign. Hits on brushes move the location and
+normal into the brush's local space first. A nonzero tolerance returns no
+node when nothing qualifies. The surface owning that node must carry
+`0x1000`. Because the tolerance reaches up to the collision height, a pawn
+whose cylinder catches only the top of a ledge face still finds the
+HighLedge polygon. Ch3Diffindo's shelf beside the Flipendo pillar, a 32-unit
+strip at z 96–128 with open space below, can only be grabbed this way.
+`APawn::stepUp` runs the same lookup with the same tolerance. HP2's falling
+caller (`0x103fca8d`) passes `(0, 0, 1)` as the raise direction.
+The original raised, diagonal, and
 destination extent probes use `ULevel::SingleLineCheck` with `TRACE_Level |
 TRACE_Movers`, ignoring ordinary actors, before the pawn's `Mount` event runs.
 A successful mover mount bases the pawn on that mover. The destination is two

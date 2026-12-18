@@ -329,19 +329,21 @@ impl ScriptRuntime {
         Ok(nearest)
     }
 
+    /// Tests the surface a movement hit landed on for `flag`, finding it
+    /// with the native `FCheckResult::BspNode(tolerance)` search from the
+    /// hit's plane node and the actor's location at the hit.
     pub(in crate::world) fn movement_hit_has_poly_flag(
         &mut self,
         actor: usize,
         instance: &InstanceState,
         hit: MovementHit,
-        start: Vec3,
-        distance: f32,
+        location: Vec3,
+        tolerance: f32,
         flag: PolyFlags,
     ) -> std::result::Result<bool, String> {
-        let Some(fallback_node) = hit.node else {
+        let Some(item) = hit.node else {
             return Ok(false);
         };
-        let end = start - hit.normal * distance;
         if let Some(other) = hit.actor {
             self.ensure_collision_actors(actor, instance)?;
             let Some(other) = self.collision_actors[other]
@@ -353,27 +355,26 @@ impl ScriptRuntime {
             let Some(brush) = other.brush else {
                 return Ok(false);
             };
-            let node = brush
-                .sweep_transformed_aabb(
-                    start,
-                    end,
-                    Vec3::ZERO,
+            return Ok(brush
+                .transformed_hit_node(
+                    item,
+                    location,
+                    hit.normal,
+                    tolerance,
                     other.location,
                     other.rotation,
                     other.pre_pivot,
                     other.main_scale,
                 )
-                .map_or(fallback_node, |surface| surface.node);
-            return Ok(brush.node_has_poly_flag(node, flag));
+                .is_some_and(|node| brush.node_has_poly_flag(node, flag)));
         }
         let collision = self
             .collision
             .as_ref()
             .ok_or_else(|| "surface lookup requires a configured BSP collision model".to_owned())?;
-        let node = collision
-            .line_trace(start, end)
-            .map_or(fallback_node, |surface| surface.node);
-        Ok(collision.node_has_poly_flag(node, flag))
+        Ok(collision
+            .hit_node(item, location, hit.normal, tolerance)
+            .is_some_and(|node| collision.node_has_poly_flag(node, flag)))
     }
 
     pub(super) fn colliding_actors(

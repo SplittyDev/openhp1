@@ -883,6 +883,108 @@ impl BspCollision {
             .is_some_and(|surface| surface.poly_flags.contains(flag))
     }
 
+    /// Finds the polygon a hit landed on, as the native
+    /// `FCheckResult::BspNode(Tolerance)` does (HP1 `Engine.dll` RVA
+    /// `0xFE8B0`, HP2 `0x1040c250`).
+    ///
+    /// The search starts at the hit's plane node and follows its coplanar
+    /// chain. A node qualifies when it has a polygon whose plane normal is
+    /// within `0.99` of `normal` and `location` lies inside every edge, or
+    /// at most `tolerance` units outside it. The first edge fixes the winding:
+    /// if `location` is outside it, the remaining edges are tested with the
+    /// opposite sign. With no qualifying node, a zero tolerance returns the
+    /// last node whose normal matched, and any other tolerance returns none.
+    pub fn hit_node(
+        &self,
+        item: usize,
+        location: Vec3,
+        normal: Vec3,
+        tolerance: f32,
+    ) -> Option<usize> {
+        let mut candidate = None;
+        let mut index = item;
+        loop {
+            let node = self.zone_nodes.get(index)?;
+            let plane = Vec3::new(node.plane[0], node.plane[1], node.plane[2]);
+            let count = usize::from(node.vertex_count);
+            if count != 0 && normal.dot(plane) >= 0.99 {
+                candidate = Some(index);
+                if self.polygon_contains(node, plane, location, tolerance) == Some(true) {
+                    return Some(index);
+                }
+            }
+            let Ok(next) = usize::try_from(node.coplanar) else {
+                return if tolerance == 0.0 { candidate } else { None };
+            };
+            if next == index {
+                return None;
+            }
+            index = next;
+        }
+    }
+
+    /// Runs [`Self::hit_node`] for a hit on an actor-owned brush, moving the
+    /// hit location and normal into the brush's local space first as the
+    /// native lookup does through the brush's `ToLocal` coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub fn transformed_hit_node(
+        &self,
+        item: usize,
+        location: Vec3,
+        normal: Vec3,
+        tolerance: f32,
+        brush_location: Vec3,
+        rotation: Mat3,
+        pre_pivot: Vec3,
+        scale: Vec3,
+    ) -> Option<usize> {
+        if scale.abs().cmple(Vec3::splat(f32::EPSILON)).any() {
+            return None;
+        }
+        let world_to_local = rotation.transpose();
+        self.hit_node(
+            item,
+            world_to_local * (location - brush_location) / scale + pre_pivot,
+            world_to_local * normal / scale,
+            tolerance,
+        )
+    }
+
+    fn polygon_contains(
+        &self,
+        node: &BspNode,
+        plane: Vec3,
+        location: Vec3,
+        tolerance: f32,
+    ) -> Option<bool> {
+        let pool = usize::try_from(node.vertex_pool).ok()?;
+        let count = usize::from(node.vertex_count);
+        let point = |offset: usize| -> Option<Vec3> {
+            let vertex = self.vertices.get(pool.checked_add(offset)?)?;
+            self.points
+                .get(usize::try_from(vertex.point).ok()?)
+                .copied()
+        };
+        let mut sign = 1.0;
+        let mut previous = point(count - 1)?;
+        for offset in 0..count {
+            let current = point(offset)?;
+            let mut side = plane.cross(current - previous);
+            let length_squared = side.length_squared();
+            if length_squared >= 1.0e-8 {
+                side /= length_squared.sqrt();
+            }
+            if (location - current).dot(side) * sign < -tolerance {
+                if offset != 0 {
+                    return Some(false);
+                }
+                sign = -1.0;
+            }
+            previous = current;
+        }
+        Some(true)
+    }
+
     pub fn surface_hit(&self, node: usize) -> Option<SurfaceHit> {
         self.node_surfaces.get(node).copied().flatten()
     }

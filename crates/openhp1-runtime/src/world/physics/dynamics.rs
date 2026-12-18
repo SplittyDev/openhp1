@@ -425,7 +425,9 @@ impl ScriptRuntime {
                 continue;
             }
             if pawn && !hit_pawn {
-                self.try_mount(actor, class, instance, hit, actions)?;
+                let hit_location =
+                    Vec3::from_array(self.actor_vector(class, instance, "Location")?);
+                self.try_mount(actor, class, instance, hit, hit_location, actions)?;
             }
             if calls_hit_wall {
                 self.call_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
@@ -508,27 +510,29 @@ impl ScriptRuntime {
         class: &ResolvedObject,
         instance: &mut InstanceState,
         hit: MovementHit,
+        hit_location: Vec3,
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<bool, String> {
         let max_height = self.actor_float(class, instance, "MaxMountHeight")?;
         if max_height <= 0.0 || !(-0.1..0.7).contains(&hit.normal.z) {
             return Ok(false);
         }
+        let rotation = self.actor_rotator(class, instance, "Rotation")?;
+        let forward = Vec3::from_array(crate::rotator_axes(rotation)[0]);
+        if forward.dot(hit.normal) >= 0.0 {
+            return Ok(false);
+        }
         let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
         let radius = self.actor_float(class, instance, "CollisionRadius")?;
+        let height = self.actor_float(class, instance, "CollisionHeight")?;
         if !self.movement_hit_has_poly_flag(
             actor,
             instance,
             hit,
-            location,
-            radius * 2.0 + 1.0,
+            hit_location,
+            radius.abs().max(height.abs()),
             PolyFlags::HIGH_LEDGE,
         )? {
-            return Ok(false);
-        }
-        let rotation = self.actor_rotator(class, instance, "Rotation")?;
-        let forward = Vec3::from_array(crate::rotator_axes(rotation)[0]);
-        if forward.dot(hit.normal) >= 0.0 {
             return Ok(false);
         }
 
