@@ -972,7 +972,7 @@ except the two calls in the level-start basing loop, which pass 0. Destroying a 
 children through the same path after `Destroyed`. An actor's serialized
 `Level` base is retained for base-chain reads but is never a direct attachment:
 it receives no reverse child, `StandingCount`, `Attach`, or `Detach` update.
-`AActor::setPhysics(NewPhysics, NewFloor)` (HP1 `Engine.dll` `0x104059d0`,
+`AActor::setPhysics(NewPhysics, NewFloor)` (HP1 `Engine.dll` `0x103e5140`,
 HP2 `0x103f25c0`; identical apart from field offsets) is the one path every
 physics change takes. Setting the current mode does nothing. Otherwise it
 writes `Physics`, then for `PHYS_None`, `PHYS_Walking`, `PHYS_Rotating`,
@@ -980,14 +980,19 @@ writes `Physics`, then for `PHYS_None`, `PHYS_Walking`, `PHYS_Rotating`,
 differs from `Base`, or `FindBase` when there is no floor. Every other mode,
 `PHYS_Falling` included, drops a set base with `SetBase(None, 1)`. Entering
 `PHYS_None` or `PHYS_Rotating` finally zeroes `Velocity` and `Acceleration`.
-Script's `execSetPhysics` passes no floor; `processLanded` passes `Hit.Actor`
-(the level for BSP) with `PHYS_Walking` for pawns and `PHYS_None` otherwise.
+Script's `execSetPhysics` passes no floor. `AActor::processLanded` (HP1
+`0x103ed210`, HP2 `0x103f9fe0`, calls at `0x103faf89` and `0x103faf9c`) passes
+its hit actor (the level for BSP) with `PHYS_Walking` for pawns and
+`PHYS_None` otherwise.
 
-So a pawn that jumps stops riding its platform. HP1's `harry.DoJump`
-(`HarryPotter.u`) and HP2's (`HGame.u` export 9282, offset `0x01ea`) both set
-the vertical jump speed from `JumpZ` and then add the base's whole `Velocity`
-(`Velocity += Base.Velocity`) before `SetPhysics(PHYS_Falling)`; `PlayerPawn.DoJump` adds only
-`Base.Velocity.Z`. The platform's momentum is inherited once, at take-off.
+So a pawn that jumps stops riding its platform. HP1's `Harry.DoJump`
+(`HarryPotter.u` export 436) adds `TmpJumpZ`, `JumpZ` scaled by any
+`JumpMultiplier` prop Harry stands on, to `Velocity.Z`. HP2's (`HGame.u` export
+9282) caps the speed at `GroundJumpSpeed` and sets `Velocity.Z` to
+`0.2 * Velocity.Z + JumpZ`. Both then add the base's whole `Velocity` with the
+vector `+=` native (HP1 offset `0x01b6`, HP2 `0x01ea`) before
+`SetPhysics(PHYS_Falling)`. HP1's `PlayerPawn.DoJump` (`Engine.u` export 3281)
+adds only `Base.Velocity.Z`. The platform's momentum is inherited once, at take-off.
 A moving brush's `Velocity` is its realized displacement over the tick, so a
 mover that only turns contributes nothing, and a translating one contributes
 its speed. Because the jump drops the base, the platform no longer carries or

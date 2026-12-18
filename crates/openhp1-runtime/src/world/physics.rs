@@ -616,7 +616,7 @@ impl ScriptRuntime {
     }
 
     /// `AActor::setPhysics(NewPhysics, NewFloor)` (HP1 `Engine.dll`
-    /// `0x104059d0`, HP2 `0x103f25c0`; identical apart from field offsets).
+    /// `0x103e5140`, HP2 `0x103f25c0`; identical apart from field offsets).
     /// Setting the current mode does nothing. Otherwise, after writing
     /// `Physics`, the supported modes (none, walking, rotating, rolling and
     /// spider) take `NewFloor` as their base when it differs, or run

@@ -5530,7 +5530,7 @@ fn startup_find_base_bases_on_mover_below() {
     assert_eq!(out_of_reach.base, None);
 }
 
-/// `AActor::setPhysics` (HP1 `Engine.dll` `0x104059d0`, HP2 `0x103f25c0`),
+/// `AActor::setPhysics` (HP1 `Engine.dll` `0x103e5140`, HP2 `0x103f25c0`),
 /// reached from script through `execSetPhysics` with no floor: entering
 /// `PHYS_Falling` drops the base with `SetBase(None, 1)`, so a platform stops
 /// carrying a pawn that jumps off it, and entering `PHYS_Walking` runs

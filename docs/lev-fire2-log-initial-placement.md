@@ -3025,8 +3025,9 @@ band. This is the missing progressive startup lift.
 The required Base precondition is also native, not inferred from the save.
 When the compiled auto-state calls `SetPhysics(PHYS_Walking)`, retail
 `AActor::setPhysics` at `0x103e5178..0x103e51c3` writes the new mode and calls
-`FindBase`. `FindBase` at `0x103e4ff5..0x103e5091` performs a 10-unit downward
-`SingleLineCheck` with the actor extent, then `SetBase`s the hit. That is why
+`FindBase`. `FindBase` at `0x103e4ff5..0x103e5091` performs an 8-unit downward
+`SingleLineCheck` (the `.rdata` constant at `0x104737e8`) with the actor
+extent, then `SetBase`s the hit. That is why
 Save8 has `Base=Level` before the idle branch runs. OpenHP1 previously emitted
 the physics action without reproducing this `FindBase` side effect.
 
