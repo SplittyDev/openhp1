@@ -274,6 +274,11 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay
     pass, so there the sizes stay zero and the flight target is not finite;
     the game shell now runs the pass each frame.
+  - Shipped `Grounds_hub` and `Entryhall_hub` list a few `PatrolPoint`s and
+    one `CutCameraPos` twice near the end of `Level.Actors`. The loader keeps
+    the first slot, logs "level contains a duplicate actor reference", and
+    the runtime registers the actor once. Whether retail sends such an actor
+    its load-time events twice has not been traced in `Engine.dll`.
   - The "no brush assigned" brush note also occurs in HP1 maps. Empty CSG
     brushes, such as `Grounds_hub` `Brush95` and `Brush299`, have nothing to
     draw and are no longer reported.
