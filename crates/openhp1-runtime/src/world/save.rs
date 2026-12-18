@@ -1090,8 +1090,7 @@ fn saved_plain_value(runtime: &ScriptRuntime, value: &Value) -> DispatchResult<S
         Value::None => SavedValue::None,
         Value::Byte(value) => SavedValue::Byte(*value),
         Value::Int(value) => SavedValue::Int(*value),
-        Value::Float(value) if value.is_finite() => SavedValue::Float(*value),
-        Value::Float(_) => return Err(save_error("snapshot contains a non-finite float")),
+        Value::Float(value) => SavedValue::Float(*value),
         Value::Bool(value) => SavedValue::Bool(*value),
         Value::String(value) => SavedValue::String(value.clone()),
         Value::Name(value) => SavedValue::NameIndex(*value),
@@ -1109,10 +1108,7 @@ fn saved_plain_value(runtime: &ScriptRuntime, value: &Value) -> DispatchResult<S
             )?)
         }
         Value::Object(value) => return Err(DispatchError::InvalidObjectHandle { handle: *value }),
-        Value::Vector(value) if value.iter().all(|value| value.is_finite()) => {
-            SavedValue::Vector(*value)
-        }
-        Value::Vector(_) => return Err(save_error("snapshot contains a non-finite vector")),
+        Value::Vector(value) => SavedValue::Vector(*value),
         Value::Rotator(value) => SavedValue::Rotator(*value),
         Value::Struct(values) => {
             let mut fields = values
@@ -1278,6 +1274,12 @@ impl SaveWriter {
         Ok(())
     }
 
+    /// Writes a script property's float bit for bit, NaN and infinities
+    /// included, as retail's `UFloatProperty::SerializeItem` does.
+    fn property_f32(&mut self, value: f32) {
+        self.bytes(&value.to_le_bytes());
+    }
+
     fn count(&mut self, value: usize) -> DispatchResult<()> {
         if value > MAX_ITEMS {
             return Err(save_error("snapshot collection exceeds its item limit"));
@@ -1362,6 +1364,14 @@ impl<'a> SaveReader<'a> {
             .is_finite()
             .then_some(value)
             .ok_or_else(|| save_error("save file contains a non-finite float"))
+    }
+
+    /// Reads a script property's float bit for bit; see
+    /// `SaveWriter::property_f32`.
+    fn property_f32(&mut self) -> DispatchResult<f32> {
+        Ok(f32::from_le_bytes(
+            self.take(4)?.try_into().expect("four bytes"),
+        ))
     }
 
     fn count(&mut self) -> DispatchResult<usize> {
@@ -1738,7 +1748,7 @@ fn write_value(writer: &mut SaveWriter, value: &SavedValue, depth: usize) -> Dis
         }
         SavedValue::Float(value) => {
             writer.u8(3);
-            writer.f32(*value)?;
+            writer.property_f32(*value);
         }
         SavedValue::Bool(value) => {
             writer.u8(4);
@@ -1767,7 +1777,7 @@ fn write_value(writer: &mut SaveWriter, value: &SavedValue, depth: usize) -> Dis
         SavedValue::Vector(value) => {
             writer.u8(10);
             for value in value {
-                writer.f32(*value)?;
+                writer.property_f32(*value);
             }
         }
         SavedValue::Rotator(value) => {
@@ -1807,14 +1817,18 @@ fn read_value(reader: &mut SaveReader<'_>, depth: usize) -> DispatchResult<Saved
         0 => SavedValue::None,
         1 => SavedValue::Byte(reader.u8()?),
         2 => SavedValue::Int(reader.i32()?),
-        3 => SavedValue::Float(reader.f32()?),
+        3 => SavedValue::Float(reader.property_f32()?),
         4 => SavedValue::Bool(reader.bool()?),
         5 => SavedValue::String(reader.string()?),
         6 => SavedValue::Name(reader.string()?),
         7 => SavedValue::NameIndex(reader.i32()?),
         8 => SavedValue::Object(reader.bool()?.then(|| read_object(reader)).transpose()?),
         9 => SavedValue::SelfObject,
-        10 => SavedValue::Vector([reader.f32()?, reader.f32()?, reader.f32()?]),
+        10 => SavedValue::Vector([
+            reader.property_f32()?,
+            reader.property_f32()?,
+            reader.property_f32()?,
+        ]),
         11 => SavedValue::Rotator([reader.i32()?, reader.i32()?, reader.i32()?]),
         12 => SavedValue::Struct(
             (0..reader.count()?)
@@ -1925,5 +1939,30 @@ mod tests {
         assert!(snapshot.animation_channels.is_empty());
         assert!(snapshot.animating.is_empty());
         assert!(snapshot.player_probe_touching.is_empty());
+    }
+
+    #[test]
+    fn script_floats_round_trip_bit_for_bit_including_nan_and_infinity() {
+        // Retail map exports can carry NaN in serialized properties, and
+        // retail's `UFloatProperty::SerializeItem` copies the four bytes.
+        let nan = f32::from_bits(0x7fdc_2ac4);
+        let values = [
+            SavedValue::Float(f32::NEG_INFINITY),
+            SavedValue::Vector([-3.857e19, nan, f32::INFINITY]),
+        ];
+        let mut writer = SaveWriter::default();
+        for value in &values {
+            write_value(&mut writer, value, 0).unwrap();
+        }
+        let mut reader = SaveReader::new(&writer.bytes).unwrap();
+        for value in &values {
+            let read = read_value(&mut reader, 0).unwrap();
+            let bits = |value: &SavedValue| match value {
+                SavedValue::Float(value) => vec![value.to_bits()],
+                SavedValue::Vector(values) => values.iter().map(|value| value.to_bits()).collect(),
+                other => panic!("unexpected value {other:?}"),
+            };
+            assert_eq!(bits(&read), bits(value));
+        }
     }
 }

@@ -1077,8 +1077,15 @@ discard their return values.
 Save files contain an OpenHP1-owned, versioned snapshot rather than a copied
 map package: a normalized map identifier and stable package-stem/export
 identities identify mutable state. The decoder bounds file size, collection
-counts, nesting, finite floats, names, and version before restoring into a
-freshly registered authored map. It rejects snapshots taken during an active
+counts, nesting, names, and version before restoring into a freshly
+registered authored map. Script property floats and vectors are stored bit
+for bit, NaN and infinities included, because retail writes them that way:
+HP2 `Core.dll` `UFloatProperty::SerializeItem` (`0x10171580`) is a plain
+`Ar.Serialize(Value, 4)`. Shipped maps depend on this. Several oversized
+`GreenJellyBean` exports in `Ch3Diffindo.unr` carry garbage serialized
+values, such as a NaN `OldLocation`, and a save that refused them failed for
+the whole level. Engine-owned timing values (timers, latent sleeps,
+animation commands) must still be finite. It rejects snapshots taken during an active
 iterator or script execution. Restore rebuilds runtime caches, projects saved
 instance fields through the ordinary scene-property path, and resumes saved
 animations at their saved phase. Platform mixer voices are intentionally
