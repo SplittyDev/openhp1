@@ -38,6 +38,15 @@ recapture the reused winit window. `Graphics` rebuilds reset `InputState`, so
 leaving it uncaptured would discard gameplay keys and mouse buttons while the
 global Escape handler continued to work.
 
+While the mouse is captured the shell reports `CursorIcon::None` to
+egui-winit. egui-winit calls `set_cursor_visible(true)` whenever its cursor
+icon changes, and every rebuilt `Graphics` starts with a fresh egui-winit
+state. Without the override, the first egui frame after a level or save
+transition shows the cursor again while the grab stays in place.
+
+Ctrl+Alt (Ctrl+Option on macOS) releases a captured mouse the same way losing
+window focus does. Clicking the window captures it again.
+
 Selecting or creating one of the six game slots also establishes the active
 slot used by the authored `SaveSelectedSlot` and `LoadSelectedSlot` console
 calls. Their host marker `99` resolves to that active slot; direct level starts

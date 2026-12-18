@@ -29,7 +29,7 @@ use winit::{
     dpi::{LogicalSize, PhysicalSize, Size},
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
-    keyboard::{Key, KeyCode, PhysicalKey},
+    keyboard::{Key, KeyCode, ModifiersState, PhysicalKey},
     window::{CursorGrabMode, Window, WindowAttributes, WindowId},
 };
 
@@ -118,6 +118,24 @@ fn input_should_be_captured(game_ui_open: bool, console_open: bool) -> bool {
 
 fn egui_consumes_game_input(consumed: bool, captured: bool) -> bool {
     consumed && !captured
+}
+
+/// The cursor icon egui may apply. egui-winit shows the cursor whenever its
+/// icon changes, including on the first frame of every rebuilt `Graphics`, so
+/// a captured mouse must report a hidden icon or egui undoes the capture's
+/// `set_cursor_visible(false)` while the grab stays in place.
+fn egui_cursor_icon(requested: egui::CursorIcon, captured: bool) -> egui::CursorIcon {
+    if captured {
+        egui::CursorIcon::None
+    } else {
+        requested
+    }
+}
+
+/// Ctrl+Alt (Ctrl+Option on macOS) releases a captured mouse, like losing
+/// focus does; clicking the window captures it again.
+fn is_force_release_chord(modifiers: ModifiersState) -> bool {
+    modifiers.control_key() && modifiers.alt_key()
 }
 
 fn instant_card_pickup_ready(enabled: bool, player_state: Option<&str>) -> bool {
@@ -306,6 +324,12 @@ impl ApplicationHandler for GameApp {
         };
         if graphics.window.id() != window_id {
             return;
+        }
+        if let WindowEvent::ModifiersChanged(modifiers) = &event
+            && graphics.input.captured
+            && is_force_release_chord(modifiers.state())
+        {
+            graphics.release_input();
         }
         if let WindowEvent::KeyboardInput { event, .. } = &event
             && is_console_toggle_key(event.physical_key, &event.logical_key)
@@ -1427,8 +1451,11 @@ impl Graphics {
             self.debug_console.ui(ui);
         });
         self.run_debug_console_commands();
+        let mut platform_output = egui_output.platform_output;
+        platform_output.cursor_icon =
+            egui_cursor_icon(platform_output.cursor_icon, self.input.captured);
         self.egui
-            .handle_platform_output(&self.window, egui_output.platform_output);
+            .handle_platform_output(&self.window, platform_output);
         for (id, delta) in &egui_output.textures_delta.set {
             self.egui_renderer
                 .update_texture(&self.device, &self.queue, *id, delta);
@@ -2590,6 +2617,30 @@ mod tests {
         assert!(input_should_be_captured(false, false));
         assert!(!input_should_be_captured(true, false));
         assert!(!input_should_be_captured(false, true));
+    }
+
+    #[test]
+    fn captured_mouse_hides_egui_cursor() {
+        assert_eq!(
+            egui_cursor_icon(egui::CursorIcon::Default, true),
+            egui::CursorIcon::None
+        );
+        assert_eq!(
+            egui_cursor_icon(egui::CursorIcon::PointingHand, false),
+            egui::CursorIcon::PointingHand
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_force_releases_the_mouse() {
+        assert!(is_force_release_chord(
+            ModifiersState::CONTROL | ModifiersState::ALT
+        ));
+        assert!(is_force_release_chord(
+            ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT
+        ));
+        assert!(!is_force_release_chord(ModifiersState::CONTROL));
+        assert!(!is_force_release_chord(ModifiersState::ALT));
     }
 
     #[test]
