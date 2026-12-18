@@ -57,12 +57,13 @@ on world BSP geometry.
    them onto the mover polygon's light map at its current placement. Lights animate from `Level.TimeSeconds`.
    `URender::GlobalLighting` (HP1 `0x10b06810`) scales `LightBrightness / 255`
    through a ten-entry `LightType` table (`0x10b38288`) and clamps it:
-   Pulse `0.6 + 0.39 sin`, SubtlePulse `0.9 + 0.09 sin`, Blink on odd rounded
-   phase, Flicker from a per-frame random entry (dark below 0.5), and Strobe
-   on a shared toggle; the phase is `TimeSeconds * 35 * 65536 / LightPeriod +
+   Pulse `0.6 + 0.39 sin`, SubtlePulse `0.9 + 0.09 sin`, and Flicker from a
+   per-frame random entry (dark below 0.5); the phase is `TimeSeconds * 35 * 65536 / LightPeriod +
    LightPhase * 256` in 65536-unit turns, read from `GMath`'s 16384-sample
-   sine table. The palette types 8 and 9 read the `Skin` palette and are not
-   modelled; no shipped map places one. `LE_SlowWave` and `LE_FastWave`
+   sine table. Only the `LightType`s the games use are modelled: placed and
+   default lights in both games use only Steady, Pulse, Flicker and
+   SubtlePulse, so Blink, Strobe, BackdropLight and the palette types keep
+   the steady brightness. `LE_SlowWave` and `LE_FastWave`
    (`0x10b04360`, `0x10b04700`) multiply the non-incidence falloff by `0.7 +
    0.3 sin(distance * 1024 or 512 - T)`, and `LE_Interference` (`0x10b05330`)
    by `(cos(atan2(|xy|, z) * 11 + T) + 1) / 2`, with `T = trunc(TimeSeconds *
@@ -702,13 +703,12 @@ every frame, which differs from the cached static image once a mover has
 moved.
 Mesh actors instead pivot around
 their `Location + PrePivot` origin. Sprite actors use texture-sized quads
-aligned to the active UE1 view axes. `DT_Sprite` (1) and `DT_SpriteAnimOnce`
-(7) draw as sprites; `DT_RopeSprite` (4), like 5 and 6, draws nothing,
-because both games' setup helper accepts only draw types 1, 2, 7 and 8 (HP1
-`0x10b30c70`, HP2 `0x10b31320`). A `DT_SpriteAnimOnce` sprite shows the
-frame of its texture's `AnimNext` chain at `round_even(n * spent - 0.5)`,
-where `spent` is `1 - LifeSpan / default LifeSpan` clamped to `[0, 1]`. It
-does not animate on its own (HP1 `0x10b32a33`, HP2 `0x10b330c1`). Both games' `Render.dll` sprite setup
+aligned to the active UE1 view axes. `DT_Sprite` (1) draws as a sprite;
+`DT_RopeSprite` (4), like 5 and 6, draws nothing, because both games' setup
+helper accepts only draw types 1, 2, 7 and 8 (HP1 `0x10b30c70`, HP2
+`0x10b31320`). Retail also draws `DT_SpriteAnimOnce` (7) as a sprite with a
+`LifeSpan`-chosen frame (HP1 `0x10b32a33`, HP2 `0x10b330c1`), but no shipped
+class or map actor uses it, so it is not implemented and is diagnosed. Both games' `Render.dll` sprite setup
 (HP1 `0x10b30ec4`, HP2 `0x10b3155f`) projects a sprite from its real location
 but depth-tests it at its view distance minus `SpriteProjForward`. That is actor
 `+0x190` in HP1 and `+0x1b4` in HP2, and it defaults to 32 in both games' `Actor`.

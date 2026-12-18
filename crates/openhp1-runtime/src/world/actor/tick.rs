@@ -711,35 +711,6 @@ impl ScriptRuntime {
         self.clear_player_motion_input()
     }
 
-    /// An actor's `LifeSpan` and its class's default `LifeSpan`, which
-    /// `Render.dll` picks a `DT_SpriteAnimOnce` frame from (HP1
-    /// `0x10b32a33`, HP2 `0x10b330c1`). `None` for an actor that is not
-    /// registered or has no float `LifeSpan`.
-    pub fn actor_life_span(&mut self, actor: usize) -> DispatchResult<Option<(f32, f32)>> {
-        if self.destroyed.contains(&actor) {
-            return Ok(None);
-        }
-        let Some(class) = self.actor_classes.get(&actor).cloned() else {
-            return Ok(None);
-        };
-        let class = self.resolved_object(&class)?;
-        let Some(field) = self.find_property(&class, "LifeSpan", 0)? else {
-            return Ok(None);
-        };
-        let Some(life_span) = self.actor_float_property(actor, "LifeSpan")? else {
-            return Ok(None);
-        };
-        let defaults = self.load_class_defaults(&class, 0)?;
-        let default = match defaults.get(&field).cloned() {
-            Some(value) => Some(value),
-            None => self.default_field_value(&field)?,
-        };
-        Ok(match default {
-            Some(StoredValue::Value(Value::Float(default))) => Some((life_span, default)),
-            _ => None,
-        })
-    }
-
     /// `Level.TimeSeconds`, which `Render.dll` animates lights with (HP1
     /// `0x10b1ef2f`).
     pub fn level_time_seconds(&mut self) -> DispatchResult<f32> {

@@ -45,7 +45,6 @@ mod mover_lightmaps;
 mod runtime_display;
 mod runtime_light;
 mod scripted_texture;
-mod sprite_life_span;
 
 const NOT_FOR_SERVER: u32 = 0x0020_0000;
 pub struct LoadedScene {
@@ -708,17 +707,6 @@ impl LoadedScene {
             &mut self.sprites,
             &mut self.water_animations,
         );
-        // A spawned mover's polygon light maps follow the existing ones.
-        let lit = self.actor_render.model.light_maps.len();
-        for lightmap in self
-            .actor_render
-            .brush_lightmaps
-            .iter()
-            .skip(self.render.lightmaps.len().saturating_sub(lit))
-        {
-            self.changed_lightmaps.push(self.render.lightmaps.len());
-            self.render.lightmaps.push(lightmap.image.clone());
-        }
         if let Some(render) = actor.render.take() {
             actor.render = Some(self.place_actor_geometry(actor_index, &mark, render));
         }
@@ -2926,9 +2914,6 @@ struct SpriteActor {
     /// tested, without changing where it projects on screen.
     proj_forward: f32,
     texture: usize,
-    /// A `DT_SpriteAnimOnce` sprite's surface and one static image for each
-    /// frame of its texture's `AnimNext` chain.
-    life_span_frames: Option<(usize, Vec<usize>)>,
 }
 
 struct ParticleSystem {
@@ -4081,12 +4066,13 @@ fn append_scene_actor_render(
     if state.draw_type == 0 {
         return;
     }
-    if matches!(state.draw_type, 1 | 7) && is_light {
+    if state.draw_type == 1 && is_light {
         return;
     }
-    // `DrawActorSprite` draws `DT_Sprite` (1) and `DT_SpriteAnimOnce` (7)
-    // as sprites (HP1 `Render.dll` `0x10b30c70`, HP2 `0x10b31320`).
-    if matches!(state.draw_type, 1 | 7) {
+    // `DT_SpriteAnimOnce` (7) also draws as a sprite in retail, with a frame
+    // chosen from `LifeSpan`, but no shipped class or map actor in either
+    // game uses it, so it is left unsupported and diagnosed below.
+    if state.draw_type == 1 {
         append_scene_actor_sprite(
             actor_render,
             scene_actor,
@@ -4338,93 +4324,12 @@ fn append_scene_actor_sprite(
         vertices: first_vertex..render_mesh.positions.len(),
         indices: first_index..render_mesh.indices.len(),
     });
-    let life_span_frames = (state.draw_type == 7)
-        .then(|| {
-            life_span_frame_images(
-                &actor_render.decoded_textures,
-                texture,
-                textures,
-                water_animations,
-                materials[surface].masked,
-            )
-        })
-        .flatten()
-        .map(|frames| (surface, frames));
     sprites.push(SpriteActor {
         actor_index,
         half_size,
         proj_forward: state.sprite_proj_forward,
         texture: texture_index,
-        life_span_frames,
     });
-}
-
-/// One static image for each frame of a `DT_SpriteAnimOnce` texture's
-/// `AnimNext` chain, in chain order from the texture itself. Returns `None`
-/// for a texture without a chain.
-fn life_span_frame_images(
-    decoded: &HashMap<SceneObjectId, Option<DecodedTexture>>,
-    texture: &SceneObject,
-    textures: &mut Vec<TextureImage>,
-    water_animations: &mut TextureAnimations,
-    masked: bool,
-) -> Option<Vec<usize>> {
-    let root = decoded.get(&texture.id())?.as_ref()?;
-    let animation = root.generic.as_ref()?;
-    // `DrawActorSprite` counts frames along `AnimNext` until the chain ends
-    // or returns to the texture.
-    let mut chain = vec![0];
-    while let Some(Some(next)) = animation.next.get(*chain.last()?) {
-        if chain.contains(next) {
-            break;
-        }
-        chain.push(*next);
-    }
-    chain
-        .into_iter()
-        .map(|frame| {
-            let (texture, palette, _) = &animation.frames[frame];
-            let image = DecodedTexture {
-                id: root.id.clone(),
-                texture: texture.clone(),
-                palette: palette.clone(),
-                water: None,
-                fire: None,
-                ice: None,
-                generic: None,
-                override_image: animation
-                    .override_frames
-                    .as_ref()
-                    .and_then(|frames| frames.get(frame).cloned()),
-            };
-            append_texture_image(textures, water_animations, &image, masked, true)
-                .map_err(|error| warn!(%error, "could not expand a sprite animation frame"))
-                .ok()
-        })
-        .collect()
-}
-
-/// The frame `DrawActorSprite` shows for a `DT_SpriteAnimOnce` sprite (HP1
-/// `Render.dll` `0x10b32a33`, HP2 `0x10b330c1`): the fraction of the class's
-/// default `LifeSpan` already spent, clamped to `[0, 1]`, times the frame
-/// count, less one half, rounded to the nearest even integer and clamped to
-/// the frames. `Render.dll` clears the frame's `AnimNext` while drawing, so
-/// the texture does not animate on its own.
-fn life_span_frame(frames: usize, life_span: f32, default_life_span: f32) -> usize {
-    let spent = 1.0 - life_span / default_life_span;
-    let spent = if !(spent >= 0.0) {
-        0.0
-    } else if !(spent < 1.0) {
-        1.0
-    } else {
-        spent
-    };
-    let frame = (frames as f32 * spent - 0.5).round_ties_even();
-    if !(frame >= 0.0) {
-        0
-    } else {
-        (frame as usize).min(frames.saturating_sub(1))
-    }
 }
 
 fn project_sprite_forward(
@@ -9075,7 +8980,6 @@ mod tests {
             half_size: glam::Vec2::splat(8.0),
             proj_forward: 0.0,
             texture: 0,
-            life_span_frames: None,
         });
         assert!(scene.update_sprite_billboards(glam::Vec3::ZERO, super::Rotator::default(), 1.0));
 
