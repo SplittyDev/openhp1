@@ -338,8 +338,8 @@ impl RenderScene {
         changed
     }
 
-    /// Copies a light's hue, saturation, radius, effect and volume
-    /// brightness into every surface's record of it.
+    /// Copies a light's hue, saturation, radius, inner radius, cone, effect
+    /// and volume brightness into every surface's record of it.
     pub(crate) fn set_light_properties(&mut self, actor_index: usize, light: &LightActor) -> bool {
         let mut changed = false;
         for record in self
@@ -354,6 +354,8 @@ impl RenderScene {
                 saturation: light.saturation,
                 radius: light.radius,
                 world_radius: light.world_radius(),
+                inner_falloff_scale: light.inner_falloff_scale(),
+                cone: light.cone,
                 volume_brightness: light.volume_brightness,
                 ..record.clone()
             };

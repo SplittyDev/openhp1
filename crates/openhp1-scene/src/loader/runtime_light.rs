@@ -92,6 +92,8 @@ impl LoadedScene {
                 &mut state.light.saturation,
             ),
             LightProperty::Radius => (Some(&mut state.light_radius), &mut state.light.radius),
+            LightProperty::RadiusInner => (None, &mut state.light.radius_inner),
+            LightProperty::Cone => (None, &mut state.light.cone),
             LightProperty::VolumeBrightness => (None, &mut state.light.volume_brightness),
         };
         if *light_field == value && field.as_deref().is_none_or(|field| *field == value) {
@@ -119,6 +121,8 @@ impl LoadedScene {
             LightProperty::Hue => authored.hue = value,
             LightProperty::Saturation => authored.saturation = value,
             LightProperty::Radius => authored.radius = value,
+            LightProperty::RadiusInner => authored.radius_inner = value,
+            LightProperty::Cone => authored.cone = value,
             LightProperty::VolumeBrightness => authored.volume_brightness = value,
         }
         let authored = *authored;

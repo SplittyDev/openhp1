@@ -517,6 +517,8 @@ pub enum LightProperty {
     Hue,
     Saturation,
     Radius,
+    RadiusInner,
+    Cone,
     VolumeBrightness,
 }
 
@@ -528,6 +530,8 @@ impl LightProperty {
             ("LightHue", Self::Hue),
             ("LightSaturation", Self::Saturation),
             ("LightRadius", Self::Radius),
+            ("LightRadiusInner", Self::RadiusInner),
+            ("LightCone", Self::Cone),
             ("VolumeBrightness", Self::VolumeBrightness),
         ]
         .into_iter()

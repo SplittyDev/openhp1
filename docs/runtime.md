@@ -503,7 +503,8 @@ removing the pawn mesh also removes its weapon attachment.
 Effective `LightBrightness` and `LightType` changes update movable actor vertex
 lighting and rebuild only BSP lightmaps whose serialized light list references
 that actor; `LightType` zero turns the light off. `LightEffect`, `LightHue`,
-`LightSaturation`, `LightRadius` and `VolumeBrightness` changes take the same
+`LightSaturation`, `LightRadius`, `LightRadiusInner`, `LightCone` and
+`VolumeBrightness` changes take the same
 path through `SetLightProperty`, and also refresh the light's corona colour and
 dynamic-light radius. Modern keeps every authored
 light in its per-surface lists so a light that starts off can turn on. The

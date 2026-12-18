@@ -1060,6 +1060,14 @@ mod tests {
             }]
         );
         assert_eq!(
+            scene_projection_actions(7, "LightRadiusInner", &StoredValue::Value(Value::Byte(5))),
+            [ActorAction::SetLightProperty {
+                actor: 7,
+                property: crate::LightProperty::RadiusInner,
+                value: 5,
+            }]
+        );
+        assert_eq!(
             scene_projection_actions(7, "LightRadius", &StoredValue::Value(Value::Byte(9))),
             [ActorAction::SetLightProperty {
                 actor: 7,
