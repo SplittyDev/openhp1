@@ -34,6 +34,8 @@ use crate::{
     render_to_unreal, unreal_to_render,
 };
 
+mod actor_lighting;
+use actor_lighting::ActorLightingView;
 mod corona_movers;
 mod dynamic_light;
 mod geometry_reuse;
@@ -85,7 +87,14 @@ pub struct LoadedScene {
     /// The static images of light maps that dynamic lights currently reach.
     dynamic_base_lightmaps: HashMap<usize, openhp1_map::LightmapImage>,
     /// Actors whose lighting includes a dynamic light.
-    dynamically_lit_actors: HashSet<usize>,
+    /// Each actor's light manager cache: the lights it kept and their fades.
+    actor_light_caches: HashMap<usize, openhp1_map::ActorLightCache>,
+    /// The frame each actor's lights were last gathered in.
+    actor_light_frames: HashMap<usize, u32>,
+    /// The frame actor lighting is gathered for.
+    actor_lighting_view: ActorLightingView,
+    /// This frame's dynamic lights as actor lighting reads them.
+    dynamic_actor_lights: Vec<openhp1_map::DynamicActorLight>,
     /// The world light maps whose light list names each light export.
     lightmaps_by_light: Option<HashMap<usize, Vec<usize>>>,
     /// The light exports that were animated last frame.
@@ -520,7 +529,10 @@ impl LoadedScene {
             dynamic_lights: Vec::new(),
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: HashMap::new(),
-            dynamically_lit_actors: HashSet::new(),
+            actor_light_caches: HashMap::new(),
+            actor_light_frames: HashMap::new(),
+            actor_lighting_view: ActorLightingView::default(),
+            dynamic_actor_lights: Vec::new(),
             lightmaps_by_light: None,
             animated_light_exports: HashSet::new(),
             mover_collisions: HashMap::new(),
@@ -3454,6 +3466,10 @@ struct ActorState {
     style: u8,
     ambient_glow: u8,
     scale_glow: f32,
+    /// `SpecularGlow`, which `Actor`'s defaults set to one.
+    specular_glow: f32,
+    /// `SpecularWidth`, which `Actor`'s defaults set to 170.
+    specular_width: u8,
     sprite_proj_forward: f32,
     opacity: f32,
     light_brightness: u8,
@@ -3522,6 +3538,8 @@ impl Default for ActorState {
             style: 1,
             ambient_glow: 0,
             scale_glow: 1.0,
+            specular_glow: 1.0,
+            specular_width: 170,
             sprite_proj_forward: 32.0,
             opacity: 1.0,
             light_brightness: 0,
@@ -3657,6 +3675,12 @@ impl ActorState {
         }
         if let Some(scale_glow) = properties.scale_glow {
             self.scale_glow = scale_glow;
+        }
+        if let Some(specular_glow) = properties.specular_glow {
+            self.specular_glow = specular_glow;
+        }
+        if let Some(specular_width) = properties.specular_width {
+            self.specular_width = specular_width;
         }
         if let Some(sprite_proj_forward) = properties.sprite_proj_forward {
             self.sprite_proj_forward = sprite_proj_forward;
@@ -4619,8 +4643,13 @@ fn append_actor_brush(
         |(minimum, maximum), position| (minimum.min(position), maximum.max(position)),
     );
     let center = (minimum + maximum) * 0.5;
-    let actor_lighting =
-        vertex_lighting.for_actor(model, center, actor.ambient_glow, actor.scale_glow);
+    let actor_lighting = vertex_lighting.light_actor(
+        model,
+        &lit_actor(actor),
+        &[],
+        &mut Default::default(),
+        &ActorLightingView::default().frame(&LightAnimation::default(), false),
+    );
     let zone_unlit = model.zone_at(center) == 0;
     // Light every polygon before touching the mesh so a light map error
     // leaves no partial brush geometry behind.
@@ -4867,8 +4896,13 @@ fn append_actor_mesh(
     }
     let center = (minimum + maximum) * 0.5;
     let fatness_offset = fatness_offset(actor.fatness);
-    let actor_lighting =
-        vertex_lighting.for_actor(model, center, actor.ambient_glow, actor.scale_glow);
+    let actor_lighting = vertex_lighting.light_actor(
+        model,
+        &lit_actor(actor),
+        &[],
+        &mut Default::default(),
+        &ActorLightingView::default().frame(&LightAnimation::default(), false),
+    );
     let unlit = actor.unlit || model.zone_at(center) == 0;
     let mut actor_materials = HashMap::<(u32, i32), usize>::new();
     let first_vertex = render_mesh.positions.len();
@@ -5135,6 +5169,21 @@ fn actor_opacity_material(mut material: SurfaceMaterial) -> SurfaceMaterial {
         material.masked = false;
     }
     material
+}
+
+/// The actor properties the light manager reads.
+fn lit_actor(actor: &ActorState) -> openhp1_map::LitActor {
+    openhp1_map::LitActor {
+        location: actor.location,
+        special_lit: actor.light.special_lit,
+        unlit: actor.unlit,
+        scale_glow: actor.scale_glow,
+        specular_glow: actor.specular_glow,
+        specular_width: actor.specular_width,
+        ambient_glow: actor.ambient_glow,
+        own_export: None,
+        own_actor: None,
+    }
 }
 
 fn rotation_matrix(rotation: Rotator) -> Mat4 {
@@ -8299,7 +8348,10 @@ mod tests {
             dynamic_lights: Vec::new(),
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: Default::default(),
-            dynamically_lit_actors: Default::default(),
+            actor_light_caches: Default::default(),
+            actor_light_frames: Default::default(),
+            actor_lighting_view: Default::default(),
+            dynamic_actor_lights: Default::default(),
             lightmaps_by_light: None,
             animated_light_exports: Default::default(),
             mover_collisions: Default::default(),

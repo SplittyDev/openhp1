@@ -16,6 +16,28 @@ impl Rotator {
     pub fn radians(self) -> Vec3 {
         Vec3::new(self.pitch as f32, self.yaw as f32, self.roll as f32) * (TAU / 65_536.0)
     }
+
+    /// `GetAxes`: the forward, right and up axes of `GMath.UnitCoords /
+    /// Rotation`.
+    pub fn axes(self) -> [Vec3; 3] {
+        let radians = self.radians();
+        let (pitch_sin, pitch_cos) = radians.x.sin_cos();
+        let (yaw_sin, yaw_cos) = radians.y.sin_cos();
+        let (roll_sin, roll_cos) = radians.z.sin_cos();
+        [
+            Vec3::new(pitch_cos * yaw_cos, pitch_cos * yaw_sin, pitch_sin),
+            Vec3::new(
+                roll_sin * pitch_sin * yaw_cos - roll_cos * yaw_sin,
+                roll_sin * pitch_sin * yaw_sin + roll_cos * yaw_cos,
+                -roll_sin * pitch_cos,
+            ),
+            Vec3::new(
+                -roll_cos * pitch_sin * yaw_cos - roll_sin * yaw_sin,
+                -roll_cos * pitch_sin * yaw_sin + roll_sin * yaw_cos,
+                roll_cos * pitch_cos,
+            ),
+        ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

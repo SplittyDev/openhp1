@@ -592,30 +592,14 @@ impl LoadedScene {
         let Some(center) = self.actor_lighting_center(actor_index)? else {
             return Ok(false);
         };
+        let lighting = self.gather_actor_lighting(actor_index);
         let positions = self
             .hidden_actor_positions
             .get(&actor_index)
             .map(Vec::as_slice)
             .unwrap_or(&self.render.mesh.positions[vertices.clone()]);
-        let mut lighting = self.actor_render.vertex_lighting.for_actor(
-            &self.actor_render.model,
-            center,
-            state.ambient_glow,
-            state.scale_glow,
-        );
-        let dynamic_lights = self
-            .dynamic_actor_lights()
-            .into_iter()
-            .zip(&self.dynamic_lights)
-            .filter(|(_, (light_actor, _))| *light_actor != actor_index)
-            .map(|(light, _)| light)
-            .collect::<Vec<_>>();
-        if lighting.add_dynamic_lights(&self.actor_render.model, center, &dynamic_lights) {
-            self.dynamically_lit_actors.insert(actor_index);
-        } else {
-            self.dynamically_lit_actors.remove(&actor_index);
-        }
-        let actor_unlit = state.unlit || self.actor_render.model.zone_at(center) == 0;
+        let actor_unlit = self.actor_states[actor_index].actor.unlit
+            || self.actor_render.model.zone_at(center) == 0;
         let mut changed = false;
         for (offset, &position) in positions.iter().enumerate() {
             let destination = vertices.start + offset;
@@ -856,12 +840,11 @@ impl LoadedScene {
             .iter()
             .filter(|actor| actor.animation.is_some())
             .count();
-        // Rebuilt geometry is lit by the static lights alone; add the dynamic
-        // lights that reach it.
-        let dynamically_lit = self.relight_dynamically_lit_actor(actor_index)?;
+        // Rebuilt geometry is lit without the actor's light cache until the
+        // frame's `light_actors` pass relights it.
         // ponytail: authored display transitions append replacement geometry and
         // collapse the old range; compact only if a shipped trace shows churn.
-        Ok(changed || dynamically_lit)
+        Ok(changed)
     }
 
     pub fn set_actor_draw_type(&mut self, actor_index: usize, draw_type: u8) -> Result<bool> {

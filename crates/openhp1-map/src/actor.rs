@@ -46,6 +46,12 @@ pub struct ActorProperties {
     pub style: Option<u8>,
     pub ambient_glow: Option<u8>,
     pub scale_glow: Option<f32>,
+    /// `Actor.SpecularGlow`.
+    pub specular_glow: Option<f32>,
+    /// `Actor.SpecularWidth`.
+    pub specular_width: Option<u8>,
+    /// `Actor.LightSource`: `LD_Point`, `LD_Plane` or `LD_Ambient`.
+    pub light_source: Option<u8>,
     pub sprite_proj_forward: Option<f32>,
     pub opacity: Option<f32>,
     pub light_brightness: Option<u8>,
@@ -194,6 +200,15 @@ impl ActorProperties {
                 }
                 ("ScaleGlow", PropertyKind::Float, _) => {
                     properties.scale_glow = Some(value.read_f32()?);
+                }
+                ("SpecularGlow", PropertyKind::Float, _) => {
+                    properties.specular_glow = Some(value.read_f32()?);
+                }
+                ("SpecularWidth", PropertyKind::Byte, _) => {
+                    properties.specular_width = Some(value.read_u8()?);
+                }
+                ("LightSource", PropertyKind::Byte, _) => {
+                    properties.light_source = Some(value.read_u8()?);
                 }
                 ("SpriteProjForward", PropertyKind::Float, _) => {
                     properties.sprite_proj_forward = Some(value.read_f32()?);

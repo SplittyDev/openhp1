@@ -693,6 +693,9 @@ struct Graphics {
     graphics_settings: GraphicsSettings,
     display_settings: DisplaySettings,
     screen_flash: [f32; 4],
+    /// The viewpoint actor lighting is gathered for: the player view's
+    /// Unreal location and rotation.
+    light_view: (Vec3, Rotator),
 }
 
 /// Starts a saved game's map and restores `saved` into it.
@@ -1013,6 +1016,8 @@ impl Graphics {
         scene.animate_lights(runtime.level_time_seconds()?)?;
         scene.refresh_dynamic_lights()?;
         scene.refresh_corona_movers()?;
+        let light_view = player_light_view(&player_view);
+        scene.light_actors(light_view.0, light_view.1, 0.0)?;
 
         let size = nonzero_size(window.inner_size());
         let instance = wgpu::Instance::default();
@@ -1127,6 +1132,7 @@ impl Graphics {
             graphics_settings,
             display_settings,
             screen_flash: player_view.flash_fog,
+            light_view,
         };
         graphics.refresh_key_axes();
         Ok(graphics)
@@ -1286,7 +1292,8 @@ impl Graphics {
             return RenderOutcome::LoadLevel(path, None, None);
         }
         let now = Instant::now();
-        let delta_time = (now - self.last_frame).as_secs_f32().min(0.1);
+        let real_delta_time = (now - self.last_frame).as_secs_f32();
+        let delta_time = real_delta_time.min(0.1);
         self.last_frame = now;
         self.frame_time_ms = delta_time * 1_000.0;
         let debug_fast_forward = self.input.keys.iter().copied().any(is_fast_forward_key);
@@ -1420,6 +1427,14 @@ impl Graphics {
             Ok(false) => {}
             Err(error) => {
                 self.last_error = Some(format!("corona mover update failed: {error:#}"));
+            }
+        }
+        let (eye, rotation) = self.light_view;
+        match self.scene.light_actors(eye, rotation, real_delta_time) {
+            Ok(true) => self.vertices_dirty = true,
+            Ok(false) => {}
+            Err(error) => {
+                self.last_error = Some(format!("actor lighting failed: {error:#}"));
             }
         }
         if self.vertices_dirty {
@@ -2129,6 +2144,7 @@ impl Graphics {
                 self.apply_actions(actions);
                 self.view_actor = view.actor;
                 self.screen_flash = view.flash_fog;
+                self.light_view = player_light_view(&view);
                 if !self.fly_camera_active {
                     self.camera = camera_from_player_view(
                         view,
@@ -2433,6 +2449,19 @@ fn camera_from_player_view(view: PlayerView, viewport: PhysicalSize<u32>, far: f
 
 fn horizontal_to_vertical_fov(horizontal: f32, aspect: f32) -> f32 {
     2.0 * ((horizontal * 0.5).tan() / aspect).atan()
+}
+
+/// The player view's Unreal location and rotation, from which actor lighting
+/// is seen.
+fn player_light_view(view: &PlayerView) -> (Vec3, Rotator) {
+    (
+        Vec3::from_array(view.location),
+        Rotator {
+            pitch: view.rotation[0],
+            yaw: view.rotation[1],
+            roll: view.rotation[2],
+        },
+    )
 }
 
 fn nonzero_size(size: PhysicalSize<u32>) -> PhysicalSize<u32> {

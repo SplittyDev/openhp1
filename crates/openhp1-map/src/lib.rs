@@ -18,11 +18,12 @@ pub use bsp::{
 pub use error::{Error, Result};
 pub use level::{Level, ReachSpec, world_model_export};
 pub use lighting::{
-    ActorVertexLighting, AuthoredLight, AuthoredLightmap, BrushLightmap, DYNAMIC_LIGHT_VISIBILITY,
-    DynamicActorLight, DynamicLightmapSurface, LightActor, LightAnimation, LightRandoms,
-    LightVisibility, LightmapImage, SurfaceFrame, VertexLighting, bsp_sphere_leaves, bsp_zone_at,
-    bsp_zone_at_checked, default_light_falloff, effect_is_animated, hsb_to_rgb, hsv_color,
-    hue_saturation_color, light_color, light_inner_falloff_scale, light_is_animated,
+    ActorLightCache, ActorLightKey, ActorLightingFrame, ActorVertexLighting, AuthoredLight,
+    AuthoredLightmap, BrushLightmap, DYNAMIC_LIGHT_VISIBILITY, DynamicActorLight,
+    DynamicLightmapSurface, LightActor, LightAnimation, LightRandoms, LightVisibility,
+    LightmapImage, LitActor, SurfaceFrame, VertexLighting, bsp_leaf_at, bsp_sphere_leaves,
+    bsp_zone_at, bsp_zone_at_checked, default_light_falloff, effect_is_animated, hsb_to_rgb,
+    hsv_color, hue_saturation_color, light_color, light_inner_falloff_scale, light_is_animated,
     light_world_radius, lightmap_ambient_color, non_incidence_falloff, uses_default_light_falloff,
 };
 pub use mesh::TriangleMesh;

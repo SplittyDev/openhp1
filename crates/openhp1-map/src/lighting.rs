@@ -15,8 +15,8 @@ pub use lightmap::{
     DynamicLightmapSurface, LightVisibility, LightmapImage, SurfaceFrame,
 };
 pub use vertex::{
-    ActorVertexLighting, DynamicActorLight, VertexLighting, bsp_sphere_leaves, bsp_zone_at,
-    bsp_zone_at_checked,
+    ActorLightCache, ActorLightKey, ActorLightingFrame, ActorVertexLighting, DynamicActorLight,
+    LitActor, VertexLighting, bsp_leaf_at, bsp_sphere_leaves, bsp_zone_at, bsp_zone_at_checked,
 };
 
 /// The light properties of one actor named by a light map's light list.
@@ -49,6 +49,12 @@ pub struct LightActor {
     pub corona: bool,
     pub special_lit: bool,
     pub draw_scale: f32,
+    /// `LightSource`: `LD_Point`, `LD_Plane` or `LD_Ambient`.
+    pub source: u8,
+    /// `bStatic`. Actor lighting caps static lights separately.
+    pub static_actor: bool,
+    /// `bMovable`. A non-static movable light skips actor line checks.
+    pub movable: bool,
 }
 
 impl Default for LightActor {
@@ -73,6 +79,9 @@ impl Default for LightActor {
             corona: false,
             special_lit: false,
             draw_scale: 1.0,
+            source: 0,
+            static_actor: false,
+            movable: true,
         }
     }
 }
@@ -100,6 +109,9 @@ impl LightActor {
             corona,
             special_lit,
             draw_scale,
+            light_source,
+            static_actor,
+            movable,
             ..
         } = properties;
         let set = |target: &mut u8, value: &Option<u8>| {
@@ -137,6 +149,13 @@ impl LightActor {
         }
         if let Some(draw_scale) = *draw_scale {
             self.draw_scale = draw_scale;
+        }
+        set(&mut self.source, light_source);
+        if let Some(static_actor) = *static_actor {
+            self.static_actor = static_actor;
+        }
+        if let Some(movable) = *movable {
+            self.movable = movable;
         }
     }
 

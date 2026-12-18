@@ -51,11 +51,8 @@ on world BSP geometry.
    radius, on either side of the plane. Classic adds the dynamic lights to a
    copy of each reached static light map, saturating on top of it, and
    restores the static image once none reaches it; Modern evaluates them from
-   a fixed-size slot buffer. Actor vertex lighting adds the dynamic lights
-   that reach an actor's centre, skipping the line check for a non-static
-   `bMovable` light (HP1 `0x10b0a223`, HP2 `0x10b09d76`), but shades them like
-   static lights: `Render.dll`'s three-light cap, fade, clamped incidence and
-   linear inner falloff for actors are not modelled. Modern applies dynamic
+   a fixed-size slot buffer. Actor vertex lighting is described below.
+   Modern applies dynamic
    lights to mover brush light maps as to world ones, but Classic does not
    composite them there. Lights animate from `Level.TimeSeconds`.
    `URender::GlobalLighting` (HP1 `0x10b06810`) scales `LightBrightness / 255`
@@ -79,8 +76,7 @@ on world BSP geometry.
    the world and mover light maps whose light lists name an animated light;
    Modern evaluates the same functions per pixel from the uploaded tables.
    Flicker's random entry uses the light's export or actor index where
-   `Render.dll` uses the low byte of the actor's address. Actor vertex
-   lighting does not animate yet. Light colour is `Render.dll`'s linear
+   `Render.dll` uses the low byte of the actor's address. Light colour is `Render.dll`'s linear
    `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255` (HP1
    `0x10b0685d`), using `Engine.dll`'s exact `FGetHSV`: a hue/saturation mix
    times `clamp(0.7 / (sqrt(x) + 0.01) * x, 0, 1)`, `x = V * 1.4 / 255`.
@@ -91,8 +87,62 @@ on world BSP geometry.
    times `64 / 127.5`. Coronas use the hue/saturation mix alone, without the
    brightness term (`R:3062-3097`). `Level.Brightness` (`+0x44c`) further
    scales light colour natively; it is not decoded yet, and among shipped
-   maps only HP2's `BeanRewardRoom` names a `Brightness` property. Actor
-   ambient still uses the older square-root approximation `hsb_to_rgb`.
+   maps only HP2's `BeanRewardRoom` names a `Brightness` property.
+
+   Actor vertex lighting follows `Render.dll`'s light manager, which gathers
+   an actor's lights every time it draws it (HP1 `0x10b09930`, HP2
+   `0x10b09500`; the games differ only in field offsets). The scene runs the
+   gather for every lit actor once a frame (`LoadedScene::light_actors`).
+   Candidates are the lights cached for the actor last frame, then the model
+   lights from the actor leaf's `iPermeating` run, then the dynamic lights
+   whose sphere reaches that leaf. A candidate must share the actor's
+   `bSpecialLit` and hold the actor's location within `WorldLightRadius`.
+   Each is ranked `round((1 - d / R) * LightBrightness * 1024)`, where `d`
+   uses `Render.dll`'s ten-bit table square root, and sorted by its own
+   quicksort (`0x10b0d030`). Going down the list, a light is rejected if it
+   ranks below an eighth of the first kept light, or if three lights (three
+   static ones, for a `bStatic` light) are already kept, or if its line
+   check fails. A non-static `bMovable` light skips the check
+   (`0x10b0a223`). Others re-trace only when `(object index ^ frame) & 15`
+   is zero and otherwise reuse the cached result, so a light new to the cache
+   waits for its frame. Each light's fade moves by
+   `clamp(round(frame seconds * 768), 0, 255)`: up for a kept light, down
+   for a rejected one, which still shades while above zero. A new cache
+   snaps visible lights to 255, and dynamic lights enter at 255. The cache
+   keeps up to 16 lights with a fade above one. A light never lights its own
+   actor, and an unlit `LightType` or zero `LightBrightness` counts toward
+   the cap without shading.
+
+   `FLightManager::LightAndFog` (`0x10b02b10`) starts each vertex from
+   `FGetHSV(AmbientHue, AmbientSaturation, AmbientBrightness) * 2 *
+   ScaleGlow` of the actor's zone, plus `AmbientGlow / 255`, or `0.25 + 0.2
+   sin(8 t)` of viewport seconds for 255. For each light, the incidence is
+   `cos` for `LD_Point`, the normal's dot with the light's `Rotation`
+   forward for `LD_Plane`, and one for `LD_Ambient`. With `ScaleGlow` 0.7
+   it becomes `(i + 1)^2 - 1.5`. It is then scaled by `2 * ScaleGlow` and
+   floored at zero. Specular adds `k * ((R . V)^2 / (d^2 |V|^2) - w)` when
+   positive. Here `R` reflects the light vector about the normal, `V` runs
+   from the eye to the vertex, `w = (1 - SpecularWidth / 170)^2` and `k = 2
+   * SpecularGlow / (1 - w)^2`, or 6 with `ScaleGlow` 0.7. `Actor` defaults
+   (`SpecularGlow` 1, `SpecularWidth` 170, both games) put specular on every
+   lit actor, so actor colours follow the viewpoint. A positive result is
+   multiplied by `min(1, (R - d) / max(1, R - LightRadiusInner * R / 256))`,
+   with no lower bound, and by the light's colour. That colour is the
+   animated `GlobalLighting` brightness scaled by fade / 255, and negated for
+   `bDarkLight`, which then floors the sum at zero. Each channel ends as one
+   when its float bits exceed one's, so a negative total also becomes one.
+   Shading happens in frame coordinates, but an `LD_Plane` direction is not
+   transformed into them when lighting an actor (`0x10b06920` with no
+   surface frame). The scene reproduces this by expressing the light's
+   forward in the view's right, down and forward axes. D3D modulates the
+   texture by this colour once (stage 0 `MODULATE`, `0x1000adf0`). Unlit
+   actors keep the earlier `(hsb_to_rgb ambient + glow + ScaleGlow / 2) *
+   2`.
+
+   Remaining differences: light keys stand in for object indices in the
+   flicker entry and the line-check stagger. Fades advance for every actor
+   each frame, not only for actors drawn that frame. A gather repeated in the
+   same frame does not fade further.
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.
 8. `openhp1-scene` resolves actor defaults and instance properties, retains

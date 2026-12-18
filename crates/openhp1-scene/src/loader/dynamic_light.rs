@@ -7,7 +7,7 @@
 //! its radius touches. Placed `Light` actors are `bStatic` and `bNoDelete`, so
 //! they stay in the serialized light lists unless they set `bDynamicLight`.
 
-use openhp1_map::{DynamicActorLight, DynamicLightmapSurface, LightVisibility, LightmapImage};
+use openhp1_map::{DynamicLightmapSurface, LightVisibility, LightmapImage};
 
 use super::*;
 
@@ -42,22 +42,8 @@ impl LoadedScene {
             .map(|(actor_index, light)| dynamic_render_light(*actor_index, light))
             .collect();
         self.composite_dynamic_lightmaps()?;
-        self.relight_dynamically_lit_actors()?;
+        self.refresh_dynamic_actor_lights();
         Ok(true)
-    }
-
-    /// The dynamic lights offered to actor vertex lighting.
-    pub(super) fn dynamic_actor_lights(&self) -> Vec<DynamicActorLight> {
-        self.dynamic_lights
-            .iter()
-            .map(|(actor_index, light)| {
-                let state = &self.actor_states[*actor_index].actor;
-                DynamicActorLight {
-                    light: *light,
-                    line_check: state.static_actor || !state.movable,
-                }
-            })
-            .collect()
     }
 
     /// Re-adds the dynamic lights to every world light map they reach, and
@@ -192,47 +178,6 @@ impl LoadedScene {
         self.composite_lightmap(index, &surface, &lights)?;
         Ok(self.render.lightmaps.get(index) != before.as_ref())
     }
-
-    /// Relights the actors the dynamic lights reach now or reached before.
-    /// `relight_actor_vertices_at` records which ones a dynamic light lit.
-    fn relight_dynamically_lit_actors(&mut self) -> Result<()> {
-        let mut relit = self.dynamically_lit_actors.clone();
-        if !self.dynamic_lights.is_empty() {
-            for actor_index in 0..self.actors.len() {
-                if self.dynamic_light_reaches_actor(actor_index)? {
-                    relit.insert(actor_index);
-                }
-            }
-        }
-        let mut relit = relit.into_iter().collect::<Vec<_>>();
-        relit.sort_unstable();
-        for actor_index in relit {
-            self.relight_actor_vertices_at(actor_index)?;
-        }
-        Ok(())
-    }
-
-    /// Relights one actor whose geometry was rebuilt when a dynamic light
-    /// reaches it. Returns whether its vertex colours changed.
-    pub(super) fn relight_dynamically_lit_actor(&mut self, actor_index: usize) -> Result<bool> {
-        if self.dynamic_lights.is_empty() || !self.dynamic_light_reaches_actor(actor_index)? {
-            self.dynamically_lit_actors.remove(&actor_index);
-            return Ok(false);
-        }
-        self.relight_actor_vertices_at(actor_index)
-    }
-
-    /// Whether a dynamic light other than the actor's own reaches the centre
-    /// where its lighting is evaluated.
-    fn dynamic_light_reaches_actor(&self, actor_index: usize) -> Result<bool> {
-        let Some(center) = self.actor_lighting_center(actor_index)? else {
-            return Ok(false);
-        };
-        Ok(self.dynamic_lights.iter().any(|(light_actor, light)| {
-            *light_actor != actor_index
-                && light.location.distance_squared(center) < light.world_radius().powi(2)
-        }))
-    }
 }
 
 /// `URender::SetupDynamics`' light gate (HP1 `Render.dll` `0x10b3051a`, HP2
@@ -354,64 +299,6 @@ pub(super) mod tests {
         assert!(scene.refresh_dynamic_lights().unwrap());
         assert!(scene.render.dynamic_lights.is_empty());
         assert_eq!(scene.render.lightmaps[0], base);
-    }
-
-    #[test]
-    fn dynamic_lights_reach_actor_vertex_lighting() {
-        let mut scene = lit_wall_scene(false);
-        scene.refresh_dynamic_lights().unwrap();
-        let center = glam::Vec3::new(40.0, 0.0, 0.0);
-        let model = &scene.actor_render.model;
-        let mut lighting = scene
-            .actor_render
-            .vertex_lighting
-            .for_actor(model, center, 0, 1.0);
-        let unlit = lighting.color(center, glam::Vec3::NEG_X, false);
-        lighting.add_dynamic_lights(model, center, &scene.dynamic_actor_lights());
-        let lit = lighting.color(center, glam::Vec3::NEG_X, false);
-        assert!(lit.x > unlit.x, "{lit} <= {unlit}");
-        // A non-static bMovable light skips the line check.
-        assert!(!scene.dynamic_actor_lights()[0].line_check);
-    }
-
-    #[test]
-    fn dynamic_lights_relight_actor_vertices_and_restore_them() {
-        let mut scene = lit_wall_scene(false);
-        scene.ensure_runtime_actor(1);
-        scene.actors[1].render = Some(crate::SceneActorRenderRange {
-            vertices: 0..4,
-            indices: 0..0,
-        });
-        // Zone zero is unlit; put the space in front of the wall in zone 1.
-        let model = &mut scene.actor_render.model;
-        model.nodes[0].zones = [0, 1];
-        model.zones = vec![
-            openhp1_map::Zone {
-                actor: openhp1_package::ObjectReference::None,
-                connectivity: 0,
-                visibility: 0,
-            };
-            2
-        ];
-        let mesh = &mut scene.render.mesh;
-        mesh.positions = vec![glam::Vec3::new(40.0, 0.0, 0.0); 4];
-        mesh.normals = vec![glam::Vec3::NEG_X; 4];
-        scene.render.surface_materials = vec![crate::SurfaceMaterial::default()];
-        scene.relight_actor_vertices_at(1).unwrap();
-        let base = scene.render.mesh.vertex_colors.clone();
-
-        assert!(scene.refresh_dynamic_lights().unwrap());
-        assert_ne!(scene.render.mesh.vertex_colors, base);
-        assert!(scene.dynamically_lit_actors.contains(&1));
-
-        // A relight for another reason keeps the light and its record.
-        scene.relight_actor_vertices_at(1).unwrap();
-        assert_ne!(scene.render.mesh.vertex_colors, base);
-
-        scene.actor_states[0].actor.light_type = 0;
-        assert!(scene.refresh_dynamic_lights().unwrap());
-        assert_eq!(scene.render.mesh.vertex_colors, base);
-        assert!(scene.dynamically_lit_actors.is_empty());
     }
 
     #[test]
