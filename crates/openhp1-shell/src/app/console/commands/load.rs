@@ -23,7 +23,7 @@ fn execute(graphics: &mut Graphics, arguments: &str) -> Result<String> {
     Ok(output)
 }
 
-fn resolve_level(current: &Path, levels: &[PathBuf], argument: &str) -> Result<PathBuf> {
+pub(super) fn resolve_level(current: &Path, levels: &[PathBuf], argument: &str) -> Result<PathBuf> {
     let argument = argument.trim();
     let requested = Path::new(argument);
     let mut components = requested.components();

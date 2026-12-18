@@ -1233,6 +1233,12 @@ The registered developer commands are:
 
 - `load <level>` resolves a case-insensitive `.unr` name inside the active
   installation's `Maps` directory and starts a fresh level runtime.
+- `travel <level>` resolves the level the same way and calls
+  `LevelInfo.ServerTravel(level, True)`, as HP2's `HPConsole.ChangeLevel`
+  does. The player arrives with their travel properties (GameState,
+  collectibles, cards, spells) and the level's arrival events run, so a
+  level-start cutscene plays again. Travelling to the current level this way
+  recovers a save taken mid-cutscene (see the queued-save notes above).
 - `reset` starts the current level again from its original state.
 - `respawn` restores the most recent authored save point reached in the current
   level; it reports an error when no save point has been reached yet.

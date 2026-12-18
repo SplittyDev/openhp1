@@ -11,6 +11,7 @@ mod play;
 mod report;
 mod reset;
 mod respawn;
+mod travel;
 
 pub(in crate::app) use load::{is_restart_travel, resolve_travel};
 
@@ -47,6 +48,7 @@ const COMMANDS: &[Command] = &[
     report::COMMAND,
     reset::COMMAND,
     respawn::COMMAND,
+    travel::COMMAND,
 ];
 
 pub(in crate::app) fn execute(graphics: &mut Graphics, input: &str) -> Result<String> {
