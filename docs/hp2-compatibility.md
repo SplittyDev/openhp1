@@ -268,14 +268,15 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
   report no runtime errors; `Adv12Chamber.unr` does not load because its
   world model fails to decode. No input, menus, or longer play has been
   tested. The diagnostics that remain across all maps, most common first:
-  - `Fatness` and `DrawType` 5 are not projected into the scene.
+  - `DrawType` 5 is not projected into the scene. `Fatness` now is.
   - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
     `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
     `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay
     pass, so there the sizes stay zero and the flight target is not finite;
     the game shell now runs the pass each frame.
-  - Brush notes ("no brush assigned", "no renderable polygons") also occur in
-    HP1 maps.
+  - The "no brush assigned" brush note also occurs in HP1 maps. Empty CSG
+    brushes, such as `Grounds_hub` `Brush95` and `Brush299`, have nothing to
+    draw and are no longer reported.
 - Harry's wand and `WeaponRot` follow the native weapon frame.
   `baseWand.GetWandEndPoint` puts the wand tip, which places the lumos light
   and the spell origin, at `WeaponLoc - (vect(0,0,20) >> WeaponRot)`: native
