@@ -298,8 +298,8 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     at `0x10b317b0`), and `DrawActorSprite` has no branch for them
     (`0x10b33380`). The scene draws neither and no longer reports them.
     Retail draws `DT_SpriteAnimOnce` (7) as a sprite whose `AnimNext` frame
-    follows the spent share of its class's default `LifeSpan`; OpenHP1 does
-    not, because neither game uses it. The setup helpers of both games (HP1 `0x10b30c70`) reject
+    follows the spent share of its class's default `LifeSpan`, and so does
+    OpenHP1. The setup helpers of both games (HP1 `0x10b30c70`) reject
     `DT_RopeSprite` (4), which OpenHP1 therefore no longer draws. No shipped
     class default or placed map actor in either game uses 4 or 7, and no
     embedded script source names either; compiled bytecode was not scanned.
