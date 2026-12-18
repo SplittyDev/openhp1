@@ -57,15 +57,17 @@ pub struct DynamicActorLight {
 }
 
 impl ActorVertexLighting {
-    /// Adds the dynamic lights that reach an actor centred at `center`. They
-    /// are filtered and shaded as the static lights are; `Render.dll`'s
-    /// three-light cap, fade and linear inner falloff are not modelled.
+    /// Adds the dynamic lights that reach an actor centred at `center`, and
+    /// returns whether any did. They are filtered and shaded as the static
+    /// lights are; `Render.dll`'s three-light cap, fade and linear inner
+    /// falloff are not modelled.
     pub fn add_dynamic_lights(
         &mut self,
         model: &Model,
         center: Vec3,
         lights: &[DynamicActorLight],
-    ) {
+    ) -> bool {
+        let static_lights = self.lights.len();
         for &DynamicActorLight { light, line_check } in lights {
             if light.light_type == 0 || light.special_lit {
                 continue;
@@ -87,6 +89,7 @@ impl ActorVertexLighting {
                 self.lights.push(vertex_light);
             }
         }
+        self.lights.len() != static_lights
     }
 
     pub fn color(&self, location: Vec3, normal: Vec3, unlit: bool) -> Vec3 {

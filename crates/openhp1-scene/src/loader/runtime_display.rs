@@ -610,7 +610,11 @@ impl LoadedScene {
             .filter(|(_, (light_actor, _))| *light_actor != actor_index)
             .map(|(light, _)| light)
             .collect::<Vec<_>>();
-        lighting.add_dynamic_lights(&self.actor_render.model, center, &dynamic_lights);
+        if lighting.add_dynamic_lights(&self.actor_render.model, center, &dynamic_lights) {
+            self.dynamically_lit_actors.insert(actor_index);
+        } else {
+            self.dynamically_lit_actors.remove(&actor_index);
+        }
         let actor_unlit = state.unlit || self.actor_render.model.zone_at(center) == 0;
         let mut changed = false;
         for (offset, &position) in positions.iter().enumerate() {
@@ -852,9 +856,12 @@ impl LoadedScene {
             .iter()
             .filter(|actor| actor.animation.is_some())
             .count();
+        // Rebuilt geometry is lit by the static lights alone; add the dynamic
+        // lights that reach it.
+        let dynamically_lit = self.relight_dynamically_lit_actor(actor_index)?;
         // ponytail: authored display transitions append replacement geometry and
         // collapse the old range; compact only if a shipped trace shows churn.
-        Ok(changed)
+        Ok(changed || dynamically_lit)
     }
 
     pub fn set_actor_draw_type(&mut self, actor_index: usize, draw_type: u8) -> Result<bool> {
