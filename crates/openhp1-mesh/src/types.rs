@@ -68,7 +68,6 @@ pub struct Mesh {
     pub rotation_origin: IVec3,
     pub default_animation: ObjectReference,
     pub(crate) vertices: Vec<Vec3>,
-    pub(crate) normals: Vec<Vec3>,
     pub(crate) face_vertices: Vec<[usize; 3]>,
     pub(crate) attachment_vertices: Option<[usize; 3]>,
     pub(crate) skeletal: Option<SkeletalMesh>,
@@ -146,18 +145,14 @@ impl Mesh {
         let second_frame = sequence_frame(local_second)?;
         let first = self.frame_slice(&self.vertices, first_frame)?;
         let second = self.frame_slice(&self.vertices, second_frame)?;
-        let first_normals = self.frame_slice(&self.normals, first_frame)?;
-        let second_normals = self.frame_slice(&self.normals, second_frame)?;
         let vertices = first
             .iter()
             .zip(second)
             .map(|(first, second)| first.lerp(*second, blend))
             .collect::<Vec<_>>();
-        let normals = first_normals
-            .iter()
-            .zip(second_normals)
-            .map(|(first, second)| first.lerp(*second, blend).normalize_or_zero())
-            .collect::<Vec<_>>();
+        // `DrawLodMesh` lights the frame `GetFrame` interpolated, not
+        // interpolated frame normals.
+        let normals = vertex_normals(&vertices, &self.face_vertices);
         Ok(MeshSample {
             positions: vertices,
             normals,
@@ -782,7 +777,6 @@ mod tests {
             rotation_origin: IVec3::ZERO,
             default_animation: ObjectReference::None,
             vertices: Vec::new(),
-            normals: Vec::new(),
             face_vertices: Vec::new(),
             attachment_vertices: None,
             skeletal: Some(mesh.clone()),
@@ -1060,7 +1054,6 @@ mod tests {
             rotation_origin: IVec3::ZERO,
             default_animation: ObjectReference::None,
             vertices: Vec::new(),
-            normals: Vec::new(),
             face_vertices: Vec::new(),
             attachment_vertices: None,
             skeletal: Some(skeletal),

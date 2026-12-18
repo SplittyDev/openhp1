@@ -60,6 +60,29 @@ and `WeaponLoc` with Harry's arm.
 The weapon's `ThirdPersonScale` and mesh-to-object transform are then applied.
 The weapon actor's world location alone is not its render placement.
 
+## Vertex normals
+
+`Render.dll`'s `URender::DrawLodMesh` lights a mesh with normals it computes
+each draw from the positions `GetFrame` produced, not from stored or
+interpolated normals. Every face adds its unnormalized edge cross product,
+twice its area, to each of its three vertices (HP1 `0x10b11419..0x10b114e9`,
+HP2 `0x10b10cd4..0x10b10db0`). Each vertex sum is then scaled by
+`1 / sqrt(|N|^2 + 0.001)` (HP1 `0x10b11aa0`, HP2 `0x10b11373`; retail reads
+the inverse square root from a table). Actor flag bit `0x10` (HP1 offset
+`0x198`, HP2 `0x1bc`) replaces the sums with radial normals; OpenHP1 does not
+model that branch.
+
+Retail draws in view space, so the padding applies at world scale. OpenHP1
+computes the normals from the drawn world-space positions, as a rigid view
+transform leaves the sums unchanged, and keeps the mesh-space orientation
+under a mirroring actor transform.
+
+The padding matters for HP2's robes, which are modelled as back-to-back faces
+sharing their vertices rather than as `PF_TwoSided` faces: their sums cancel
+to rounding noise, and the padded normalization leaves a near-zero normal.
+Normalizing that noise to unit length instead points it in a different
+direction each frame and makes the lighting flicker.
+
 ## Packed rotations
 
 Each signed packed quaternion component maps to:

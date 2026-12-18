@@ -97,7 +97,6 @@ impl LoadedScene {
                 .find(|animation| animation.actor_index == attachment.weapon)
             {
                 animation.transform = desired;
-                animation.normal_transform = Mat3::from_mat4(desired).inverse().transpose();
             }
             changed = true;
         }
@@ -254,12 +253,29 @@ impl LoadedScene {
         } else {
             transform_positions(&mut self.render.mesh.positions[vertices.clone()], transform);
         }
-        if ratio < 0.0 {
+        self.actors[actor_index].mesh_transform = Some(transform * current);
+        // `DrawLodMesh` derives normals from the drawn positions, whose scale
+        // the padded normalization depends on (see `drawn_corner_normals`).
+        let faces = self.actors[actor_index]
+            .mesh
+            .as_ref()
+            .and_then(|mesh| self.actor_render.mesh_cache.get(mesh))
+            .and_then(Option::as_ref)
+            .map(|mesh| mesh.animation_faces())
+            .filter(|faces| faces.len().checked_mul(3) == Some(vertices.len()));
+        if let Some(faces) = faces {
+            let corners = self
+                .hidden_actor_positions
+                .get(&actor_index)
+                .map(Vec::as_slice)
+                .unwrap_or(&self.render.mesh.positions[vertices.clone()]);
+            let normals = super::drawn_corner_normals(corners, faces, transform * current);
+            self.render.mesh.normals[vertices].copy_from_slice(&normals);
+        } else if ratio < 0.0 {
             for normal in &mut self.render.mesh.normals[vertices] {
                 *normal = -*normal;
             }
         }
-        self.actors[actor_index].mesh_transform = Some(transform * current);
         let local_pivot = actor_from_world.transform_point3(world_pivot);
         if let Some(bounds) = self.actors[actor_index].visual_bounds {
             self.actors[actor_index].visual_bounds =
@@ -271,10 +287,6 @@ impl LoadedScene {
             .find(|animation| animation.actor_index == actor_index)
         {
             animation.transform = transform * animation.transform;
-            if draw_scale != 0.0 {
-                animation.normal_transform =
-                    Mat3::from_mat4(animation.transform).inverse().transpose();
-            }
             animation.root_motion_position *= ratio;
             super::transform_animation_pose_positions(
                 &mut animation.bone_positions,

@@ -415,32 +415,26 @@ pub(crate) fn sample_triangles(
         .collect()
 }
 
-pub(crate) fn vertex_normals(vertices: &[Vec3], faces: &[[usize; 3]]) -> Vec<Vec3> {
+/// The vertex normals `Render.dll`'s `URender::DrawLodMesh` lights a mesh
+/// with, computed from the positions it draws.
+///
+/// Every face adds its unnormalized edge cross product, twice its area, to
+/// each of its three vertices (HP1 `0x10b11419`, HP2 `0x10b10cd4`). Each sum
+/// is then scaled by `1 / sqrt(|N|^2 + 0.001)` (HP1 `0x10b11aa0`, HP2
+/// `0x10b11373`; retail reads the inverse square root from a table). Faces
+/// that cancel, such as back-to-back faces sharing their vertices, therefore
+/// leave a near-zero normal instead of an arbitrary unit one.
+pub fn vertex_normals(vertices: &[Vec3], faces: &[[usize; 3]]) -> Vec<Vec3> {
     let mut normals = vec![Vec3::ZERO; vertices.len()];
     for &[a, b, c] in faces {
-        let normal = (vertices[b] - vertices[a])
-            .cross(vertices[c] - vertices[a])
-            .normalize_or_zero();
+        let normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
         normals[a] += normal;
         normals[b] += normal;
         normals[c] += normal;
     }
-    normals.into_iter().map(Vec3::normalize_or_zero).collect()
-}
-
-pub(crate) fn animation_normals(
-    vertices: &[Vec3],
-    faces: &[[usize; 3]],
-    frame_vertices: usize,
-    animation_frames: usize,
-) -> Vec<Vec3> {
-    if frame_vertices == 0 || animation_frames == 0 {
-        return Vec::new();
-    }
-    vertices
-        .chunks_exact(frame_vertices)
-        .take(animation_frames)
-        .flat_map(|frame| vertex_normals(frame, faces))
+    normals
+        .into_iter()
+        .map(|normal| normal / (normal.length_squared() + 0.001).sqrt())
         .collect()
 }
 
@@ -459,13 +453,37 @@ mod tests {
     }
 
     #[test]
-    fn averages_normals_across_shared_mesh_vertices() {
+    fn sums_face_cross_products_and_pads_the_normalization() {
         let vertices = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
         let normals = vertex_normals(&vertices, &[[0, 1, 2], [0, 3, 1]]);
-        assert_eq!(normals[0], Vec3::new(0.0, 1.0, 1.0).normalize());
+        assert_eq!(normals[0], Vec3::new(0.0, 1.0, 1.0) / 2.001_f32.sqrt());
         assert_eq!(normals[1], normals[0]);
-        assert_eq!(normals[2], Vec3::Z);
-        assert_eq!(normals[3], Vec3::Y);
+        assert_eq!(normals[2], Vec3::Z / 1.001_f32.sqrt());
+        assert_eq!(normals[3], Vec3::Y / 1.001_f32.sqrt());
+    }
+
+    #[test]
+    fn weights_shared_vertex_normals_by_face_area() {
+        // A face four times the area of the other dominates their vertex.
+        let vertices = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Y * 2.0, Vec3::Z];
+        let normals = vertex_normals(&vertices, &[[0, 1, 2], [0, 3, 1]]);
+        let sum = Vec3::new(0.0, 2.0, 4.0);
+        assert_eq!(normals[0], sum / (sum.length_squared() + 0.001).sqrt());
+    }
+
+    #[test]
+    fn back_to_back_faces_leave_a_near_zero_normal() {
+        // Opposite windings over the same vertices, as HP2's robes are built,
+        // cancel; the padded normalization keeps the leftover near zero.
+        let vertices = [
+            Vec3::new(0.1, 0.2, 0.3),
+            Vec3::new(10.7, 0.9, -2.3),
+            Vec3::new(-1.3, 9.1, 4.7),
+        ];
+        let normals = vertex_normals(&vertices, &[[0, 1, 2], [1, 0, 2]]);
+        for normal in normals {
+            assert!(normal.length() < 0.01, "{normal:?}");
+        }
     }
 
     #[test]

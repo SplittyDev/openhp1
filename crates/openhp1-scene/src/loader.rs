@@ -1585,7 +1585,6 @@ impl LoadedScene {
             .find(|animation| animation.actor_index == actor_index)
         {
             animation.transform = transform * animation.transform;
-            animation.normal_transform = Mat3::from_mat4(animation.transform).inverse().transpose();
             transform_animation_pose_positions(
                 &mut animation.bone_positions,
                 animation.tween_from.as_deref_mut(),
@@ -2658,7 +2657,6 @@ struct AnimatedActorMesh {
     tween_duration: f32,
     vertices: Range<usize>,
     transform: Mat4,
-    normal_transform: Mat3,
     lighting: ActorVertexLighting,
     unlit: bool,
     /// [`fatness_offset`] for the actor's `Fatness`.
@@ -2778,19 +2776,10 @@ fn pose_animation(
     render: &RenderScene,
 ) -> Result<PosedAnimation> {
     let sample = animation.sample()?;
-    ensure!(
-        sample.positions.len() == sample.normals.len(),
-        "animation position and normal counts differ"
-    );
     let positions = sample
         .positions
         .iter()
         .map(|&position| animation.transform.transform_point3(position))
-        .collect::<Vec<_>>();
-    let normals = sample
-        .normals
-        .iter()
-        .map(|&normal| (animation.normal_transform * normal).normalize_or_zero())
         .collect::<Vec<_>>();
     let mut lit_colors = tween.is_none().then(|| vec![None; positions.len()]);
     let bone_positions = animation.bone_positions_from(&sample);
@@ -2800,26 +2789,30 @@ fn pose_animation(
         faces.len().checked_mul(3) == Some(animation.vertices.len()),
         "animation changed actor vertex count"
     );
-    let mut vertices = Vec::with_capacity(animation.vertices.len());
-    for (index, (destination, &source)) in animation
-        .vertices
-        .clone()
-        .zip(faces.iter().flatten())
-        .enumerate()
-    {
+    let mut corners = Vec::with_capacity(animation.vertices.len());
+    for (index, &source) in faces.iter().flatten().enumerate() {
         let target = positions
             .get(source)
             .context("animation refers to a missing mesh vertex")?;
-        let normal = normals
-            .get(source)
-            .context("animation refers to a missing mesh normal")?;
-        let position = animation
-            .tween_from
-            .as_ref()
-            .zip(tween)
-            .filter(|_| animation.tween_pose_from.is_none())
-            .map_or(*target, |(from, tween)| from[index].lerp(*target, tween))
-            + animation.fatness_offset * *normal;
+        corners.push(
+            animation
+                .tween_from
+                .as_ref()
+                .zip(tween)
+                .filter(|_| animation.tween_pose_from.is_none())
+                .map_or(*target, |(from, tween)| from[index].lerp(*target, tween)),
+        );
+    }
+    let normals = drawn_corner_normals(&corners, faces, animation.transform);
+    let mut vertices = Vec::with_capacity(animation.vertices.len());
+    for (((destination, &source), corner), normal) in animation
+        .vertices
+        .clone()
+        .zip(faces.iter().flatten())
+        .zip(corners)
+        .zip(&normals)
+    {
+        let position = corner + animation.fatness_offset * *normal;
         let surface = render.mesh.vertex_surfaces[destination];
         let unlit = animation.unlit
             || render
@@ -2851,6 +2844,31 @@ fn pose_animation(
         root_motion,
         vertices,
     })
+}
+
+/// The normals `URender::DrawLodMesh` lights drawn mesh vertices with,
+/// computed from the drawn world-space positions as retail computes them
+/// from its view-space ones. `corners` holds each face's corner positions in
+/// `faces` order, and the result holds one normal per corner. A mirroring
+/// `transform` reverses the transformed faces' cross products, so their sums
+/// are negated to keep the orientation the mesh-space faces give.
+fn drawn_corner_normals(corners: &[Vec3], faces: &[[usize; 3]], transform: Mat4) -> Vec<Vec3> {
+    let orientation = if Mat3::from_mat4(transform).determinant() < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let count = faces.iter().flatten().max().map_or(0, |&last| last + 1);
+    let mut positions = vec![Vec3::ZERO; count];
+    for (&source, &corner) in faces.iter().flatten().zip(corners) {
+        positions[source] = corner;
+    }
+    let normals = openhp1_mesh::vertex_normals(&positions, faces);
+    faces
+        .iter()
+        .flatten()
+        .map(|&source| normals[source] * orientation)
+        .collect()
 }
 
 struct GenericTextureAnimation {
@@ -4917,7 +4935,6 @@ fn append_actor_mesh(
     let transform = Mat4::from_translation(actor.location + actor.pre_pivot)
         * rotation_matrix(actor.rotation)
         * local_transform;
-    let normal_transform = Mat3::from_mat4(transform).inverse().transpose();
     let mut minimum = Vec3::splat(f32::INFINITY);
     let mut maximum = Vec3::splat(f32::NEG_INFINITY);
     for vertex in mesh.triangles.iter().flat_map(|triangle| triangle.vertices) {
@@ -4961,7 +4978,18 @@ fn append_actor_mesh(
         &mesh.triangles
     };
 
-    for triangle in triangles {
+    let faces = mesh.animation_faces();
+    ensure!(
+        faces.len() == triangles.len(),
+        "mesh triangle and face counts differ"
+    );
+    let corners = triangles
+        .iter()
+        .flat_map(|triangle| triangle.vertices)
+        .map(|vertex| transform.transform_point3(vertex.position))
+        .collect::<Vec<_>>();
+    let corner_normals = drawn_corner_normals(&corners, faces, transform);
+    for (triangle_index, triangle) in triangles.iter().enumerate() {
         let material_key = (triangle.poly_flags, triangle.texture_index);
         let surface = if let Some(surface) = actor_materials.get(&material_key) {
             *surface
@@ -4998,9 +5026,10 @@ fn append_actor_mesh(
             });
         let base = u32::try_from(render_mesh.positions.len())?;
         let vertex_unlit = unlit || materials[surface].unlit;
-        for vertex in triangle.vertices {
-            let normal = (normal_transform * vertex.normal).normalize_or_zero();
-            let position = transform.transform_point3(vertex.position) + fatness_offset * normal;
+        for (corner, vertex) in triangle.vertices.iter().enumerate() {
+            let corner = triangle_index * 3 + corner;
+            let normal = corner_normals[corner];
+            let position = corners[corner] + fatness_offset * normal;
             render_mesh.positions.push(position);
             render_mesh.normals.push(normal);
             render_mesh
@@ -5059,7 +5088,6 @@ fn append_actor_mesh(
             tween_duration: 0.0,
             vertices: first_vertex..render_mesh.positions.len(),
             transform,
-            normal_transform,
             lighting: actor_lighting,
             unlit,
             fatness_offset,

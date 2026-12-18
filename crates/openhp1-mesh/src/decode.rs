@@ -3,7 +3,7 @@ use openhp1_package::{ObjectReader, Package};
 
 use crate::{
     Error, Mesh, MeshAnimationNotify, MeshAnimationSequence, Result,
-    geometry::{animation_normals, classic_triangles, lod_triangles, mirror_skeletal_position},
+    geometry::{classic_triangles, lod_triangles, mirror_skeletal_position},
 };
 
 impl Mesh {
@@ -112,12 +112,6 @@ impl Mesh {
                 class == "SkeletalMesh",
             )?
         };
-        let normals = animation_normals(
-            &vertices,
-            &geometry.face_vertices,
-            frame_vertices,
-            animation_frames,
-        );
         if reader.remaining() != 0 {
             return Err(Error::TrailingData {
                 object: "mesh",
@@ -142,7 +136,6 @@ impl Mesh {
                     mesh.default_animation
                 }),
             vertices,
-            normals,
             face_vertices: geometry.face_vertices,
             attachment_vertices: geometry.attachment_vertices,
             skeletal: geometry.skeletal.map(|mesh| mesh.mesh),
