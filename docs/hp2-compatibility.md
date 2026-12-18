@@ -297,9 +297,11 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     only draw types 1, 2, 7 and 8 (HP2 `Render.dll` `0x10b31320`, rejecting
     at `0x10b317b0`), and `DrawActorSprite` has no branch for them
     (`0x10b33380`). The scene draws neither and no longer reports them.
-    Retail does draw `DT_SpriteAnimOnce` (7) as a sprite, which OpenHP1 does
-    not model yet, and its setup helper rejects `DT_RopeSprite` (4), which
-    OpenHP1 draws as a sprite; no other retail path for 4 has been traced.
+    Retail draws `DT_SpriteAnimOnce` (7) as a sprite whose `AnimNext` frame
+    follows the spent share of its class's default `LifeSpan`, and so does
+    OpenHP1. The setup helpers of both games (HP1 `0x10b30c70`) reject
+    `DT_RopeSprite` (4), which OpenHP1 therefore no longer draws. No shipped
+    class default, map actor or script in either game uses 4 or 7.
   - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
     `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
     `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay

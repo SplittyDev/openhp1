@@ -697,7 +697,13 @@ that reach the moved light map. Modern already lights mover texels at their
 current world positions.
 Mesh actors instead pivot around
 their `Location + PrePivot` origin. Sprite actors use texture-sized quads
-aligned to the active UE1 view axes. Both games' `Render.dll` sprite setup
+aligned to the active UE1 view axes. `DT_Sprite` (1) and `DT_SpriteAnimOnce`
+(7) draw as sprites; `DT_RopeSprite` (4), like 5 and 6, draws nothing,
+because both games' setup helper accepts only draw types 1, 2, 7 and 8 (HP1
+`0x10b30c70`, HP2 `0x10b31320`). A `DT_SpriteAnimOnce` sprite shows the
+frame of its texture's `AnimNext` chain at `round_even(n * spent - 0.5)`,
+where `spent` is `1 - LifeSpan / default LifeSpan` clamped to `[0, 1]`. It
+does not animate on its own (HP1 `0x10b32a33`, HP2 `0x10b330c1`). Both games' `Render.dll` sprite setup
 (HP1 `0x10b30ec4`, HP2 `0x10b3155f`) projects a sprite from its real location
 but depth-tests it at its view distance minus `SpriteProjForward`. That is actor
 `+0x190` in HP1 and `+0x1b4` in HP2, and it defaults to 32 in both games' `Actor`.

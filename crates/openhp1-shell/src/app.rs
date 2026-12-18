@@ -1437,6 +1437,25 @@ impl Graphics {
                 self.last_error = Some(format!("corona mover update failed: {error:#}"));
             }
         }
+        for actor in self.scene.life_span_sprite_actors() {
+            let result = self
+                .runtime
+                .actor_life_span(actor)
+                .map_err(anyhow::Error::from)
+                .and_then(|life_span| match life_span {
+                    Some((life_span, default)) => {
+                        self.scene.set_sprite_life_span(actor, life_span, default)
+                    }
+                    None => Ok(false),
+                });
+            match result {
+                Ok(true) => self.vertices_dirty = true,
+                Ok(false) => {}
+                Err(error) => {
+                    self.last_error = Some(format!("sprite frame update failed: {error:#}"));
+                }
+            }
+        }
         let (eye, rotation) = self.light_view;
         match self.scene.light_actors(eye, rotation, real_delta_time) {
             Ok(true) => self.vertices_dirty = true,
