@@ -302,6 +302,14 @@ pub struct ScriptRuntime {
     actor_states: HashMap<usize, Option<String>>,
     state_frames: HashMap<usize, StateFrame>,
     state_revisions: HashMap<usize, u64>,
+    /// Objects running `EndState` (`RF_InEndState` in HP2 `Core.dll`'s
+    /// `UObject::GotoState`, `0x10132720`), which suppresses a nested
+    /// `EndState`.
+    in_end_state: HashSet<usize>,
+    /// Objects whose state changed since the flag was last cleared
+    /// (`RF_StateChanged`), which `GotoState` reads after `EndState` and
+    /// `BeginState` to detect a nested state change.
+    state_changed: HashSet<usize>,
     active_state_actor: Option<usize>,
     pending_latent: Option<LatentAction>,
     state_resumes: usize,

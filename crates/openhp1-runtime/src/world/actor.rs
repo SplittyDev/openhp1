@@ -69,6 +69,8 @@ impl ScriptRuntime {
             actor_states: HashMap::default(),
             state_frames: HashMap::default(),
             state_revisions: HashMap::default(),
+            in_end_state: HashSet::default(),
+            state_changed: HashSet::default(),
             active_state_actor: None,
             pending_latent: None,
             state_resumes: 0,

@@ -14816,3 +14816,205 @@ fn persistent_objects_carry_constructed_objects_and_drop_level_references() {
     let later_object = next.object_for_handle(later).unwrap();
     assert!(next.object_actors[&later_object] > parent_slot + 1);
 }
+
+/// HP2 `Core.dll` `UObject::GotoState` (`0x10132720`) skips a nested
+/// `EndState` while one runs and gives up when `EndState` changed state
+/// itself. HP2's `cHarryAnimChannel.stateDrinkWiggenwell.EndState` calls
+/// `harry.DropCarryingActor`, which changes the channel's state again.
+#[test]
+fn goto_state_from_end_state_preempts_the_outer_change_without_reentry() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-end-state-preempt-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    // Exports 1, 2 and 4 are named StateA, GetPlayerNetworkAddress, and
+    // StopWaiting; they serve as the three states.
+    fs::write(
+        &package_path,
+        synthetic_runtime_package_with_member("Actor", "StateA"),
+    )
+    .unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, class.export_index);
+    runtime.scripts.insert(
+        class_id.clone(),
+        Arc::new(ScriptExport {
+            export_index: class.export_index,
+            class_name: "Class".to_owned(),
+            base_field: ObjectReference::None,
+            next_field: ObjectReference::None,
+            script_text: ObjectReference::None,
+            children: ObjectReference::None,
+            friendly_name: 0,
+            line: 0,
+            text_position: 0,
+            bytecode: Bytecode {
+                version: 76,
+                bytes: Vec::new(),
+                raw_len: 0,
+                tokens: Vec::new(),
+            },
+            metadata: ScriptMetadata::Class(openhp1_script::ClassMetadata {
+                state: openhp1_script::StateMetadata {
+                    probe_mask: 0,
+                    ignore_mask: 0,
+                    label_table_offset: 0,
+                    flags: 0,
+                },
+                old_record_size: None,
+                flags: 0,
+                guid: [0; 16],
+                dependencies: Vec::new(),
+                package_imports: Vec::new(),
+                within: None,
+                config_name: None,
+                defaults_offset: 0,
+            }),
+        }),
+    );
+    runtime
+        .class_defaults
+        .insert(class_id.clone(), InstanceState::default());
+    seed_without_tick_dependencies(&mut runtime, &class_id);
+    let script = |export_index, class_name: &str, bytes: Vec<u8>, metadata| {
+        Arc::new(ScriptExport {
+            export_index,
+            class_name: class_name.to_owned(),
+            base_field: ObjectReference::None,
+            next_field: ObjectReference::None,
+            script_text: ObjectReference::None,
+            children: ObjectReference::None,
+            friendly_name: export_index,
+            line: 0,
+            text_position: 0,
+            bytecode: Bytecode {
+                version: 76,
+                raw_len: bytes.len(),
+                bytes,
+                tokens: Vec::new(),
+            },
+            metadata,
+        })
+    };
+    let function_metadata = || {
+        ScriptMetadata::Function(FunctionMetadata {
+            parameter_size: None,
+            native_index: 0,
+            parameter_count: None,
+            operator_precedence: 0,
+            return_value_offset: None,
+            flags: 0,
+            replication_offset: None,
+        })
+    };
+    let goto = |name_index: i32| {
+        let mut bytes = vec![0x04, GOTO_STATE as u8, 0x21];
+        bytes.extend(name_index.to_le_bytes());
+        bytes.push(0x16);
+        bytes
+    };
+    let states = [
+        ("StateA", 1),
+        ("GetPlayerNetworkAddress", 2),
+        ("StopWaiting", 4),
+    ];
+    for (name, export) in states {
+        let state = object_id(&package, export);
+        runtime.scripts.insert(
+            state.clone(),
+            script(
+                export,
+                "State",
+                vec![0x0b],
+                ScriptMetadata::State(openhp1_script::StateMetadata {
+                    probe_mask: 0,
+                    ignore_mask: 0,
+                    label_table_offset: 0,
+                    flags: 0,
+                }),
+            ),
+        );
+        runtime
+            .state_lookups
+            .insert(StateLookup::new(class_id.clone(), name), Some(state));
+        for event in ["EndState", "BeginState"] {
+            runtime.function_lookups.insert(
+                FunctionLookup::new(class_id.clone(), Some(name), event, 0),
+                None,
+            );
+        }
+    }
+    // StateA.EndState changes to StopWaiting, as DropCarryingActor does.
+    let end_state = object_id(&package, 5);
+    runtime.scripts.insert(
+        end_state.clone(),
+        script(5, "Function", goto(4), function_metadata()),
+    );
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), Some("StateA"), "EndState", 0),
+        Some(end_state),
+    );
+    for (state, export, message) in [
+        ("GetPlayerNetworkAddress", 6, "outer BeginState"),
+        ("StopWaiting", 7, "nested BeginState"),
+    ] {
+        let begin_state = object_id(&package, export);
+        runtime
+            .scripts
+            .insert(begin_state.clone(), log_event_script(export, message));
+        runtime.function_lookups.insert(
+            FunctionLookup::new(class_id.clone(), Some(state), "BeginState", 0),
+            Some(begin_state),
+        );
+    }
+    // The caller asks for GetPlayerNetworkAddress.
+    let caller = object_id(&package, 8);
+    runtime.scripts.insert(
+        caller.clone(),
+        script(8, "Function", goto(2), function_metadata()),
+    );
+
+    let actor = 0;
+    let actor_object = runtime_actor_id(30);
+    runtime.actor_classes.insert(actor, class_id.clone());
+    runtime.actor_objects.insert(actor, actor_object.clone());
+    runtime.object_actors.insert(actor_object, actor);
+    runtime.instances.insert(actor, InstanceState::default());
+    let state_a = runtime.resolved_object(&object_id(&package, 1)).unwrap();
+    runtime
+        .set_actor_state(actor, &class, Some(state_a), "")
+        .unwrap();
+
+    let caller = runtime.resolved_object(&caller).unwrap();
+    let actions = runtime
+        .execute_actor_function(actor, &class, &caller, &[])
+        .unwrap();
+    assert_eq!(
+        runtime.actor_states[&actor].as_deref(),
+        Some("StopWaiting"),
+        "the state EndState chose must win over the caller's"
+    );
+    let logs = actions
+        .iter()
+        .filter_map(|action| match action {
+            ActorAction::Log { message, .. } => Some(message.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(logs, ["nested BeginState"]);
+    assert!(runtime.in_end_state.is_empty());
+
+    fs::remove_dir_all(root).unwrap();
+}

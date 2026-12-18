@@ -245,6 +245,23 @@ A state with no code of its own runs its super state's labels, as in HP2's
 `HPawn.stateLeadingActor`, which `extends patrol` and so drives cutscene
 `LeadActor` movement through `patrol`.
 
+`GotoState` follows HP2 `Core.dll`. `UObject::execGotoState` (`0x10143180`)
+calls `UObject::GotoState` (`0x10132720`) only when the requested state
+differs from the current one; then and on success it jumps to the label, or
+`Begin`. `GotoState` sends `EndState` only when leaving a named state and
+not while that object's `EndState` is already running (`RF_InEndState`).
+It clears `RF_StateChanged` before `EndState` and again before `BeginState`,
+and sets it once the change completes. If either event changed state
+itself, the flag is set when it returns and the outer `GotoState` stops
+there: the nested change wins, and the outer call enters no state, sends no
+`BeginState`, and jumps to no label. Changing to no state returns before
+`BeginState`. HP2 depends on this:
+`cHarryAnimChannel.stateDrinkWiggenwell.EndState` calls
+`harry.DropCarryingActor`, which changes the channel's state again. Without
+the guard each nested change re-entered `EndState` until the script call
+depth ran out, and every later tick failed, which left Harry unable to cast
+or open menus.
+
 Entering a different state restores that state's authored event probe mask.
 Runtime `Enable` and `Disable` changes last only for the current activation;
 re-entering a state must not inherit an event disabled during an earlier visit.

@@ -221,7 +221,17 @@ impl ScriptRuntime {
                         .to_owned()
                 })
                 .unwrap_or_else(|| "None".to_owned());
-            if !old_state.eq_ignore_ascii_case(&new_state)
+            // HP2 `Core.dll` `UObject::execGotoState` (`0x10143180`) calls
+            // `UObject::GotoState` (`0x10132720`) only for a different state.
+            // `GotoState` sends `EndState` unless the object is already in
+            // `EndState` (`RF_InEndState`), and gives up when that `EndState`
+            // or the later `BeginState` changed state itself
+            // (`RF_StateChanged`): the nested change wins, and the caller
+            // neither enters its own state nor jumps to its label.
+            let changing = !old_state.eq_ignore_ascii_case(&new_state);
+            if changing
+                && !old_state.eq_ignore_ascii_case("None")
+                && !self.in_end_state.contains(&actor)
                 && let Some(function) = self
                     .find_actor_function(
                         actor,
@@ -234,7 +244,9 @@ impl ScriptRuntime {
                     )
                     .map_err(|error| error.to_string())?
             {
-                self.execute_function(
+                self.state_changed.remove(&actor);
+                self.in_end_state.insert(actor);
+                let result = self.execute_function(
                     actor,
                     actor_class,
                     &function,
@@ -242,8 +254,12 @@ impl ScriptRuntime {
                     instance,
                     actions,
                     depth + 1,
-                )
-                .map_err(|error| error.to_string())?;
+                );
+                self.in_end_state.remove(&actor);
+                result.map_err(|error| error.to_string())?;
+                if self.state_changed.contains(&actor) {
+                    return Ok(Value::None);
+                }
             }
             let state_actor = self.active_state_actor.unwrap_or(actor);
             let latent = self
@@ -251,21 +267,30 @@ impl ScriptRuntime {
                 .get(&state_actor)
                 .map(|frame| frame.latent);
             self.finish_latent_movement(actor, actor_class, instance, latent)?;
+            let entered_state = state.is_some();
             self.set_actor_state(actor, actor_class, state, &label)
                 .map_err(|error| error.to_string())?;
-            if !old_state.eq_ignore_ascii_case(&new_state)
-                && let Some(function) = self
-                    .find_actor_function(
-                        actor,
-                        ResolvedObject {
-                            package: Arc::clone(&actor_class.package),
-                            export_index: actor_class.export_index,
-                        },
-                        "BeginState",
-                        0,
-                    )
-                    .map_err(|error| error.to_string())?
+            if !changing {
+                return Ok(Value::None);
+            }
+            // Leaving every state returns before `BeginState` and without
+            // marking a state change.
+            if !entered_state {
+                return Ok(Value::None);
+            }
+            if let Some(function) = self
+                .find_actor_function(
+                    actor,
+                    ResolvedObject {
+                        package: Arc::clone(&actor_class.package),
+                        export_index: actor_class.export_index,
+                    },
+                    "BeginState",
+                    0,
+                )
+                .map_err(|error| error.to_string())?
             {
+                self.state_changed.remove(&actor);
                 self.execute_function(
                     actor,
                     actor_class,
@@ -276,7 +301,11 @@ impl ScriptRuntime {
                     depth + 1,
                 )
                 .map_err(|error| error.to_string())?;
+                if self.state_changed.contains(&actor) {
+                    return Ok(Value::None);
+                }
             }
+            self.state_changed.insert(actor);
             return Ok(Value::None);
         }
         if index == SLEEP {
