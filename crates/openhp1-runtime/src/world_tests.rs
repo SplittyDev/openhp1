@@ -5109,6 +5109,66 @@ fn zone_zero_uses_level_info() {
     );
 }
 
+/// An actor with the fields `setPhysics` and `FindBase` read, standing in
+/// empty space with no base. Returns its instance and the field ids by name.
+fn unbased_physics_actor(
+    runtime: &mut ScriptRuntime,
+    class_id: &ObjectId,
+    physics: u8,
+) -> (InstanceState, HashMap<&'static str, ObjectId>) {
+    runtime
+        .class_defaults
+        .insert(class_id.clone(), InstanceState::default());
+    let values = [
+        ("Physics", StoredValue::Value(Value::Byte(physics))),
+        ("Location", StoredValue::Value(Value::Vector([0.0; 3]))),
+        ("Rotation", StoredValue::Value(Value::Rotator([0; 3]))),
+        ("CollisionHeight", StoredValue::Value(Value::Float(5.0))),
+        ("CollisionRadius", StoredValue::Value(Value::Float(5.0))),
+        ("bCollideActors", StoredValue::Value(Value::Bool(true))),
+        ("bCollideWorld", StoredValue::Value(Value::Bool(true))),
+        ("Base", StoredValue::Object(None)),
+        ("Level", StoredValue::Object(None)),
+        ("Owner", StoredValue::Object(None)),
+        ("Velocity", StoredValue::Value(Value::Vector([0.0; 3]))),
+        ("Acceleration", StoredValue::Value(Value::Vector([0.0; 3]))),
+    ];
+    let mut instance = InstanceState::default();
+    let mut fields = HashMap::default();
+    for (index, (name, value)) in values.into_iter().enumerate() {
+        let field = runtime_actor_id(100 + index);
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(field.clone()),
+        );
+        instance.insert(field.clone(), value);
+        fields.insert(name, field);
+    }
+    for (index, name) in [
+        "CollisionWidth",
+        "CollideType",
+        "bStatic",
+        "bBlockActors",
+        "bBlockPlayers",
+        "Brush",
+        "PrePivot",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(runtime_actor_id(200 + index)),
+        );
+    }
+    for name in ["mainscale", "standingcount"] {
+        runtime
+            .fields
+            .insert((class_id.clone(), name.to_owned()), None);
+    }
+    (instance, fields)
+}
+
 #[test]
 fn fell_out_of_world_stops_harry_physics() {
     let root = std::env::temp_dir().join(format!(
@@ -5136,18 +5196,10 @@ fn fell_out_of_world_stops_harry_physics() {
         FunctionLookup::new(class_id.clone(), None, "KillHarry", 0),
         None,
     );
-    let physics = runtime_actor_id(100);
-    runtime.fields.insert(
-        (class_id.clone(), "physics".to_owned()),
-        Some(physics.clone()),
-    );
-    let mut instance = [(
-        physics,
-        StoredValue::Value(Value::Byte(physics::PHYS_FALLING)),
-    )]
-    .into_iter()
-    .collect::<InstanceState>();
+    let (mut instance, _) = unbased_physics_actor(&mut runtime, &class_id, physics::PHYS_FALLING);
 
+    // `Pawn.FellOutOfWorld`'s `SetPhysics(PHYS_None)` runs `FindBase`; with
+    // nothing below, Harry stays unbased.
     runtime
         .fell_out_of_world(0, &class, &mut instance, &mut Vec::new())
         .unwrap();
@@ -5476,6 +5528,70 @@ fn startup_find_base_bases_on_mover_below() {
     let out_of_reach = fixture.run(|runtime| runtime.initialize_actor_bases().unwrap());
     assert!(out_of_reach.actions.is_empty());
     assert_eq!(out_of_reach.base, None);
+}
+
+/// `AActor::setPhysics` (HP1 `Engine.dll` `0x104059d0`, HP2 `0x103f25c0`),
+/// reached from script through `execSetPhysics` with no floor: entering
+/// `PHYS_Falling` drops the base with `SetBase(None, 1)`, so a platform stops
+/// carrying a pawn that jumps off it, and entering `PHYS_Walking` runs
+/// `FindBase`. Setting the current mode again does nothing.
+#[test]
+fn set_physics_drops_base_when_falling_and_finds_it_when_walking() {
+    let mover_top = 10.0;
+    let mut fixture = FindBaseFixture::new(mover_top + 5.0 + 4.0);
+    fixture.mover = true;
+    let outcome = fixture.run(|runtime| {
+        runtime.initialize_actor_bases().unwrap();
+        assert_eq!(
+            runtime.base_children.get(&runtime_actor_id(33)),
+            Some(&vec![PAWN])
+        );
+        let class_id = runtime.actor_classes[&PAWN].clone();
+        let class = runtime.resolved_object(&class_id).unwrap();
+        let package = Arc::clone(&class.package);
+        let set_physics = |runtime: &mut ScriptRuntime, physics: u8| {
+            let mut instance = runtime.instances.remove(&PAWN).unwrap();
+            let mut actions = Vec::new();
+            runtime
+                .native(
+                    PAWN,
+                    &class,
+                    &package,
+                    SET_PHYSICS,
+                    &[Value::Byte(physics)],
+                    &mut instance,
+                    &mut actions,
+                    0,
+                )
+                .unwrap();
+            runtime.instances.insert(PAWN, instance);
+            actions
+                .into_iter()
+                .filter(|action| matches!(action, ActorAction::Log { .. }))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            set_physics(runtime, physics::PHYS_FALLING),
+            vec![base_change_log(PAWN)]
+        );
+        assert!(runtime.base_children.get(&runtime_actor_id(33)).is_none());
+        assert!(set_physics(runtime, physics::PHYS_FALLING).is_empty());
+
+        set_physics(runtime, physics::PHYS_WALKING)
+    });
+    assert_eq!(
+        outcome.actions,
+        vec![
+            ActorAction::Log {
+                actor: MOVER,
+                message: "Attach".to_owned(),
+                tag: None,
+            },
+            base_change_log(PAWN),
+        ]
+    );
+    assert_eq!(outcome.base, Some(runtime_actor_id(33)));
 }
 
 /// An actor with an `AttachTag` that matches nothing is left alone; the
@@ -14349,28 +14465,12 @@ fn set_physics_clears_motion_for_none_and_rotating() {
         export_index: 0,
     };
     let class_id = object_id(&package, class.export_index);
-    let fields = ["Physics", "Velocity", "Acceleration"]
-        .into_iter()
-        .enumerate()
-        .map(|(index, name)| {
-            let field = ObjectId {
-                package: Arc::from("<set-physics-test>"),
-                export_index: index,
-            };
-            runtime.fields.insert(
-                (class_id.clone(), name.to_ascii_lowercase()),
-                Some(field.clone()),
-            );
-            (name, field)
-        })
-        .collect::<HashMap<_, _>>();
-    let mut instance = InstanceState::default();
-    instance.insert(
-        fields["Physics"].clone(),
-        StoredValue::Value(Value::Byte(physics::PHYS_FALLING)),
-    );
-
-    for physics in [physics::PHYS_NONE, physics::PHYS_ROTATING] {
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    let (mut instance, fields) =
+        unbased_physics_actor(&mut runtime, &class_id, physics::PHYS_FALLING);
+    let moving = |instance: &mut InstanceState| {
         instance.insert(
             fields["Velocity"].clone(),
             StoredValue::Value(Value::Vector([100.0, 20.0, 0.0])),
@@ -14379,6 +14479,20 @@ fn set_physics_clears_motion_for_none_and_rotating() {
             fields["Acceleration"].clone(),
             StoredValue::Value(Value::Vector([500.0, 0.0, 0.0])),
         );
+    };
+    let motion = |instance: &InstanceState| {
+        [
+            instance.get(&fields["Velocity"]).cloned(),
+            instance.get(&fields["Acceleration"]).cloned(),
+        ]
+    };
+    let stopped = [
+        Some(StoredValue::Value(Value::Vector([0.0; 3]))),
+        Some(StoredValue::Value(Value::Vector([0.0; 3]))),
+    ];
+
+    for physics in [physics::PHYS_NONE, physics::PHYS_ROTATING] {
+        moving(&mut instance);
         runtime
             .native(
                 0,
@@ -14391,15 +14505,25 @@ fn set_physics_clears_motion_for_none_and_rotating() {
                 0,
             )
             .unwrap();
-        assert_eq!(
-            instance.get(&fields["Velocity"]),
-            Some(&StoredValue::Value(Value::Vector([0.0; 3])))
-        );
-        assert_eq!(
-            instance.get(&fields["Acceleration"]),
-            Some(&StoredValue::Value(Value::Vector([0.0; 3])))
-        );
+        assert_eq!(motion(&instance), stopped);
     }
+
+    // Setting the current mode returns before any of that.
+    moving(&mut instance);
+    let before = motion(&instance);
+    runtime
+        .native(
+            0,
+            &class,
+            &package,
+            SET_PHYSICS,
+            &[Value::Byte(physics::PHYS_ROTATING)],
+            &mut instance,
+            &mut Vec::new(),
+            0,
+        )
+        .unwrap();
+    assert_eq!(motion(&instance), before);
 
     fs::remove_dir_all(root).unwrap();
 }

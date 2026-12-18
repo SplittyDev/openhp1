@@ -21,6 +21,7 @@ const PHYS_PROJECTILE: u8 = 6;
 const PHYS_ROLLING: u8 = 7;
 const PHYS_INTERPOLATING: u8 = 8;
 const PHYS_MOVING_BRUSH: u8 = 9;
+const PHYS_SPIDER: u8 = 10;
 const PHYS_TRAILER: u8 = 11;
 const STEP_DOWN_FACTOR: f32 = 1.3;
 const WALKABLE_FLOOR_Z: f32 = 7071.0 / 10_000.0;
@@ -611,35 +612,55 @@ impl ScriptRuntime {
         instance: &mut InstanceState,
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
-        self.set_actor_physics(actor, class, instance, PHYS_FALLING, actions)?;
-        self.set_actor_base(actor, class, instance, None, actions, true)
+        self.set_actor_physics(actor, class, instance, PHYS_FALLING, None, actions)
     }
 
+    /// `AActor::setPhysics(NewPhysics, NewFloor)` (HP1 `Engine.dll`
+    /// `0x104059d0`, HP2 `0x103f25c0`; identical apart from field offsets).
+    /// Setting the current mode does nothing. Otherwise, after writing
+    /// `Physics`, the supported modes (none, walking, rotating, rolling and
+    /// spider) take `NewFloor` as their base when it differs, or run
+    /// `FindBase` without one; every other mode drops a set base with
+    /// `SetBase(None, 1)`. Entering `PHYS_None` or `PHYS_Rotating` then zeroes
+    /// `Velocity` and `Acceleration`. Script's `execSetPhysics` passes no
+    /// floor, so a pawn that jumps (`SetPhysics(PHYS_Falling)`) stops riding
+    /// its platform.
     pub(in crate::world) fn set_actor_physics(
         &mut self,
         actor: usize,
         class: &ResolvedObject,
         instance: &mut InstanceState,
         physics: u8,
+        floor: Option<ObjectId>,
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
-        let entering_walking =
-            physics == PHYS_WALKING && self.actor_byte(class, instance, "Physics")? != PHYS_WALKING;
+        if self.actor_byte(class, instance, "Physics")? == physics {
+            return Ok(());
+        }
         self.set_actor_value(class, instance, "Physics", Value::Byte(physics))?;
         actions.push(ActorAction::SetPhysics { actor, physics });
-        if entering_walking {
-            let floor = self.single_line_check_actor(
-                actor,
-                class,
-                (Vec3::NEG_Z * 10.0).to_array(),
-                instance,
-            )?;
-            let base = match floor.actor {
-                Some(actor) => self.actor_objects.get(&actor).cloned(),
-                None if floor.node.is_some() => self.actor_object(class, instance, "Level")?,
-                None => None,
-            };
-            self.set_actor_base(actor, class, instance, base, actions, true)?;
+        if matches!(
+            physics,
+            PHYS_NONE | PHYS_WALKING | PHYS_ROTATING | PHYS_ROLLING | PHYS_SPIDER
+        ) {
+            match floor {
+                Some(floor) => {
+                    if self.actor_object(class, instance, "Base")?.as_ref() != Some(&floor) {
+                        self.set_actor_base(actor, class, instance, Some(floor), actions, true)?;
+                    }
+                }
+                None => self.find_actor_base(actor, class, instance, actions)?,
+            }
+        } else if self.actor_object(class, instance, "Base")?.is_some() {
+            self.set_actor_base(actor, class, instance, None, actions, true)?;
+        }
+        if matches!(
+            self.actor_byte(class, instance, "Physics")?,
+            PHYS_NONE | PHYS_ROTATING
+        ) {
+            for property in ["Velocity", "Acceleration"] {
+                self.set_actor_value(class, instance, property, Value::Vector([0.0; 3]))?;
+            }
         }
         Ok(())
     }

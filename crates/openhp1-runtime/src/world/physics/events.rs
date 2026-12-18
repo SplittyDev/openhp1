@@ -12,7 +12,7 @@ impl ScriptRuntime {
             .class_has_name(class, "baseHarry")
             .map_err(|error| error.to_string())?
         {
-            self.set_actor_physics(actor, class, instance, PHYS_NONE, actions)?;
+            self.set_actor_physics(actor, class, instance, PHYS_NONE, None, actions)?;
             self.call_actor_event(
                 actor,
                 class,
@@ -61,15 +61,20 @@ impl ScriptRuntime {
         let pawn = self
             .class_has_name(class, "Pawn")
             .map_err(|error| error.to_string())?;
+        // `processLanded` passes `Hit.Actor` as the new floor; a BSP hit is
+        // the level.
+        let floor = match hit_actor {
+            Some(actor) => self.actor_objects.get(&actor).cloned(),
+            None => self.actor_object(class, instance, "Level")?,
+        };
         self.set_actor_physics(
             actor,
             class,
             instance,
             if pawn { PHYS_WALKING } else { PHYS_NONE },
+            floor,
             actions,
         )?;
-        let base = hit_actor.and_then(|actor| self.actor_objects.get(&actor).cloned());
-        self.set_actor_base(actor, class, instance, base, actions, true)?;
         if !pawn {
             self.set_actor_value(class, instance, "Velocity", Value::Vector([0.0; 3]))?;
         }
