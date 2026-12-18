@@ -8320,6 +8320,86 @@ fn scripted_level_server_travel_emits_a_host_travel_action() {
 }
 
 #[test]
+fn script_calls_skip_disabled_probe_functions() {
+    // `ProcessInternal` runs a script body only while `IsProbing`, so
+    // `A.Trigger(...)` from `TriggerEvent` does nothing on an actor whose
+    // `Trigger` was disabled, such as an HP2 trigger outside the GameState.
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-disabled-probe-call-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(
+        &package_path,
+        synthetic_runtime_package_with_member("TriggerChangeLevel", "Trigger"),
+    )
+    .unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .scripts
+        .insert(object_id(&package, 1), log_event_script(1, "trigger ran"));
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "Trigger", 0),
+        Some(object_id(&package, 1)),
+    );
+    for actor in [1, 2, 3] {
+        let object = runtime_actor_id(actor);
+        runtime.actor_classes.insert(actor, class_id.clone());
+        runtime.actor_objects.insert(actor, object.clone());
+        runtime.object_actors.insert(object, actor);
+        runtime.instances.insert(actor, InstanceState::default());
+    }
+    set_event_disabled(&mut runtime.disabled_events, 2, None, "Trigger", true);
+
+    let trigger = |runtime: &mut ScriptRuntime, receiver_actor: usize, call: FunctionCall| {
+        let receiver = runtime
+            .object_handle(runtime.actor_objects[&receiver_actor].clone())
+            .unwrap();
+        let mut caller = runtime.instances.remove(&1).unwrap();
+        let mut actions = Vec::new();
+        runtime
+            .dispatch_context_call(
+                1,
+                &class,
+                receiver,
+                &package,
+                call,
+                &[Value::None, Value::None],
+                &mut caller,
+                &mut actions,
+                0,
+            )
+            .unwrap();
+        runtime.instances.insert(1, caller);
+        actions
+            .iter()
+            .filter(|action| matches!(action, ActorAction::Log { message, .. } if message == "trigger ran"))
+            .count()
+    };
+
+    for call in [FunctionCall::Virtual(1), FunctionCall::Final(2)] {
+        assert_eq!(trigger(&mut runtime, 2, call), 0, "{call:?}");
+        assert_eq!(trigger(&mut runtime, 3, call), 1, "{call:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn update_url_numeric_native_dispatches_optional_defaults() {
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-update-url-{}-{}",

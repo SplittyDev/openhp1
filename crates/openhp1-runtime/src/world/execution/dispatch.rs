@@ -56,6 +56,9 @@ impl ScriptRuntime {
                     return Ok(CallOutput::value(Value::None));
                 };
                 let function = self.resolved_object(&function)?;
+                if self.script_call_probe_disabled(actor, actor_class, &function)? {
+                    return Ok(CallOutput::value(Value::None));
+                }
                 let arguments = portable_call_arguments(source, &function.package, arguments)
                     .map_err(|message| DispatchError::UnresolvedObject { message })?;
                 let mut output_arguments = Vec::new();
@@ -99,6 +102,9 @@ impl ScriptRuntime {
                 let Some(function) = function else {
                     return Ok(CallOutput::value(Value::None));
                 };
+                if self.script_call_probe_disabled(actor, actor_class, &function)? {
+                    return Ok(CallOutput::value(Value::None));
+                }
                 let arguments = portable_call_arguments(source, &function.package, arguments)
                     .map_err(|message| DispatchError::UnresolvedObject { message })?;
                 let mut output_arguments = Vec::new();

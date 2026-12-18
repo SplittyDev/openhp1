@@ -266,6 +266,19 @@ Entering a different state restores that state's authored event probe mask.
 Runtime `Enable` and `Disable` changes last only for the current activation;
 re-entering a state must not inherit an event disabled during an earlier visit.
 
+The probe mask also gates direct script calls. `execVirtualFunction` and
+`execFinalFunction` reach `UObject::CallFunction` without checking probes,
+but `CallFunction` runs a script body through `UObject::ProcessInternal`, which
+returns before the bytecode unless `IsProbing(Function->FriendlyName)` (HP1
+`Core.dll` `0x101431df`, HP2 `0x101447bf`). A probe function that `Disable`
+turned off or the current state `ignores` therefore does nothing when script
+calls it, including `Super` calls. Natives bypass the check. HP2 depends on
+this: `Triggers.OnResolveGameState` disables `Trigger` on triggers outside the
+current GameState, and `Actor.TriggerEvent` calls `A.Trigger(...)` from script.
+When BeanRewardRoom's countdown triggers `EndLevel`, only the in-state
+`TriggerChangeLevel` (`GrandStaircase_hub` at `GSTATE065`) may travel. Without
+the gate all four ran, and the host took the last request, `Grounds_hub`.
+
 Context latent calls suspend the caller's state while movement and animation
 completion are polled on the actor that received the call.
 Completing latent `MoveTo` and `MoveToward` clears the movement receiver's

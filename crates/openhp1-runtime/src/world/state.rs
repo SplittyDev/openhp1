@@ -412,6 +412,43 @@ impl ScriptRuntime {
         Ok(state)
     }
 
+    /// Whether `UObject::ProcessInternal` (HP1 `Core.dll` `0x101431df`, HP2
+    /// `0x101447bf`) would skip `function`'s body on `actor`. It runs script
+    /// bytecode only while `IsProbing(Function->FriendlyName)`, so a probe
+    /// event that `Disable` turned off or the current state `ignores` does
+    /// nothing even when script calls it directly, as `TriggerEvent`'s
+    /// `A.Trigger(...)` does. `CallFunction` sends natives past this check.
+    pub(super) fn script_call_probe_disabled(
+        &mut self,
+        actor: usize,
+        actor_class: &ResolvedObject,
+        function: &ResolvedObject,
+    ) -> DispatchResult<bool> {
+        let summary = function.package.summary();
+        let name = summary.name(summary.exports[function.export_index].object_name);
+        if probe_event_index(name).is_none()
+            || self.execution_class_id(actor)
+                != Some(object_id(&actor_class.package, actor_class.export_index))
+        {
+            return Ok(false);
+        }
+        if matches!(
+            &self.script(function)?.metadata,
+            ScriptMetadata::Function(metadata) if metadata.native_index != 0
+        ) {
+            return Ok(false);
+        }
+        let name = name.to_owned();
+        Ok(event_disabled(
+            &self.disabled_events,
+            actor,
+            self.actor_states
+                .get(&actor)
+                .and_then(|state| state.as_deref()),
+            &name,
+        ) || self.state_ignores_event(actor, actor_class, &name)?)
+    }
+
     pub(super) fn refresh_tick_actor(
         &mut self,
         actor: usize,
