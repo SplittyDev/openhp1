@@ -1,7 +1,7 @@
 use std::mem::size_of;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Vec3, Vec4};
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
@@ -152,18 +152,18 @@ const DYNAMIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_
 
 /// The scene shader's vertex buffers: static fields in slot 0 and per-frame
 /// fields in slot 1. Shader locations match the single-buffer layout.
-fn scene_vertex_layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
+fn scene_vertex_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
     [
-        wgpu::VertexBufferLayout {
+        Some(wgpu::VertexBufferLayout {
             array_stride: size_of::<StaticVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &STATIC_VERTEX_ATTRIBUTES,
-        },
-        wgpu::VertexBufferLayout {
+        }),
+        Some(wgpu::VertexBufferLayout {
             array_stride: size_of::<DynamicVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &DYNAMIC_VERTEX_ATTRIBUTES,
-        },
+        }),
     ]
 }
 
@@ -1835,7 +1835,7 @@ impl Renderer {
                         &view.camera_buffer,
                         0,
                         bytemuck::bytes_of(&CameraUniform {
-                            view_projection: (Mat4::perspective_rh(
+                            view_projection: (glam::camera::rh::proj::directx::perspective(
                                 camera.vertical_fov,
                                 aspect,
                                 camera.near,
@@ -1898,7 +1898,7 @@ impl Renderer {
                     &view.camera_buffer,
                     0,
                     bytemuck::bytes_of(&CameraUniform {
-                        view_projection: (Mat4::perspective_rh(
+                        view_projection: (glam::camera::rh::proj::directx::perspective(
                             camera.vertical_fov,
                             aspect,
                             camera.near,
@@ -1962,7 +1962,7 @@ impl Renderer {
                 &view.camera_buffer,
                 0,
                 bytemuck::bytes_of(&CameraUniform {
-                    view_projection: (Mat4::perspective_rh(
+                    view_projection: (glam::camera::rh::proj::directx::perspective(
                         camera.vertical_fov,
                         aspect,
                         camera.near,
@@ -2027,7 +2027,7 @@ impl Renderer {
                 &mirror.camera_buffer,
                 0,
                 bytemuck::bytes_of(&CameraUniform {
-                    view_projection: (Mat4::perspective_rh(
+                    view_projection: (glam::camera::rh::proj::directx::perspective(
                         camera.vertical_fov,
                         aspect,
                         camera.near,
@@ -2745,7 +2745,7 @@ mod tests {
 
     #[test]
     fn split_vertex_layouts_cover_every_shader_location_once() {
-        let layouts = scene_vertex_layouts();
+        let layouts = scene_vertex_layouts().map(Option::unwrap);
         let mut locations = layouts
             .iter()
             .flat_map(|layout| {

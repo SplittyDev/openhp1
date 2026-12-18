@@ -1456,9 +1456,11 @@ impl Graphics {
             egui_cursor_icon(platform_output.cursor_icon, self.input.captured);
         self.egui
             .handle_platform_output(&self.window, platform_output);
-        for (id, delta) in &egui_output.textures_delta.set {
-            self.egui_renderer
-                .update_texture(&self.device, &self.queue, *id, delta);
+        for (id, deltas) in &egui_output.textures_delta.set {
+            for delta in deltas {
+                self.egui_renderer
+                    .update_texture(&self.device, &self.queue, *id, delta);
+            }
         }
         let paint_jobs = egui_context.tessellate(egui_output.shapes, egui_output.pixels_per_point);
         let render_size = self.presentation.size();
@@ -1542,7 +1544,7 @@ impl Graphics {
         for id in &egui_output.textures_delta.free {
             self.egui_renderer.free_texture(id);
         }
-        frame.present();
+        self.queue.present(frame);
         for screenshot in screenshots {
             if let Err(error) = write_screenshot(&self.device, screenshot) {
                 self.last_error = Some(format!("could not save screenshot: {error}"));
@@ -2525,7 +2527,9 @@ fn write_screenshot(device: &wgpu::Device, screenshot: ScreenshotReadback) -> Re
         .recv()
         .context("GPU screenshot readback was cancelled")?
         .context("GPU screenshot readback failed")?;
-    let mapped = slice.get_mapped_range();
+    let mapped = slice
+        .get_mapped_range()
+        .context("GPU screenshot mapping failed")?;
     let bmp = bmp_bytes(
         &mapped,
         screenshot.bytes_per_row,

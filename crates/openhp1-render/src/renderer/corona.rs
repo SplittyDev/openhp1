@@ -368,11 +368,11 @@ fn corona_pipeline(
             module: shader,
             entry_point: Some("vertex_corona"),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<CoronaInstance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
-            }],
+            })],
         },
         primitive: Default::default(),
         depth_stencil: Some(wgpu::DepthStencilState {

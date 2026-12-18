@@ -4,7 +4,7 @@ use std::{
 };
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use openhp1_scene::{CoronaVisibility, RenderLight, RenderScene, render_to_unreal};
 
 use crate::Camera;
@@ -219,7 +219,7 @@ impl PointShadowRenderer {
                 module: &shader,
                 entry_point: Some("vertex_shadow"),
                 compilation_options: Default::default(),
-                buffers: &[DirectionalShadow::vertex_layout()],
+                buffers: &[Some(DirectionalShadow::vertex_layout())],
             },
             primitive: wgpu::PrimitiveState {
                 front_face: wgpu::FrontFace::Cw,
@@ -626,8 +626,9 @@ fn face_uniform(source: PointSource, face: usize) -> FaceUniform {
         4 => (Vec3::Z, -Vec3::Y),
         _ => (-Vec3::Z, -Vec3::Y),
     };
-    let view = Mat4::look_to_rh(source.position, direction, up);
-    let projection = Mat4::perspective_rh(90_f32.to_radians(), 1.0, 1.0, source.radius);
+    let view = glam::camera::rh::view::look_to_mat4(source.position, direction, up);
+    let projection =
+        glam::camera::rh::proj::directx::perspective(90_f32.to_radians(), 1.0, 1.0, source.radius);
     FaceUniform {
         view_projection: (projection * view).to_cols_array_2d(),
         source_position_aperture_distance: source

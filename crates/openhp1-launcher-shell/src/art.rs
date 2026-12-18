@@ -137,7 +137,7 @@ pub(crate) fn button(
     detail: Option<&str>,
     enabled: bool,
 ) -> Response {
-    let id = ui.id().with((
+    let id = ui.scope_id().with((
         "launcher button",
         label,
         rect.min.x as i32,

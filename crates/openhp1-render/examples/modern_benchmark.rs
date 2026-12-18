@@ -260,7 +260,7 @@ fn readback_checksum(
         });
     device.poll(wgpu::PollType::wait_indefinitely())?;
     receiver.recv()??;
-    let data = buffer.slice(..).get_mapped_range();
+    let data = buffer.slice(..).get_mapped_range()?;
     let mut hasher = DefaultHasher::new();
     hasher.write(&data);
     Ok(hasher.finish())

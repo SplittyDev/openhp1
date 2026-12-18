@@ -107,11 +107,11 @@ impl ShaftOcclusion {
                 module: &shader,
                 entry_point: Some("vertex_occlusion"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<[f32; 3]>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-                }],
+                })],
             },
             primitive: wgpu::PrimitiveState {
                 cull_mode: None,
@@ -292,16 +292,16 @@ impl ShaftOcclusion {
                 Ok(Ok(())) => {
                     let byte_count =
                         (readback.portal_indices.len() * std::mem::size_of::<u64>()) as u64;
-                    let mapped = readback.buffer.slice(0..byte_count).get_mapped_range();
-                    for (&portal_index, &samples) in readback
-                        .portal_indices
-                        .iter()
-                        .zip(bytemuck::cast_slice::<u8, u64>(&mapped))
-                    {
-                        let misses = &mut self.misses[portal_index];
-                        *misses = next_misses(*misses, samples);
+                    if let Ok(mapped) = readback.buffer.slice(0..byte_count).get_mapped_range() {
+                        for (&portal_index, &samples) in readback
+                            .portal_indices
+                            .iter()
+                            .zip(bytemuck::cast_slice::<u8, u64>(&mapped))
+                        {
+                            let misses = &mut self.misses[portal_index];
+                            *misses = next_misses(*misses, samples);
+                        }
                     }
-                    drop(mapped);
                     readback.buffer.unmap();
                     readback.receiver = None;
                 }

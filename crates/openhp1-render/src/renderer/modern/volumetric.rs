@@ -672,7 +672,7 @@ fn pipeline(
             module: shader,
             entry_point: Some("vertex_volume"),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<VolumetricInstance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![
@@ -680,7 +680,7 @@ fn pipeline(
                     1 => Float32x4,
                     2 => Float32x4,
                 ],
-            }],
+            })],
         },
         primitive: Default::default(),
         depth_stencil: None,

@@ -1468,7 +1468,7 @@ impl GameUi {
             .min(screen.height() / REFERENCE_SIZE.y)
             .max(0.01);
         let canvas = Rect::from_center_size(screen.center(), REFERENCE_SIZE * scale);
-        let painter = context.layer_painter(LayerId::new(Order::Background, Id::new("game ui")));
+        let painter = context.layer_painter(LayerId::new(Order::Background, Id::unique("game ui")));
         painter.rect_filled(screen, 0.0, Color32::BLACK);
         let painter = painter.with_clip_rect(canvas);
         let background = match self.page {
@@ -1500,7 +1500,7 @@ impl GameUi {
             }
         }
 
-        egui::Area::new(Id::new("game ui controls"))
+        egui::Area::new(Id::unique("game ui controls"))
             .fixed_pos(canvas.min)
             .order(Order::Middle)
             .show(context, |ui| {
@@ -1534,7 +1534,7 @@ impl GameUi {
             .min(screen.height() / REFERENCE_SIZE.y)
             .max(0.01);
         let canvas = Rect::from_center_size(screen.center(), REFERENCE_SIZE * scale);
-        let painter = context.layer_painter(LayerId::new(Order::Middle, Id::new("game hud")));
+        let painter = context.layer_painter(LayerId::new(Order::Middle, Id::unique("game hud")));
         draw_texture(
             &painter,
             canvas.min,
@@ -1702,7 +1702,7 @@ impl GameUi {
             .min(screen.height() / REFERENCE_SIZE.y)
             .max(0.01);
         let canvas = Rect::from_center_size(screen.center(), REFERENCE_SIZE * scale);
-        let painter = context.layer_painter(LayerId::new(Order::Foreground, Id::new("letter")));
+        let painter = context.layer_painter(LayerId::new(Order::Foreground, Id::unique("letter")));
         for (index, texture) in self.textures.letter.iter().enumerate() {
             draw_texture(
                 &painter,
@@ -2879,7 +2879,7 @@ impl GameUi {
         }
         let card_badge = scaled_rect(origin, scale, 246.0, 62.0, 128.0, 128.0);
         if ui
-            .interact(card_badge, Id::new("report card badge"), Sense::click())
+            .interact(card_badge, Id::unique("report card badge"), Sense::click())
             .clicked()
         {
             self.folio_page = 0;
@@ -2887,7 +2887,7 @@ impl GameUi {
             self.page = Page::Folio;
         }
         let resume = scaled_rect(origin, scale, 485.0, 0.0, 100.0, 120.0);
-        let response = ui.interact(resume, Id::new("resume game"), Sense::click());
+        let response = ui.interact(resume, Id::unique("resume game"), Sense::click());
         ui.painter().text(
             resume.center(),
             Align2::CENTER_CENTER,
@@ -3692,7 +3692,7 @@ fn menu_button(ui: &mut egui::Ui, scale: f32, x: f32, y: f32, text: &str) -> boo
     let rect = scaled_rect(ui.min_rect().min, scale, x, y, 140.0, 25.0);
     let response = ui.interact(
         rect,
-        Id::new((text, x.to_bits(), y.to_bits())),
+        Id::unique((text, x.to_bits(), y.to_bits())),
         Sense::click(),
     );
     if response.hovered() {
@@ -3743,7 +3743,7 @@ fn option_button(
     let rect = scaled_rect(ui.min_rect().min, scale, x, y, 134.0, 18.0);
     let response = ui.interact(
         rect,
-        Id::new(("option", x.to_bits(), y.to_bits())),
+        Id::unique(("option", x.to_bits(), y.to_bits())),
         Sense::click(),
     );
     if response.hovered() {
@@ -3769,7 +3769,7 @@ fn graphics_button(ui: &mut egui::Ui, scale: f32, x: f32, y: f32, width: f32, te
     let rect = scaled_rect(ui.min_rect().min, scale, x, y, width, 22.0);
     let response = ui.interact(
         rect,
-        Id::new(("graphics option", x.to_bits(), y.to_bits())),
+        Id::unique(("graphics option", x.to_bits(), y.to_bits())),
         Sense::click(),
     );
     ui.painter().rect_filled(
@@ -3829,7 +3829,7 @@ fn graphics_combo_list(
             );
             ui.interact(
                 rect,
-                Id::new(("option combo", x.to_bits(), y.to_bits(), index)),
+                Id::unique(("option combo", x.to_bits(), y.to_bits(), index)),
                 Sense::click(),
             )
         })
@@ -3944,7 +3944,7 @@ fn option_slider(
     let rect = scaled_rect(origin, scale, x, y, 134.0, 25.0);
     let response = ui.interact(
         rect,
-        Id::new(("slider", x.to_bits(), y.to_bits())),
+        Id::unique(("slider", x.to_bits(), y.to_bits())),
         Sense::click_and_drag(),
     );
     let changed = (response.clicked() || response.dragged())
@@ -3992,7 +3992,7 @@ fn graphics_slider(
     let rect = scaled_rect(ui.min_rect().min, scale, x, y, width, 25.0);
     let response = ui.interact(
         rect,
-        Id::new(("graphics slider", x.to_bits(), y.to_bits())),
+        Id::unique(("graphics slider", x.to_bits(), y.to_bits())),
         Sense::click_and_drag(),
     );
     let changed = (response.clicked() || response.dragged())
@@ -4055,7 +4055,7 @@ fn option_checkbox(
     let rect = scaled_rect(ui.min_rect().min, scale, x, y, 160.0, 18.0);
     let response = ui.interact(
         rect,
-        Id::new(("check", x.to_bits(), y.to_bits())),
+        Id::unique(("check", x.to_bits(), y.to_bits())),
         Sense::click(),
     );
     ui.painter().image(
@@ -4111,7 +4111,7 @@ fn textured_button(
     );
     let response = ui.interact(
         rect,
-        Id::new(("texture button", x.to_bits(), y.to_bits())),
+        Id::unique(("texture button", x.to_bits(), y.to_bits())),
         Sense::click(),
     );
     let texture = if response.hovered() {

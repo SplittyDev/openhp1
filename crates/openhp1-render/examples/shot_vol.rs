@@ -210,7 +210,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
     device.poll(wgpu::PollType::wait_indefinitely())?;
     rx.recv()??;
-    let data = buffer.slice(..).get_mapped_range();
+    let data = buffer.slice(..).get_mapped_range()?;
     let mut f = std::fs::File::create(out)?;
     write!(f, "P6\n{} {}\n255\n", SIZE[0], SIZE[1])?;
     for px in data.chunks_exact(4) {

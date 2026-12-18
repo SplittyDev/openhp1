@@ -239,7 +239,7 @@ impl DirectionalShadow {
                 module: &shader,
                 entry_point: Some("vertex_shadow"),
                 compilation_options: Default::default(),
-                buffers: &[Self::vertex_layout()],
+                buffers: &[Some(Self::vertex_layout())],
             },
             primitive: wgpu::PrimitiveState {
                 front_face: wgpu::FrontFace::Cw,
@@ -342,7 +342,7 @@ impl DirectionalShadow {
                 module: &shaft_shader,
                 entry_point: Some("vertex_projection"),
                 compilation_options: Default::default(),
-                buffers: &[Self::portal_layout()],
+                buffers: &[Some(Self::portal_layout())],
             },
             primitive: Default::default(),
             depth_stencil: None,
@@ -363,7 +363,7 @@ impl DirectionalShadow {
                 module: &shaft_shader,
                 entry_point: Some("vertex_fullscreen"),
                 compilation_options: Default::default(),
-                buffers: &[Self::portal_layout()],
+                buffers: &[Some(Self::portal_layout())],
             },
             primitive: Default::default(),
             depth_stencil: None,
@@ -384,7 +384,7 @@ impl DirectionalShadow {
                 module: &shaft_shader,
                 entry_point: Some("vertex_dust_mote"),
                 compilation_options: Default::default(),
-                buffers: &[Self::portal_layout()],
+                buffers: &[Some(Self::portal_layout())],
             },
             primitive: Default::default(),
             depth_stencil: None,
@@ -1410,8 +1410,15 @@ fn shadow_uniform(
         radius,
     );
     let eye = center - direction * radius * 2.0;
-    let view = Mat4::look_at_rh(eye, center, Vec3::Z);
-    let projection = Mat4::orthographic_rh(-radius, radius, -radius, radius, 1.0, radius * 4.0);
+    let view = glam::camera::rh::view::look_at_mat4(eye, center, Vec3::Z);
+    let projection = glam::camera::rh::proj::directx::orthographic(
+        -radius,
+        radius,
+        -radius,
+        radius,
+        1.0,
+        radius * 4.0,
+    );
     ShadowUniform {
         light_view_projection: (projection * view).to_cols_array_2d(),
         view_projection: camera.view_projection(aspect).to_cols_array_2d(),
@@ -1460,7 +1467,7 @@ fn shadow_map_needs_render(
 
 fn snap_shadow_center(center: Vec3, direction: Vec3, radius: f32) -> Vec3 {
     let texel = radius * 2.0 / SHADOW_SIZE as f32;
-    let light_rotation = Mat4::look_to_rh(Vec3::ZERO, direction, Vec3::Z);
+    let light_rotation = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, direction, Vec3::Z);
     let mut light_center = light_rotation.transform_point3(center);
     light_center.x = (light_center.x / texel).round() * texel;
     light_center.y = (light_center.y / texel).round() * texel;
@@ -1960,7 +1967,7 @@ mod tests {
         let radius = 1_000.0;
         let first = snap_shadow_center(Vec3::new(20.0, 30.0, 40.0), direction, radius);
         let second = snap_shadow_center(Vec3::new(20.1, 30.1, 40.0), direction, radius);
-        let rotation = Mat4::look_to_rh(Vec3::ZERO, direction, Vec3::Z);
+        let rotation = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, direction, Vec3::Z);
         let first_light = rotation.transform_point3(first);
         let second_light = rotation.transform_point3(second);
         assert!(
