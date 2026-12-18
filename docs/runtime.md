@@ -1078,6 +1078,20 @@ level. That save sends `PreSaveGame` to every level actor and writes
 `Save0.usa`, the save HP2's menus open with `LoadGame 0`. The runtime does
 the same at the start of its tick and asks the host to save slot 0. HP1's
 `PlayerPawn` has no such flag.
+The game shell runs the console commands a tick issued before it ticks
+again, even inside a fast-forwarded frame of several ticks, so the snapshot
+is taken right after the servicing tick, as in retail. The save then comes
+before a level-start cutscene: `CutScene.Idle` waits `Sleep(0.2)` before
+`Play` when `bDoImmediateStart` is set, which `PostBeginPlay` does for
+`bLevelLoadStarts`. On load, `OnResolveGameState` sends each cutscene in the
+current GameState back to `Idle`, so that cutscene plays from the start.
+A save taken in the middle of a cutscene cannot resume it. Logging in sends
+the player `Possess`, and HP2's `PlayerPawn.Possess` → `StartWalk` →
+`Pawn.ClientReStart` ends in `GotoState(PlayerReStartState)`. The captured
+Harry leaves his cutscene state, so a thread waiting for his cue never
+continues and `BaseCam` stays in `StateCutSceneCam`. The shell once deferred
+the save to the end of a 16-tick fast-forward frame, which wrote saves like
+this when Entryhall_hub's `04020GoToPotions` started on arrival.
 With no matching start, Harry keeps the map's `PlayerStart`, which
 in Grounds_Night is the castle door. The shipped `CutScene4` releases `BaseCam`
 before sending it `FadeIn`, so the original logs the same `CutError`.

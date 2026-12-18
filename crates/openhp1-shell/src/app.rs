@@ -1285,23 +1285,30 @@ impl Graphics {
             1
         };
         if !self.game_ui.pauses_game() {
-            for _ in 0..ticks {
-                self.renderer.advance_time(delta_time);
-                self.update_animations(delta_time);
-                self.update_runtime(delta_time, input);
-                input = repeated_player_input(input);
-                if self.cutscene_skip == CutsceneSkipState::Cutscene
-                    && !self.dispatch_cutscene_skip()
-                {
-                    self.cutscene_skip = CutsceneSkipState::Camera;
-                } else if self.cutscene_skip == CutsceneSkipState::Camera
-                    && !self.cutscene_camera_transition_active()
-                {
-                    self.cutscene_skip = CutsceneSkipState::Inactive;
-                    if !debug_fast_forward {
-                        break;
+            let outcome = run_frame_ticks(
+                self,
+                ticks,
+                |app| {
+                    app.renderer.advance_time(delta_time);
+                    app.update_animations(delta_time);
+                    app.update_runtime(delta_time, input);
+                    input = repeated_player_input(input);
+                    if app.cutscene_skip == CutsceneSkipState::Cutscene
+                        && !app.dispatch_cutscene_skip()
+                    {
+                        app.cutscene_skip = CutsceneSkipState::Camera;
+                    } else if app.cutscene_skip == CutsceneSkipState::Camera
+                        && !app.cutscene_camera_transition_active()
+                    {
+                        app.cutscene_skip = CutsceneSkipState::Inactive;
+                        return debug_fast_forward;
                     }
-                }
+                    true
+                },
+                Self::apply_console_commands,
+            );
+            if !matches!(outcome, RenderOutcome::Continue) {
+                return outcome;
             }
         }
         if let Some(url) = self.pending_level_travel.take() {
@@ -2217,6 +2224,31 @@ fn repeated_player_input(input: PlayerInput) -> PlayerInput {
     }
 }
 
+/// Runs one frame's runtime ticks. `tick` returns whether to keep ticking.
+/// The console commands a tick issued run before the next tick, as retail
+/// runs them synchronously. In particular, HP2's queued save:
+/// `UGameEngine::Tick` (HP2 `Engine.dll` `0x103a9bb7`-`0x103a9ce4`) writes
+/// it and returns before the level ticks again. A fast-forwarded frame must
+/// not tick on and snapshot a level-start cutscene that the save precedes.
+fn run_frame_ticks<S>(
+    state: &mut S,
+    ticks: usize,
+    mut tick: impl FnMut(&mut S) -> bool,
+    mut apply_console_commands: impl FnMut(&mut S) -> RenderOutcome,
+) -> RenderOutcome {
+    for _ in 0..ticks {
+        let keep_ticking = tick(state);
+        let outcome = apply_console_commands(state);
+        if !matches!(outcome, RenderOutcome::Continue) {
+            return outcome;
+        }
+        if !keep_ticking {
+            break;
+        }
+    }
+    RenderOutcome::Continue
+}
+
 fn is_fast_forward_key(key: KeyCode) -> bool {
     matches!(key, KeyCode::Equal | KeyCode::NumpadAdd | KeyCode::KeyF)
 }
@@ -2745,6 +2777,54 @@ mod tests {
         assert!(is_fast_forward_key(KeyCode::NumpadAdd));
         assert!(is_fast_forward_key(KeyCode::KeyF));
         assert!(!is_fast_forward_key(KeyCode::F2));
+    }
+
+    #[test]
+    fn frame_ticks_run_each_ticks_console_commands_before_the_next_tick() {
+        let mut log = Vec::new();
+        let outcome = run_frame_ticks(
+            &mut log,
+            3,
+            |log| {
+                log.push("tick");
+                true
+            },
+            |log| {
+                log.push("console");
+                RenderOutcome::Continue
+            },
+        );
+        assert!(matches!(outcome, RenderOutcome::Continue));
+        assert_eq!(
+            log,
+            ["tick", "console", "tick", "console", "tick", "console"]
+        );
+
+        let mut ticks = 0;
+        let outcome = run_frame_ticks(
+            &mut ticks,
+            16,
+            |ticks| {
+                *ticks += 1;
+                true
+            },
+            |_| RenderOutcome::Exit,
+        );
+        assert!(matches!(outcome, RenderOutcome::Exit));
+        assert_eq!(ticks, 1);
+
+        let mut ticks = 0;
+        let outcome = run_frame_ticks(
+            &mut ticks,
+            16,
+            |ticks| {
+                *ticks += 1;
+                *ticks < 2
+            },
+            |_| RenderOutcome::Continue,
+        );
+        assert!(matches!(outcome, RenderOutcome::Continue));
+        assert_eq!(ticks, 2);
     }
 
     #[test]
