@@ -144,22 +144,12 @@ pub struct LightAnimation {
     /// `Level.TimeSeconds`.
     pub time_seconds: f32,
     pub randoms: LightRandoms,
-    /// `LT_Strobe`'s shared state: the time it last toggled at and whether
-    /// it is dark (`0x10b5f724`, `0x10b5f728`).
-    strobe_time: f32,
-    strobe_dark: bool,
 }
 
 impl LightAnimation {
     /// Advances to `time_seconds` and refreshes the random tables, as the
-    /// light manager does before each frame's lighting. `LT_Strobe`'s shared
-    /// state toggles here: `Render.dll` toggles it on the first strobe light
-    /// it lights at a new `TimeSeconds`.
+    /// light manager does before each frame's lighting.
     pub fn tick(&mut self, time_seconds: f32) {
-        if self.strobe_time != time_seconds {
-            self.strobe_time = time_seconds;
-            self.strobe_dark = !self.strobe_dark;
-        }
         self.time_seconds = time_seconds;
         self.randoms.tick(time_seconds);
     }
@@ -169,8 +159,11 @@ impl LightAnimation {
     /// clamped to 0..1. `flicker_index` selects `LT_Flicker`'s random entry;
     /// `Render.dll` takes the low byte of the actor's address.
     ///
-    /// `LT_TexturePaletteOnce` and `LT_TexturePaletteLoop` read the `Skin`
-    /// texture's palette and are not modelled; no shipped map places one.
+    /// Only the types the shipped games place are modelled: `LT_Steady`,
+    /// `LT_Pulse`, `LT_Flicker` and `LT_SubtlePulse`. No shipped class
+    /// default or map actor in either game uses `LT_Blink`, `LT_Strobe`,
+    /// `LT_BackdropLight` or the texture palette types, so they keep the
+    /// steady brightness.
     pub fn brightness(&self, light: &LightActor, flicker_index: usize) -> f32 {
         let mut brightness = f32::from(light.brightness) * (1.0 / 255.0);
         let time = f64::from(self.time_seconds) * 2_293_760.0;
@@ -183,13 +176,6 @@ impl LightAnimation {
                 let angle = fistp(f64::from((time / period + phase) as f32));
                 brightness *= sin_table(angle) * 0.39 + 0.6;
             }
-            // LT_Blink (`0x10b06410`).
-            3 => {
-                let period = f64::from(light.period) + 1.0;
-                if fistp(f64::from((time / period + phase) as f32)) & 1 != 0 {
-                    brightness = 0.0;
-                }
-            }
             // LT_Flicker (`0x10b06470`).
             4 => {
                 let random = self.randoms.fresh[flicker_index & 0xff];
@@ -197,13 +183,6 @@ impl LightAnimation {
                     brightness = 0.0;
                 } else {
                     brightness *= random;
-                }
-            }
-            // LT_Strobe (`0x10b064b0`): one toggle per new TimeSeconds,
-            // shared by every strobe light.
-            5 => {
-                if self.strobe_dark {
-                    brightness = 0.0;
                 }
             }
             // LT_SubtlePulse (`0x10b06510`): truncated without a float
@@ -317,17 +296,6 @@ mod tests {
                 assert_eq!(brightness, random);
             }
         }
-    }
-
-    #[test]
-    fn strobe_toggles_once_per_new_time() {
-        let mut animation = LightAnimation::default();
-        let strobe = light(5, 0, 0);
-        animation.tick(0.5);
-        let first = animation.brightness(&strobe, 0);
-        assert_eq!(animation.brightness(&strobe, 0), first);
-        animation.tick(0.6);
-        assert_ne!(animation.brightness(&strobe, 0), first);
     }
 
     #[test]
