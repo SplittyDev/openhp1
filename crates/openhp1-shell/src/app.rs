@@ -301,6 +301,11 @@ impl ApplicationHandler for GameApp {
                             if let Some(slot) = save_slot
                                 && let Err(error) = replacement.save_game(slot)
                             {
+                                error!(
+                                    slot,
+                                    error = format!("{error:#}"),
+                                    "could not save new level"
+                                );
                                 replacement.last_error =
                                     Some(format!("could not save new level: {error:#}"));
                             }
@@ -779,6 +784,11 @@ impl Graphics {
         )?;
         graphics.last_save_slot = Some(slot);
         if let Err(error) = graphics.save_game(slot) {
+            error!(
+                slot,
+                error = format!("{error:#}"),
+                "could not save new level"
+            );
             graphics.last_error = Some(format!("could not save new level: {error:#}"));
         }
         Ok(graphics)
@@ -1348,6 +1358,7 @@ impl Graphics {
                 match self.open_save(slot) {
                     Ok(saved) => return RenderOutcome::Load(saved),
                     Err(error) => {
+                        error!(error = format!("{error:#}"), "could not open saved game");
                         self.last_error = Some(format!("could not open saved game: {error:#}"));
                     }
                 }
@@ -1558,6 +1569,7 @@ impl Graphics {
             Some(FrontendAction::LoadSave(slot)) => match self.open_save(slot) {
                 Ok(saved) => RenderOutcome::Load(saved),
                 Err(error) => {
+                    error!(error = format!("{error:#}"), "could not open saved game");
                     self.last_error = Some(format!("could not open saved game: {error:#}"));
                     RenderOutcome::Continue
                 }
@@ -1741,6 +1753,7 @@ impl Graphics {
                 ConsoleCommandAction::SaveGame { slot } => {
                     let slot = active_save_slot(slot, self.last_save_slot);
                     if let Err(error) = self.save_game(slot) {
+                        error!(slot, error = format!("{error:#}"), "could not save game");
                         self.last_error = Some(format!("could not save game: {error:#}"));
                     } else {
                         self.last_save_slot = Some(slot);
@@ -1753,6 +1766,7 @@ impl Graphics {
                     {
                         Ok(actions) => self.apply_actions(actions),
                         Err(error) => {
+                            error!(slot, %error, "LoadGame failed");
                             self.last_error = Some(format!("LoadGame {slot} failed: {error}"));
                         }
                     }
@@ -1761,6 +1775,7 @@ impl Graphics {
                     match self.open_save(active_save_slot(slot, self.last_save_slot)) {
                         Ok(saved) => load = Some(saved),
                         Err(error) => {
+                            error!(error = format!("{error:#}"), "could not open saved game");
                             self.last_error = Some(format!("could not open saved game: {error:#}"));
                         }
                     }
