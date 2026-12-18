@@ -7,7 +7,7 @@ use crate::{Error, Model, Result, decode::index};
 
 use super::{
     AmbientLight, LightActor, LightLookup, decode_ambient, decode_level_ambient,
-    default_light_falloff, hsb_to_rgb, uses_default_light_falloff,
+    default_light_falloff, hsb_to_rgb, non_incidence_falloff, uses_default_light_falloff,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -681,7 +681,10 @@ fn add_light(
         let distance_squared = direction.length_squared();
         let distance = distance_squared.sqrt();
         let illumination = match light.effect {
-            13 => shadow * (1.0 - distance / radius).max(0.0),
+            13 if distance_squared < radius_squared => {
+                shadow * non_incidence_falloff(distance / radius, light.inner_falloff_scale())
+            }
+            13 => 0.0,
             14 => {
                 let normalized = distance / radius;
                 shadow
@@ -866,6 +869,11 @@ mod tests {
         assert!((default_light_falloff(0.25, 1.0, 1.0) - 0.5).abs() < 1e-6);
         assert!((default_light_falloff(0.25, -0.5, 1.0) - 0.25).abs() < 1e-6);
         assert_eq!(default_light_falloff(1.0, 1.0, 1.0), 0.0);
+        // LE_NonIncidence ignores incidence and clamps after the inner scale.
+        assert_eq!(non_incidence_falloff(0.0, 1.0), 1.0);
+        assert_eq!(non_incidence_falloff(0.5, 1.0), 0.5);
+        assert_eq!(non_incidence_falloff(1.0, 1.0), 0.0);
+        assert_eq!(non_incidence_falloff(0.5, 4.0), 1.0);
         // LightRadiusInner 156 scales by 2.56 and clamps at one.
         let scale = LightActor {
             radius_inner: 156,

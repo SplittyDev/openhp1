@@ -21,7 +21,7 @@ pub use lighting::{
     ActorVertexLighting, AuthoredLight, AuthoredLightmap, BrushLightmap, LightActor,
     LightVisibility, LightmapImage, SurfaceFrame, VertexLighting, bsp_sphere_leaves, bsp_zone_at,
     bsp_zone_at_checked, default_light_falloff, hsb_to_rgb, light_inner_falloff_scale,
-    light_world_radius, uses_default_light_falloff,
+    light_world_radius, non_incidence_falloff, uses_default_light_falloff,
 };
 pub use mesh::TriangleMesh;
 pub use model::Model;

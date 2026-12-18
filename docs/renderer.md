@@ -32,8 +32,10 @@ on world BSP geometry.
    `inner = LightRadiusInner * R / 256`. The DLL tabulates `F(S) / S` and
    scales it by the light's plane distance over `R - inner` (HP2
    `0x10b0266c`, `0x10b06999`, `0x10b0c4c0`; identical in HP1), so the clamp
-   only matters with an inner radius. Other effects keep their own
-   functions, and `LightSource` directional and cylinder lights are not yet
+   only matters with an inner radius. `LE_NonIncidence` (13) adds
+   `shadow * min(1, F(S) * R / (R - inner))` with no incidence term, reading
+   the plain `F(S)` table (HP1 `0x10b05dc0` and table `0x10b43320`, HP2
+   `0x10b05a20`). Other effects keep their own functions, and `LightSource` directional and cylinder lights are not yet
    distinguished.
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.

@@ -171,6 +171,16 @@ pub fn default_light_falloff(
     (smooth * cosine.abs() * inner_scale).min(1.0)
 }
 
+/// `LE_NonIncidence`'s spatial light function (HP1 `Render.dll`
+/// `0x10b05dc0`, HP2 `0x10b05a20`) for a point at `normalized_distance =
+/// d / R`, before the shadow mask: the smooth falloff `1 + 2S^3 - 3S^2`
+/// (table `0x10b43320`) scaled by `R / (R - inner)` and clamped to one, with
+/// no incidence term.
+pub fn non_incidence_falloff(normalized_distance: f32, inner_scale: f32) -> f32 {
+    let s = normalized_distance;
+    ((1.0 + 2.0 * s * s * s - 3.0 * s * s) * inner_scale).min(1.0)
+}
+
 /// `AActor::WorldLightRadius` for a light's `LightRadius` and `DrawScale`.
 pub fn light_world_radius(radius: u8, draw_scale: f32) -> f32 {
     let scale = if draw_scale < 1.0 { 1.0 } else { draw_scale };

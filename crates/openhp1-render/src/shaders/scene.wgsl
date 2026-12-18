@@ -555,10 +555,14 @@ fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f
         let visibility_uv = input.lighting_coordinates * light.visibility.xy + light.visibility.zw;
         var strength = 0.0;
         switch light.effect.x {
+            // LE_NonIncidence: Render.dll's smooth falloff scaled by the
+            // inner radius and clamped, with no incidence term.
             case 13u: {
                 if distance_squared < radius_squared {
                     let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
-                    strength = visibility * (1.0 - sqrt(distance_squared) / light.position_radius.w);
+                    let normalized = sqrt(distance_squared) / light.position_radius.w;
+                    let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
+                    strength = visibility * min(falloff * light.color.w, 1.0);
                 }
             }
             case 14u: {
