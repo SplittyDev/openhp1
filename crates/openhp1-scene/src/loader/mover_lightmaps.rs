@@ -1,17 +1,23 @@
 //! Mover light maps that follow their mover.
 //!
-//! `Render.dll` caches a mover polygon's light map with the mover's
-//! `Location` and `Rotation` and rebuilds it when either changes (HP1
-//! `0x10b08a9b`, comparing actor `+0xfc..0x110`). The texels are then lit at
-//! the polygon's new world placement from the brush's baked light list.
+//! `Render.dll` lights an ordinary mover polygon from its brush's baked light
+//! list and caches the result by model, light map and zone, without the
+//! mover's placement: the baked-list path clears the actor before the cache
+//! lookup (HP1 `R:20966`), so the `Location`/`Rotation` comparison at
+//! `0x10b08a9b` applies only to `bDynamicLightMover` movers. A moving mover
+//! therefore keeps its cached static image. The dynamic lights merged on top
+//! each frame are placed against the polygon's current world frame, which
+//! the moving-brush tracker rebuilds as the mover moves.
 
 use super::*;
 
 impl LoadedScene {
-    /// Relights the light maps of every mover that moved or turned since its
-    /// light maps were last lit. Returns whether a light map changed.
+    /// Moves the light map frames of every mover that moved or turned, and
+    /// re-adds the dynamic lights that reach them at the new placement.
+    /// Returns whether a light map changed.
     pub fn refresh_mover_lightmaps(&mut self) -> Result<bool> {
-        let mut changed = false;
+        let world = self.actor_render.model.light_maps.len();
+        let mut moved = Vec::new();
         for offset in 0..self.actor_render.brush_lightmaps.len() {
             let lightmap = &self.actor_render.brush_lightmaps[offset];
             let state = &self
@@ -38,7 +44,21 @@ impl LoadedScene {
             lightmap.frame = frame;
             lightmap.center = center;
             lightmap.surface = surface;
-            changed |= self.relight_brush_lightmap(offset)?;
+            moved.push(world + offset);
+        }
+        let mut changed = false;
+        for index in moved {
+            // The static image stays; only the dynamic lights move with it.
+            let base = match self.dynamic_base_lightmaps.get(&index) {
+                Some(base) => base.clone(),
+                None => self
+                    .render
+                    .lightmaps
+                    .get(index)
+                    .context("mover light map is missing from the scene")?
+                    .clone(),
+            };
+            changed |= self.replace_static_lightmap(index, base)?;
         }
         Ok(changed)
     }

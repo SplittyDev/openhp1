@@ -688,13 +688,18 @@ its lighting. Movers with `bDynamicLightMover` (`Mover+0x38` bit 5, actor
 `Render.dll` branch. It lights their light maps from the lights reaching the
 actor's current leaf (`+0xb8`), without the baked light list or shadow bits.
 That branch is not modelled yet, so those movers keep vertex lighting.
-`Render.dll` caches each mover light map with the mover's `Location`,
-`Rotation` and leaf, and rebuilds it when they differ (HP1 `0x10b08a9b`).
-Classic likewise relights a mover's polygon light maps at its new world frame
-whenever its `Location` or `Rotation` changes
-(`LoadedScene::refresh_mover_lightmaps`). It then adds the dynamic lights
-that reach the moved light map. Modern already lights mover texels at their
-current world positions.
+`Render.dll` caches an ordinary mover's light map by model, light map and
+zone only: the baked-list path clears the actor before the cache lookup
+(HP1 `R:20966`), so the `Location`/`Rotation`/leaf comparison at
+`0x10b08a9b` applies only to `bDynamicLightMover`. A moving mover therefore
+keeps its cached static image, and Classic does too. The dynamic lights
+merged on top each frame use the polygon's current world frame, so Classic
+moves each mover light map's frame with its mover and re-adds the dynamic
+lights there (`LoadedScene::refresh_mover_lightmaps`). A rebuild for another
+reason, such as an animated or changed light, lights the static image at the
+current frame. Modern lights mover texels at their current world positions
+every frame, which differs from the cached static image once a mover has
+moved.
 Mesh actors instead pivot around
 their `Location + PrePivot` origin. Sprite actors use texture-sized quads
 aligned to the active UE1 view axes. `DT_Sprite` (1) and `DT_SpriteAnimOnce`

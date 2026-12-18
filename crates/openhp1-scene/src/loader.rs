@@ -151,9 +151,7 @@ struct SceneBrushLightmap {
     actor_index: usize,
     /// The polygon in brush space.
     polygon: openhp1_map::BrushPolygon,
-    /// The mover's `Location` and `Rotation` when the light map was last
-    /// lit. `Render.dll` rebuilds a cached mover light map when either
-    /// changes (HP1 `0x10b08a9b`).
+    /// The mover's `Location` and `Rotation` that `frame` was placed for.
     location: Vec3,
     rotation: Rotator,
     frame: openhp1_map::SurfaceFrame,
@@ -4083,7 +4081,7 @@ fn append_scene_actor_render(
     if state.draw_type == 0 {
         return;
     }
-    if matches!(state.draw_type, 1 | 4) && is_light {
+    if matches!(state.draw_type, 1 | 7) && is_light {
         return;
     }
     // `DrawActorSprite` draws `DT_Sprite` (1) and `DT_SpriteAnimOnce` (7)
