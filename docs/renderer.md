@@ -55,13 +55,17 @@ on world BSP geometry.
    that reach an actor's centre, skipping the line check for a non-static
    `bMovable` light (HP1 `0x10b0a223`, HP2 `0x10b09d76`), but shades them like
    static lights: `Render.dll`'s three-light cap, fade, clamped incidence and
-   linear inner falloff for actors are not modelled. Mover brush light maps,
-   `LightType` time modulation (`URender::GlobalLighting`) and the animated
-   `LightEffect`s are not modelled either. Light colour comes from
+   linear inner falloff for actors are not modelled. Modern applies dynamic
+   lights to mover brush light maps as to world ones, but Classic does not
+   composite them there. `LightType` time modulation
+   (`URender::GlobalLighting`) and the animated `LightEffect`s are not
+   modelled either. Light colour comes from
    `hsb_to_rgb`, whose brightness curve differs from `Render.dll`'s linear
-   `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255` (HP1
-   `0x10b0685d`); the two agree only near brightness 64, and the difference
-   applies to static and dynamic lights alike.
+   `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255 *
+   Level.Brightness` (HP1 `0x10b0685d`, `FGetHSV` in `Engine.dll`). At
+   `Level.Brightness` 1, white comes out 0.206 natively and 0.204 here at
+   brightness 64, but 0.464 against 0.307 at 144. The difference applies to
+   static and dynamic lights alike and is not yet reconciled.
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.
 8. `openhp1-scene` resolves actor defaults and instance properties, retains

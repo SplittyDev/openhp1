@@ -1069,11 +1069,17 @@ commit, and live-verification fields for each item.
 - [ ] `CLASSIC-002` Re-evaluate Classic actor and world lighting when actors or
       lights move and when live light properties change. Evidence:
       `Ghidra_Render.c:1938-2013,22100-22606`; current partial projection:
-      `openhp1-scene/src/loader.rs:636-697` and
-      `loader/runtime_light.rs:4-56`.
+      `loader/runtime_light.rs` re-lights serialized lights when their
+      properties change, and `loader/dynamic_light.rs` rebuilds each frame's
+      dynamic lights (spawned lights such as `LumosLight`) for Classic light
+      maps, Modern and actor vertex lighting. Static actors are not re-lit as
+      they move, and the actor light cap, fade and `LightType` time
+      modulation remain open.
 - [ ] `BASE-010` Project runtime `Texture`, `MultiSkins`, `bUnlit`, and
       `bMeshEnviroMap` changes into shared scene materials, including draw-time
       Actor → current Region.Zone → LevelInfo environment fallback refresh.
+      Runtime `bUnlit`, `bNoSmooth` and `bMeshEnviroMap` now rebuild the
+      actor's materials; the draw-time zone fallback refresh remains open.
       Evidence:
       `Ghidra_Engine.c:126909-126989` and
       `Ghidra_Render.c:10130-10134,13034-13266`.
@@ -1195,11 +1201,12 @@ commit, and live-verification fields for each item.
       reconciliation in
       [`fire-procedural-texture-inventory.md`](fire-procedural-texture-inventory.md).
       This does not resolve unrelated
-      special-lit actors, lens flares, Fatness/Wideness, specular glow, or
+      special-lit actors, lens flares, Wideness, specular glow, or
       runtime LOD bias.
 - [ ] Recover the remaining unrelated native owners for special-lit actors,
-      lens flares, Fatness/Wideness, specular glow, and runtime LOD bias before
-      implementing those features.
+      lens flares, Wideness, specular glow, and runtime LOD bias before
+      implementing those features. `Fatness` is implemented from
+      `DrawMesh`/`DrawLodMesh` (see `renderer.md`).
 - [ ] Establish exact translucent span ordering and mirror/warp recursion
       termination with targeted retail traces where static evidence is
       insufficient.
