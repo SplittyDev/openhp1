@@ -7519,6 +7519,17 @@ mod tests {
         for ((position, normal), (fattened, _)) in before.iter().zip(vertices(&scene)) {
             assert!((fattened - (*position + *normal)).length() < 1e-4);
         }
+
+        // A later DrawScale change keeps the push at one world unit.
+        assert!(scene.set_actor_fatness(0, 128).unwrap());
+        assert!(scene.set_actor_draw_scale(0, 2.0).unwrap());
+        let scaled = vertices(&scene);
+        assert!(scene.set_actor_fatness(0, 144).unwrap());
+        assert!(scene.set_actor_draw_scale(0, 1.0).unwrap());
+        assert!(scene.set_actor_draw_scale(0, 2.0).unwrap());
+        for ((position, normal), (fattened, _)) in scaled.iter().zip(vertices(&scene)) {
+            assert!((fattened - (*position + *normal)).length() < 1e-4);
+        }
     }
 
     #[test]

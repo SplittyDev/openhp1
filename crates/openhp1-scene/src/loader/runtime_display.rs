@@ -209,7 +209,9 @@ impl LoadedScene {
         if self.attached_weapons.contains_key(&actor_index) || render.is_none() {
             return Ok(corona_changed);
         }
-        if previous == 0.0 {
+        // `Fatness` pushes vertices a fixed world distance after scaling, so a
+        // fattened actor is rebuilt rather than rescaled.
+        if previous == 0.0 || self.actor_states[actor_index].actor.fatness != 128 {
             return Ok(self.rebuild_current_actor_render(actor_index)? || corona_changed);
         }
         let ratio = draw_scale / previous;
