@@ -3994,9 +3994,12 @@ fn append_scene_actor_render(
         );
         return;
     }
-    // `URender::DrawActorSprite` draws `DT_VerticalSprite` (5) and
-    // `DT_Terraform` (6) nowhere: both fall through to its editor-only
-    // overlays (HP2 `Render.dll` `0x10b33380`, HP1 decompile line 13259).
+    // Retail draws `DT_VerticalSprite` (5) and `DT_Terraform` (6) nowhere.
+    // The actor setup helper before `DrawActorSprite` accepts only draw types
+    // 1, 2, 7 and 8 and rejects the rest (HP2 `Render.dll` `0x10b31320`,
+    // returning at `0x10b317b0`), and `DrawActorSprite` itself sends them to
+    // overlays that emit no actor geometry (`0x10b33380`; HP1 decompile line
+    // 13259).
     if matches!(state.draw_type, 5 | 6 | 8) {
         return;
     }
@@ -7485,7 +7488,11 @@ mod tests {
         let mut scene = particle_test_scene();
         // Loaded scenes keep one normal per vertex; this fixture does not.
         let vertex_count = scene.render.mesh.positions.len();
-        scene.render.mesh.normals.resize(vertex_count, glam::Vec3::ZERO);
+        scene
+            .render
+            .mesh
+            .normals
+            .resize(vertex_count, glam::Vec3::ZERO);
         let mesh = Arc::new(synthetic_mesh_package("All"));
         let mesh_object = super::SceneObject {
             package: mesh,

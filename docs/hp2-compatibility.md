@@ -272,10 +272,14 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     (`DrawType=5`, `Style=36`, `DrawScale=0`, mostly `bSinglePlayer=False`
     or a near-zero `OddsOfAppearing`); the bean classes themselves inherit
     `HPawn`'s `DrawType=2`. `Actor.PreBeginPlay` destroys them through
-    `GameInfo.IsRelevant`, in retail and in OpenHP1. Retail's
-    `DrawActorSprite` has no `DT_VerticalSprite` or `DT_Terraform` branch
-    (HP2 `Render.dll` `0x10b33380`), so the scene draws neither and no longer
-    reports them.
+    `GameInfo.IsRelevant`, in retail and in OpenHP1. Retail draws neither
+    `DT_VerticalSprite` nor `DT_Terraform`: the actor setup helper accepts
+    only draw types 1, 2, 7 and 8 (HP2 `Render.dll` `0x10b31320`, rejecting
+    at `0x10b317b0`), and `DrawActorSprite` has no branch for them
+    (`0x10b33380`). The scene draws neither and no longer reports them.
+    Retail does draw `DT_SpriteAnimOnce` (7) as a sprite, which OpenHP1 does
+    not model yet, and its setup helper rejects `DT_RopeSprite` (4), which
+    OpenHP1 draws as a sprite; no other retail path for 4 has been traced.
   - `BeanRewardRoom` jellybeans fly toward a HUD location computed from
     `StatusManager.nCanvasSizeX`/`Y`, which only the HP2 HUD's
     `RenderHudItemManager(Canvas)` sets. `runtime_scan` runs no overlay
