@@ -75,6 +75,23 @@ on world BSP geometry.
     uses nearest sampling; other sizes use linear sampling and black
     letterbox/pillarbox bars.
 
+Actor `Fatness` pushes every mesh vertex `Fatness / 16 - 8` world units along
+its normalized vertex normal, so the default 128 changes nothing. Retail
+applies the push in `URender::DrawMesh` and `DrawLodMesh` to `GetFrame`'s
+posed, tweened vertices after `Mesh.Scale * DrawScale`, before lighting and
+projection, so the offset does not scale with `DrawScale` (HP1 `Render.dll`
+decompile lines 10458-10566 and 15911-16025; HP2 `0x10b0eb10`/`0x10b0eec0`
+and `0x10b10f72`/`0x10b113aa`). `DrawMesh` hands LOD meshes to
+`DrawLodMesh`, so vertex, LOD and skeletal meshes all take it. OpenHP1 applies
+it when it places static and posed actor vertices and lights the moved point;
+a tween starts from the unfattened frame. `DrawLodMesh` builds its vertex
+normals from area-weighted face normals (and radial normals for
+`bMeshCurvy`), while OpenHP1's shared mesh normals sum unit face normals as
+`DrawMesh` does; the push and the lighting share that divergence. HP2's
+`GNOME.PreBeginPlay` randomizes `Fatness` between 112 and 160, and runtime
+changes rebuild the actor. `LODBias` only selects how many vertices retail's
+LOD collapse keeps, which OpenHP1 does not model.
+
 The renderer does not know package paths or export indices. It accepts decoded
 CPU geometry and texture images plus a caller-provided wgpu device, queue,
 encoder, texture view, format, and viewport size.

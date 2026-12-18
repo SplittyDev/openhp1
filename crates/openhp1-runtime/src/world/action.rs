@@ -743,6 +743,10 @@ pub enum ActorAction {
         actor: usize,
         light_type: u8,
     },
+    SetFatness {
+        actor: usize,
+        fatness: u8,
+    },
     SetDisplayFlag {
         actor: usize,
         flag: DisplayFlag,
@@ -835,6 +839,7 @@ impl ActorAction {
             | Self::SetLightType { actor, .. }
             | Self::SetLightProperty { actor, .. }
             | Self::SetDisplayFlag { actor, .. }
+            | Self::SetFatness { actor, .. }
             | Self::SetOpacity { actor, .. }
             | Self::SetWarpDestination { actor, .. }
             | Self::UnsupportedSceneProperty { actor, .. }

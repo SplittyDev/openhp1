@@ -296,6 +296,19 @@ impl LoadedScene {
         self.rebuild_current_actor_render(actor_index)
     }
 
+    /// Projects a runtime `Fatness` change, which moves every mesh vertex
+    /// along its normal (see `fatness_offset`).
+    pub fn set_actor_fatness(&mut self, actor_index: usize, fatness: u8) -> Result<bool> {
+        self.actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?;
+        if self.actor_states[actor_index].actor.fatness == fatness {
+            return Ok(false);
+        }
+        self.actor_states[actor_index].actor.fatness = fatness;
+        self.rebuild_current_actor_render(actor_index)
+    }
+
     /// Projects a runtime change to an actor display flag. `bUnlit`,
     /// `bNoSmooth` and `bMeshEnviroMap` select the actor's draw flags and
     /// environment texture, so they rebuild its render; `bCorona` gates its

@@ -557,6 +557,10 @@ fn apply_actions(
                 stats.visibility += 1;
                 stats.visibility_changed += usize::from(scene.set_light_type(actor, light_type)?);
             }
+            ActorAction::SetFatness { actor, fatness } => {
+                stats.visibility += 1;
+                stats.visibility_changed += usize::from(scene.set_actor_fatness(actor, fatness)?);
+            }
             ActorAction::SetDisplayFlag { actor, flag, value } => {
                 stats.visibility += 1;
                 stats.visibility_changed +=

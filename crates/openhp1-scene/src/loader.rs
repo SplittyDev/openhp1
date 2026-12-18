@@ -2397,8 +2397,19 @@ impl LoadedScene {
         animation.tween_bone_positions_from = tween_bone_positions_from;
         // ponytail: keep the displayed render-space pose until moving actors need
         // concurrent root-motion tweening.
-        animation.tween_from = (tween_time > 0.0)
-            .then(|| self.render.mesh.positions[animation.vertices.clone()].to_vec());
+        // The tween starts from the displayed frame before `Fatness` pushed it
+        // out, since `DrawMesh` fattens `GetFrame`'s tweened output.
+        animation.tween_from = (tween_time > 0.0).then(|| {
+            let positions = &self.render.mesh.positions[animation.vertices.clone()];
+            if animation.fatness_offset == 0.0 {
+                return positions.to_vec();
+            }
+            positions
+                .iter()
+                .zip(&self.render.mesh.normals[animation.vertices.clone()])
+                .map(|(&position, &normal)| position - animation.fatness_offset * normal)
+                .collect()
+        });
         animation.tween_elapsed = 0.0;
         animation.tween_duration = tween_time;
         animation.sequence = sequence;
@@ -2591,6 +2602,8 @@ struct AnimatedActorMesh {
     normal_transform: Mat3,
     lighting: ActorVertexLighting,
     unlit: bool,
+    /// [`fatness_offset`] for the actor's `Fatness`.
+    fatness_offset: f32,
     channels: Vec<AnimationChannelState>,
 }
 
@@ -2746,7 +2759,8 @@ fn pose_animation(
             .as_ref()
             .zip(tween)
             .filter(|_| animation.tween_pose_from.is_none())
-            .map_or(*target, |(from, tween)| from[index].lerp(*target, tween));
+            .map_or(*target, |(from, tween)| from[index].lerp(*target, tween))
+            + animation.fatness_offset * *normal;
         let surface = render.mesh.vertex_surfaces[destination];
         let unlit = animation.unlit
             || render
@@ -3411,6 +3425,7 @@ struct ActorState {
     unlit: bool,
     no_smooth: bool,
     mesh_environment_map: bool,
+    fatness: u8,
     /// Light properties resolved through the class chain.
     light: LightActor,
 }
@@ -3472,6 +3487,7 @@ impl Default for ActorState {
             unlit: false,
             no_smooth: false,
             mesh_environment_map: false,
+            fatness: 128,
             light: LightActor::default(),
         }
     }
@@ -3625,6 +3641,9 @@ impl ActorState {
         }
         if let Some(no_smooth) = properties.no_smooth {
             self.no_smooth = no_smooth;
+        }
+        if let Some(fatness) = properties.fatness {
+            self.fatness = fatness;
         }
         if let Some(mesh_environment_map) = properties.mesh_environment_map {
             self.mesh_environment_map = mesh_environment_map;
@@ -3855,6 +3874,16 @@ fn append_scene_actor_corona(
         }),
         light_brightness: state.light_brightness,
     });
+}
+
+/// How far `Fatness` pushes a mesh vertex out along its normalized vertex
+/// normal, in world units: `Fatness / 16 - 8`, so the default 128 leaves the
+/// mesh unchanged. Retail applies it to `GetFrame`'s posed, scaled vertices
+/// in both `URender::DrawMesh` and `DrawLodMesh` (HP1 `Render.dll`, decompile
+/// lines 10458-10566 and 15911-16025; HP2 `0x10b0eb10`/`0x10b0eec0` and
+/// `0x10b10f72`/`0x10b113aa`), before lighting and projection.
+fn fatness_offset(fatness: u8) -> f32 {
+    f32::from(fatness) * 0.0625 - 8.0
 }
 
 fn corona_dynamic_light_radii(state: &ActorState, is_light: bool) -> Option<(f32, f32)> {
@@ -4755,6 +4784,7 @@ fn append_actor_mesh(
         maximum = maximum.max(position);
     }
     let center = (minimum + maximum) * 0.5;
+    let fatness_offset = fatness_offset(actor.fatness);
     let actor_lighting =
         vertex_lighting.for_actor(model, center, actor.ambient_glow, actor.scale_glow);
     let unlit = actor.unlit || model.zone_at(center) == 0;
@@ -4822,8 +4852,8 @@ fn append_actor_mesh(
         let base = u32::try_from(render_mesh.positions.len())?;
         let vertex_unlit = unlit || materials[surface].unlit;
         for vertex in triangle.vertices {
-            let position = transform.transform_point3(vertex.position);
             let normal = (normal_transform * vertex.normal).normalize_or_zero();
+            let position = transform.transform_point3(vertex.position) + fatness_offset * normal;
             render_mesh.positions.push(position);
             render_mesh.normals.push(normal);
             render_mesh
@@ -4885,6 +4915,7 @@ fn append_actor_mesh(
             normal_transform,
             lighting: actor_lighting,
             unlit,
+            fatness_offset,
             channels: Vec::new(),
         });
     }
@@ -7440,6 +7471,44 @@ mod tests {
         assert!(scene.render.actor_submissions[0].translucent_pass);
         assert!(scene.set_actor_opacity(0, 1.0).unwrap());
         assert!(!scene.render.actor_submissions[0].translucent_pass);
+    }
+
+    #[test]
+    fn fatness_pushes_vertices_along_their_normals() {
+        assert_eq!(super::fatness_offset(128), 0.0);
+        assert_eq!(super::fatness_offset(0), -8.0);
+        assert_eq!(super::fatness_offset(210), 5.125);
+
+        let mut scene = particle_test_scene();
+        // Loaded scenes keep one normal per vertex; this fixture does not.
+        let vertex_count = scene.render.mesh.positions.len();
+        scene.render.mesh.normals.resize(vertex_count, glam::Vec3::ZERO);
+        let mesh = Arc::new(synthetic_mesh_package("All"));
+        let mesh_object = super::SceneObject {
+            package: mesh,
+            export_index: 0,
+        };
+        scene.actor_states[0].actor.draw_type = 2;
+        scene.actor_states[0].actor.mesh = Some(mesh_object.clone());
+        scene.actors[0].draw_type = 2;
+        scene.actors[0].mesh = Some(mesh_object.id());
+        assert!(scene.rebuild_current_actor_render(0).unwrap());
+        let vertices = |scene: &crate::LoadedScene| {
+            let range = scene.actors[0].render.as_ref().unwrap().vertices.clone();
+            scene.render.mesh.positions[range.clone()]
+                .iter()
+                .copied()
+                .zip(scene.render.mesh.normals[range].iter().copied())
+                .collect::<Vec<_>>()
+        };
+        let before = vertices(&scene);
+        assert!(!before.is_empty());
+
+        assert!(scene.set_actor_fatness(0, 144).unwrap());
+        assert!(!scene.set_actor_fatness(0, 144).unwrap());
+        for ((position, normal), (fattened, _)) in before.iter().zip(vertices(&scene)) {
+            assert!((fattened - (*position + *normal)).length() < 1e-4);
+        }
     }
 
     #[test]

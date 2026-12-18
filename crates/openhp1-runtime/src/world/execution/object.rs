@@ -950,6 +950,14 @@ fn scene_property_action(
                 light_type: *light_type,
             }
         }
+        (name, StoredValue::Value(Value::Byte(fatness)))
+            if name.eq_ignore_ascii_case("Fatness") =>
+        {
+            ActorAction::SetFatness {
+                actor,
+                fatness: *fatness,
+            }
+        }
         (name, StoredValue::Value(Value::Bool(value)))
             if DisplayFlag::from_field_name(name).is_some() =>
         {

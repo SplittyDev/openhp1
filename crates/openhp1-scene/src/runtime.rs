@@ -475,6 +475,9 @@ pub fn apply_runtime_actions_with(
             ActorAction::SetLightType { actor, light_type } => {
                 transformed |= scene.set_light_type(actor, light_type)?;
             }
+            ActorAction::SetFatness { actor, fatness } => {
+                transformed |= scene.set_actor_fatness(actor, fatness)?;
+            }
             ActorAction::SetDisplayFlag { actor, flag, value } => {
                 transformed |= scene.set_actor_display_flag(actor, flag, value)?;
             }

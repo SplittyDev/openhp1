@@ -60,6 +60,7 @@ pub struct ActorProperties {
     pub hidden: Option<bool>,
     pub unlit: Option<bool>,
     pub no_smooth: Option<bool>,
+    pub fatness: Option<u8>,
     pub mesh_environment_map: Option<bool>,
 }
 
@@ -227,6 +228,9 @@ impl ActorProperties {
                 }
                 ("LightSaturation", PropertyKind::Byte, _) => {
                     properties.light_saturation = Some(value.read_u8()?);
+                }
+                ("Fatness", PropertyKind::Byte, _) => {
+                    properties.fatness = Some(value.read_u8()?);
                 }
                 ("bCorona", PropertyKind::Bool, _) => {
                     properties.corona = property.bool_value;
