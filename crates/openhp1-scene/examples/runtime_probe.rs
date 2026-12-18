@@ -572,17 +572,6 @@ fn step(
     if let Err(error) = scene.refresh_corona_movers() {
         errors.record(frame, "corona movers", error);
     }
-    for actor in scene.life_span_sprite_actors() {
-        match runtime.actor_life_span(actor) {
-            Ok(Some((life_span, default))) => {
-                if let Err(error) = scene.set_sprite_life_span(actor, life_span, default) {
-                    errors.record(frame, "sprite frame", error);
-                }
-            }
-            Ok(None) => {}
-            Err(error) => errors.record(frame, "sprite life span", error),
-        }
-    }
     if let Err(error) = scene.light_actors(glam::Vec3::ZERO, Default::default(), delta_time()) {
         errors.record(frame, "actor lighting", error);
     }
