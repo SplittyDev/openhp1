@@ -7,7 +7,8 @@
 //! `0x10b08a9b` applies only to `bDynamicLightMover` movers. A moving mover
 //! therefore keeps its cached static image. The dynamic lights merged on top
 //! each frame are placed against the polygon's current world frame, which
-//! the moving-brush tracker rebuilds as the mover moves.
+//! the moving-brush tracker rebuilds as the mover moves. A
+//! `bDynamicLightMover` is lit again from its new leaf.
 
 use super::*;
 
@@ -18,6 +19,7 @@ impl LoadedScene {
     pub fn refresh_mover_lightmaps(&mut self) -> Result<bool> {
         let world = self.actor_render.model.light_maps.len();
         let mut moved = Vec::new();
+        let mut relit = Vec::new();
         for offset in 0..self.actor_render.brush_lightmaps.len() {
             let lightmap = &self.actor_render.brush_lightmaps[offset];
             let state = &self
@@ -38,15 +40,27 @@ impl LoadedScene {
                 lightmap.authored.special_lit,
             )?;
             let (location, rotation) = (state.location, state.rotation);
+            let source = mover_light_source(&self.actor_render.model, state);
             let lightmap = &mut self.actor_render.brush_lightmaps[offset];
             lightmap.location = location;
             lightmap.rotation = rotation;
             lightmap.frame = frame;
             lightmap.center = center;
             lightmap.surface = surface;
-            moved.push(world + offset);
+            lightmap.source = source;
+            if matches!(source, openhp1_map::MoverLightSource::Leaf { .. }) {
+                relit.push(offset);
+            } else {
+                moved.push(world + offset);
+            }
         }
         let mut changed = false;
+        // A `bDynamicLightMover`'s cache entry also keys on its `Location`,
+        // `Rotation` and leaf (HP1 `0x10b08a9b`), so it is lit again where
+        // it now is.
+        for offset in relit {
+            changed |= self.relight_brush_lightmap(offset)?;
+        }
         for index in moved {
             // The static image stays; only the dynamic lights move with it.
             let base = match self.dynamic_base_lightmaps.get(&index) {
@@ -113,6 +127,7 @@ mod tests {
                 polygon,
                 location: glam::Vec3::ZERO,
                 rotation: Default::default(),
+                source: openhp1_map::MoverLightSource::Baked,
                 frame,
                 center: glam::Vec3::new(0.0, 16.0, 16.0),
                 surface,

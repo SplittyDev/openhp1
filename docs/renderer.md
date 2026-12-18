@@ -688,9 +688,21 @@ appends the images after the level model's light maps. A mover that exactly
 covers a BSP face, such as Adv1Willow's Lumos wall `Mover38`, therefore matches
 its lighting. Movers with `bDynamicLightMover` (`Mover+0x38` bit 5, actor
 `+0x340`, set in HP2's Adv7SlythComRoom and Grandstaircase_hub) take another
-`Render.dll` branch. It lights their light maps from the lights reaching the
-actor's current leaf (`+0xb8`), without the baked light list or shadow bits.
-That branch is not modelled yet, so those movers keep vertex lighting.
+`Render.dll` branch (HP2 `0x10b075e2`, HP1 decompile lines 20985-21004). It
+still lights `Brush.LightMaps[iBrushPoly]`, but takes its lights from the
+world lights permeating the actor's leaf (`Region.iLeaf`, HP2 `+0xb8`, HP1
+`+0xa4`; none when it is -1) instead of the baked list. It keeps a light only
+when its `Location` lies in front of the surface, `(Location - Base) .
+Normal > 0` against the surface coordinates, and its `bSpecialLit` matches
+the mover's (HP2 `+0x214`, HP1 `+0x1f0` bit 0). These lights have no shadow
+bits, so their visibility map is filled with `0x7f` (HP1 `0x10b02970`), as
+for dynamic lights. The scene finds the leaf at the mover's `Location`, which
+matches the `Region` the shipped movers serialize. Faces with no permeating
+light in front of them keep only the zone ambient; Adv7SlythComRoom's
+puzzle-wall faces towards Harry's start get none, because its zone uses the
+level's zero ambient. Classic lights such a mover again from its new leaf and
+frame whenever it moves or turns. Modern keeps the list built at load, and
+dynamic lights still reach a mover outside every leaf, which retail skips.
 `Render.dll` caches an ordinary mover's light map by model, light map and
 zone only: the baked-list path clears the actor before the cache lookup
 (HP1 `R:20966`), so the `Location`/`Rotation`/leaf comparison at

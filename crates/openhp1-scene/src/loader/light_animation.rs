@@ -70,10 +70,7 @@ impl LoadedScene {
             let lightmap = &self.actor_render.brush_lightmaps[offset];
             let mut uses = false;
             for &export in &relit {
-                if lightmap
-                    .model
-                    .lightmap_uses_light(lightmap.lightmap, export)?
-                {
+                if lightmap.uses_light(export)? {
                     uses = true;
                     break;
                 }

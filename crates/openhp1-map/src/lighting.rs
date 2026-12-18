@@ -12,7 +12,7 @@ use crate::{Actor, ActorProperties, Error, Level, Result, Rotator, decode::skip_
 pub use animation::{LightAnimation, LightRandoms, effect_is_animated, light_is_animated};
 pub use lightmap::{
     AuthoredLight, AuthoredLightmap, BrushLightmap, DYNAMIC_LIGHT_VISIBILITY,
-    DynamicLightmapSurface, LightVisibility, LightmapImage, SurfaceFrame,
+    DynamicLightmapSurface, LightVisibility, LightmapImage, MoverLightSource, SurfaceFrame,
 };
 pub use vertex::{
     ActorLightCache, ActorLightKey, ActorLightingFrame, ActorVertexLighting, DynamicActorLight,

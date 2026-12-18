@@ -152,34 +152,33 @@ impl LoadedScene {
         }
         for offset in 0..self.actor_render.brush_lightmaps.len() {
             let lightmap = &self.actor_render.brush_lightmaps[offset];
-            if lightmap
-                .model
-                .lightmap_uses_light(lightmap.lightmap, light_export)?
-            {
+            if lightmap.uses_light(light_export)? {
                 lightmaps_changed |= self.relight_brush_lightmap(offset)?;
             }
         }
         Ok(lightmaps_changed)
     }
 
-    /// Rebuilds mover light map `offset` from its brush model's light list.
+    /// Rebuilds mover light map `offset` from its lights.
     pub(super) fn relight_brush_lightmap(&mut self, offset: usize) -> Result<bool> {
         let lightmap = &self.actor_render.brush_lightmaps[offset];
-        let image = lightmap
-            .model
-            .brush_lightmap(
-                &self.actor_render.map,
-                &self.actor_render.model,
-                lightmap.lightmap,
-                lightmap.frame,
-                lightmap.center,
-                &self.actor_render.lights,
-                &self.actor_render.light_brightnesses,
-                &self.actor_render.light_animation,
-            )?
-            .image;
+        let lit = lightmap.model.brush_lightmap(
+            &self.actor_render.map,
+            &self.actor_render.model,
+            lightmap.lightmap,
+            lightmap.frame,
+            lightmap.center,
+            lightmap.source,
+            &self.actor_render.lights,
+            &self.actor_render.light_brightnesses,
+            &self.actor_render.light_animation,
+        )?;
+        let lightmap = &mut self.actor_render.brush_lightmaps[offset];
+        let special_lit = lightmap.authored.special_lit;
+        lightmap.authored = lit.authored;
+        lightmap.authored.special_lit = special_lit;
         let index = self.actor_render.model.light_maps.len() + offset;
-        self.replace_static_lightmap(index, image)
+        self.replace_static_lightmap(index, lit.image)
     }
 
     pub fn take_changed_lightmaps(&mut self) -> Vec<usize> {

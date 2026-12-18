@@ -153,6 +153,8 @@ struct SceneBrushLightmap {
     /// The mover's `Location` and `Rotation` that `frame` was placed for.
     location: Vec3,
     rotation: Rotator,
+    /// Where the light map takes its lights from.
+    source: openhp1_map::MoverLightSource,
     frame: openhp1_map::SurfaceFrame,
     center: Vec3,
     /// The light map laid out on `frame`, for adding dynamic lights.
@@ -4489,20 +4491,18 @@ fn append_scene_actor_brush(
     else {
         return;
     };
-    // HP2 `Render.dll` (`0x10b075e2`) lights a `bDynamicLightMover` from the
-    // lights reaching its current leaf instead of the brush's baked light list
-    // and shadow bits. That branch is not modelled, so such movers keep
-    // vertex lighting.
+    let source = mover_light_source(world_model, state);
     let brush_lights = if Arc::ptr_eq(&brush_object.package, map) {
         resolve_model_lights(packages, map, &brush_model, class_cache, lights);
         &*lights
     } else {
         &HashMap::new()
     };
-    let brush_lighting = (!state.dynamic_light_mover).then_some(BrushLighting {
+    let brush_lighting = Some(BrushLighting {
         actor_index,
         location: state.location,
         rotation: state.rotation,
+        source,
         package: &brush_object.package,
         model: &brush_model,
         lights: brush_lights,
@@ -4643,6 +4643,7 @@ struct BrushLighting<'a> {
     actor_index: usize,
     location: Vec3,
     rotation: Rotator,
+    source: openhp1_map::MoverLightSource,
     package: &'a Arc<Package>,
     model: &'a Arc<Model>,
     lights: &'a HashMap<usize, LightActor>,
@@ -4813,6 +4814,7 @@ fn brush_polygon_lightmap(
         brush_index,
         frame,
         center,
+        lighting.source,
         lighting.lights,
         lighting.brightnesses,
         lighting.animation,
@@ -4830,6 +4832,7 @@ fn brush_polygon_lightmap(
         polygon: polygon.clone(),
         location: lighting.location,
         rotation: lighting.rotation,
+        source: lighting.source,
         frame,
         center,
         surface,
@@ -4864,6 +4867,38 @@ fn brush_polygon_frame(
         .sum::<Vec3>()
         / polygon.vertices.len().max(1) as f32;
     (frame, center)
+}
+
+/// Where `Render.dll` takes a mover's light map lights from: the baked
+/// light list, or for a `bDynamicLightMover` the lights permeating its
+/// current leaf (see `Model::brush_lightmap`). The leaf is the one
+/// `PointRegion` gives the mover's `Location`.
+fn mover_light_source(world: &Model, actor: &ActorState) -> openhp1_map::MoverLightSource {
+    if !actor.dynamic_light_mover {
+        return openhp1_map::MoverLightSource::Baked;
+    }
+    openhp1_map::MoverLightSource::Leaf {
+        leaf: openhp1_map::bsp_leaf_at(&world.nodes, actor.location)
+            .filter(|&leaf| leaf < world.leaves.len()),
+        special_lit: actor.light.special_lit,
+    }
+}
+
+impl SceneBrushLightmap {
+    /// Whether the light map is lit by light export `light_export`, so a
+    /// change to that light must relight it.
+    fn uses_light(&self, light_export: usize) -> Result<bool> {
+        Ok(match self.source {
+            openhp1_map::MoverLightSource::Baked => self
+                .model
+                .lightmap_uses_light(self.lightmap, light_export)?,
+            openhp1_map::MoverLightSource::Leaf { .. } => self
+                .authored
+                .lights
+                .iter()
+                .any(|light| light.export_index == light_export),
+        })
+    }
 }
 
 fn brush_transform(actor: &ActorState) -> Mat4 {

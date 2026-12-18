@@ -91,6 +91,33 @@ pub struct BrushLightmap {
     pub authored: AuthoredLightmap,
 }
 
+/// Where a mover polygon's light map takes its lights from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoverLightSource {
+    /// The brush light map's baked light list and shadow bits.
+    Baked,
+    /// A `bDynamicLightMover`'s current leaf (`Region.iLeaf`), or `None`
+    /// outside every leaf, and the mover's `bSpecialLit`.
+    Leaf {
+        leaf: Option<usize>,
+        special_lit: bool,
+    },
+}
+
+/// The lights a light map is built from.
+#[derive(Clone, Copy)]
+enum LightList<'a> {
+    /// The light map's own light list and shadow bits.
+    Baked,
+    /// The `world` lights permeating a `bDynamicLightMover`'s leaf.
+    Leaf {
+        world: &'a Model,
+        leaf: Option<usize>,
+        special_lit: bool,
+        frame: SurfaceFrame,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuthoredLightmap {
     pub ambient: Vec3,
@@ -162,6 +189,7 @@ impl Model {
                 surface.is_some(),
                 ambient,
                 &mut light_cache,
+                LightList::Baked,
             )?;
             authored.special_lit = surface.is_some_and(|surface| {
                 self.surfaces[surface]
@@ -514,18 +542,20 @@ impl Model {
         has_surface: bool,
         ambient: AmbientLight,
         light_cache: &mut LightLookup<'_>,
+        list: LightList<'_>,
     ) -> Result<AuthoredLightmap> {
         let mut lights = Vec::new();
         if has_surface {
             let (width, height) =
                 lightmap_dimensions(lightmap_index, self.light_maps[lightmap_index].clamp)?;
-            for (export_index, light, shadow) in self.lightmap_lights(
+            for (export_index, light, shadow) in self.surface_lights(
                 package,
                 lightmap_index,
                 (width, height),
                 &HashMap::new(),
                 light_cache,
                 true,
+                list,
             )? {
                 lights.push(AuthoredLight {
                     export_index,
@@ -573,6 +603,18 @@ impl Model {
     /// light map of such a dynamic surface from `Actor->Brush` instead of the
     /// level model. `frame` is the polygon's world-space texture frame, and
     /// `world` supplies the ambient light of the zone in front of `center`.
+    ///
+    /// `source` picks the lights. An ordinary mover uses the light map's
+    /// baked light list and shadow bits. For a `bDynamicLightMover`
+    /// (HP2 actor `+0x340` bit `0x20`, HP1 `+0x2d0` bit `0x10`), `Render.dll`
+    /// (HP2 `0x10b075e2`, HP1 decompile lines 20985-21004) instead walks the
+    /// world lights permeating the mover's leaf (HP2 `+0xb8`, HP1 `+0xa4`;
+    /// none when it is -1). It adds those whose `Location` lies in front of
+    /// the surface, `(Location - Base) . Normal > 0`, and whose `bSpecialLit`
+    /// matches the mover's (HP2 `+0x214`, HP1 `+0x1f0` bit 0), without
+    /// shadow bits. The visibility map of a light without shadow bits is
+    /// filled with `0x7f` (HP1 `0x10b02970`).
+    #[allow(clippy::too_many_arguments)]
     pub fn brush_lightmap(
         &self,
         package: &Package,
@@ -580,10 +622,20 @@ impl Model {
         lightmap_index: usize,
         frame: SurfaceFrame,
         center: Vec3,
+        source: MoverLightSource,
         lights: &HashMap<usize, LightActor>,
         brightnesses: &HashMap<usize, u8>,
         animation: &LightAnimation,
     ) -> Result<BrushLightmap> {
+        let list = match source {
+            MoverLightSource::Baked => LightList::Baked,
+            MoverLightSource::Leaf { leaf, special_lit } => LightList::Leaf {
+                world,
+                leaf,
+                special_lit,
+                frame,
+            },
+        };
         index(
             i32::try_from(lightmap_index).unwrap_or(i32::MAX),
             self.light_maps.len(),
@@ -604,6 +656,7 @@ impl Model {
                 brightnesses,
                 &mut light_cache,
                 animation,
+                list,
             )?,
             authored: self.authored_lightmap(
                 package,
@@ -611,6 +664,7 @@ impl Model {
                 true,
                 ambient,
                 &mut light_cache,
+                list,
             )?,
         })
     }
@@ -668,9 +722,11 @@ impl Model {
             brightnesses,
             light_cache,
             animation,
+            LightList::Baked,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn light_surface(
         &self,
         package: &Package,
@@ -680,6 +736,7 @@ impl Model {
         brightnesses: &HashMap<usize, u8>,
         light_cache: &mut LightLookup<'_>,
         animation: &LightAnimation,
+        list: LightList<'_>,
     ) -> Result<LightmapImage> {
         let lightmap = &self.light_maps[lightmap_index];
         let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
@@ -719,13 +776,14 @@ impl Model {
             height,
         )?;
 
-        for (key, light, shadow) in self.lightmap_lights(
+        for (key, light, shadow) in self.surface_lights(
             package,
             lightmap_index,
             (width, height),
             brightnesses,
             light_cache,
             false,
+            list,
         )? {
             add_light(
                 &mut pixels,
@@ -738,6 +796,49 @@ impl Model {
             );
         }
         Ok(lightmap_image(width, height, &pixels))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn surface_lights(
+        &self,
+        package: &Package,
+        lightmap_index: usize,
+        dimensions: (usize, usize),
+        brightnesses: &HashMap<usize, u8>,
+        light_cache: &mut LightLookup<'_>,
+        include_inactive: bool,
+        list: LightList<'_>,
+    ) -> Result<Vec<(usize, LightActor, Vec<f32>)>> {
+        match list {
+            LightList::Baked => self.lightmap_lights(
+                package,
+                lightmap_index,
+                dimensions,
+                brightnesses,
+                light_cache,
+                include_inactive,
+            ),
+            LightList::Leaf {
+                world,
+                leaf,
+                special_lit,
+                frame,
+            } => leaf_lights(
+                world,
+                leaf,
+                special_lit,
+                frame,
+                dimensions.0 * dimensions.1,
+                include_inactive,
+                |export_index| {
+                    let mut light = light_cache.get(package, export_index)?;
+                    if let Some(&brightness) = brightnesses.get(&export_index) {
+                        light.brightness = brightness;
+                    }
+                    Ok(light)
+                },
+            ),
+        }
     }
 
     fn lightmap_lights(
@@ -907,6 +1008,42 @@ fn lightmap_locations(
         });
     }
     Ok(locations)
+}
+
+/// The lights `Render.dll` lights a `bDynamicLightMover`'s light map with
+/// (see `Model::brush_lightmap`): the `world` lights permeating `leaf` in
+/// front of the surface and of the mover's `bSpecialLit`, each unshadowed.
+/// `light` resolves a light export.
+fn leaf_lights(
+    world: &Model,
+    leaf: Option<usize>,
+    special_lit: bool,
+    frame: SurfaceFrame,
+    texels: usize,
+    include_inactive: bool,
+    mut light: impl FnMut(usize) -> Result<LightActor>,
+) -> Result<Vec<(usize, LightActor, Vec<f32>)>> {
+    let Some(first) = leaf
+        .and_then(|leaf| world.leaves.get(leaf))
+        .and_then(|leaf| usize::try_from(leaf.permeating).ok())
+    else {
+        return Ok(Vec::new());
+    };
+    let normal = frame.normal.normalize_or_zero();
+    let mut result = Vec::new();
+    for reference in world.lights.iter().skip(first) {
+        let ObjectReference::Export(export_index) = *reference else {
+            break;
+        };
+        let light = light(export_index)?;
+        if (light.location - frame.base).dot(normal) <= 0.0 || light.special_lit != special_lit {
+            continue;
+        }
+        if include_inactive || (light.light_type != 0 && light.brightness != 0) {
+            result.push((export_index, light, vec![DYNAMIC_LIGHT_VISIBILITY; texels]));
+        }
+    }
+    Ok(result)
 }
 
 fn blur_shadow_bits(bits: &[u8], width: usize, height: usize) -> Vec<f32> {
@@ -1129,6 +1266,110 @@ mod tests {
                 assert!((*waver - expected).length() < 0.000_01);
             }
         }
+    }
+
+    fn permeated_world(lights: &[usize]) -> Model {
+        let mut world = Model {
+            bounds: crate::PrimitiveBounds {
+                minimum: Vec3::ZERO,
+                maximum: Vec3::ZERO,
+                valid: false,
+                sphere: [0.0; 4],
+            },
+            vectors: Vec::new(),
+            points: Vec::new(),
+            nodes: Vec::new(),
+            surfaces: Vec::new(),
+            vertices: Vec::new(),
+            shared_side_count: 0,
+            zones: Vec::new(),
+            polys: ObjectReference::None,
+            light_maps: Vec::new(),
+            light_bits: Vec::new(),
+            collision_bounds: Vec::new(),
+            leaf_hulls: Vec::new(),
+            leaves: Vec::new(),
+            lights: Vec::new(),
+            root_outside: false,
+            linked: true,
+        };
+        world.leaves = vec![
+            crate::ConvexLeaf {
+                zone: 0,
+                permeating: 2,
+                volumetric: -1,
+                visible_zones: 0,
+            },
+            crate::ConvexLeaf {
+                zone: 0,
+                permeating: -1,
+                volumetric: -1,
+                visible_zones: 0,
+            },
+        ];
+        // Leaf 0's list starts after another leaf's terminated list.
+        world.lights = vec![ObjectReference::Export(99), ObjectReference::None];
+        world
+            .lights
+            .extend(lights.iter().map(|&export| ObjectReference::Export(export)));
+        world.lights.push(ObjectReference::None);
+        world
+    }
+
+    #[test]
+    fn dynamic_light_movers_take_unshadowed_leaf_lights_in_front_of_the_surface() {
+        let world = permeated_world(&[1, 2, 3, 4]);
+        let light = |x: f32, special_lit: bool, brightness: u8| LightActor {
+            location: Vec3::new(x, 0.0, 0.0),
+            light_type: 1,
+            brightness,
+            special_lit,
+            ..LightActor::default()
+        };
+        let lights = HashMap::from([
+            (1, light(10.0, false, 64)),
+            // Behind the surface.
+            (2, light(-10.0, false, 64)),
+            // Another `bSpecialLit` class.
+            (3, light(10.0, true, 64)),
+            // Off until a runtime change.
+            (4, light(10.0, false, 0)),
+            (99, light(10.0, false, 64)),
+        ]);
+        let frame = SurfaceFrame {
+            base: Vec3::ZERO,
+            texture_u: Vec3::Y,
+            texture_v: Vec3::Z,
+            normal: Vec3::X * 2.0,
+        };
+        let get = |export: usize| Ok(lights[&export]);
+        let keys = |list: Vec<(usize, LightActor, Vec<f32>)>| {
+            list.into_iter().map(|(key, _, _)| key).collect::<Vec<_>>()
+        };
+
+        let lit = leaf_lights(&world, Some(0), false, frame, 4, false, get).unwrap();
+        assert_eq!(lit.len(), 1);
+        assert_eq!(lit[0].0, 1);
+        assert_eq!(lit[0].2, vec![DYNAMIC_LIGHT_VISIBILITY; 4]);
+        assert_eq!(
+            keys(leaf_lights(&world, Some(0), false, frame, 4, true, get).unwrap()),
+            [1, 4]
+        );
+        assert_eq!(
+            keys(leaf_lights(&world, Some(0), true, frame, 4, false, get).unwrap()),
+            [3]
+        );
+        // A leaf without permeating lights, or no leaf, lights nothing.
+        assert!(
+            leaf_lights(&world, Some(1), false, frame, 4, true, get)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            leaf_lights(&world, None, false, frame, 4, true, get)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
