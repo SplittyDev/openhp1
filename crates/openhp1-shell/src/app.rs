@@ -1010,6 +1010,7 @@ impl Graphics {
             runtime.set_particle_counts(actor, emitted)?;
         }
         scene.sync_weapon_attachments(runtime.weapon_attachments()?)?;
+        scene.refresh_dynamic_lights()?;
 
         let size = nonzero_size(window.inner_size());
         let instance = wgpu::Instance::default();
@@ -1392,6 +1393,13 @@ impl Graphics {
         }
         if let Ok(player) = self.runtime.player_ui_state() {
             self.game_ui.set_player_state(player);
+        }
+        match self.scene.refresh_dynamic_lights() {
+            Ok(true) => self.vertices_dirty = true,
+            Ok(false) => {}
+            Err(error) => {
+                self.last_error = Some(format!("dynamic lighting failed: {error:#}"));
+            }
         }
         if self.vertices_dirty {
             self.update_vertices();

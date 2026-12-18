@@ -43,6 +43,7 @@ pub struct AuthoredLight {
     pub radius_inner: u8,
     pub cone: u8,
     pub dark: bool,
+    pub special_lit: bool,
     pub volume_brightness: u8,
     pub volume_fog: u8,
     pub volume_radius: u8,
@@ -88,7 +89,41 @@ pub struct BrushLightmap {
 pub struct AuthoredLightmap {
     pub ambient: Vec3,
     pub lights: Vec<AuthoredLight>,
+    /// Whether the light-mapped surface is `PF_SpecialLit`.
+    pub special_lit: bool,
 }
+
+/// A world light map's surface, for adding this frame's dynamic lights.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynamicLightmapSurface {
+    frame: SurfaceFrame,
+    /// Whether the surface is `PF_SpecialLit`.
+    pub special_lit: bool,
+    /// Bounds of the light map's texel sample points.
+    pub minimum: Vec3,
+    pub maximum: Vec3,
+}
+
+impl DynamicLightmapSurface {
+    /// Whether `light` can reach a texel: its radius meets the texel bounds
+    /// and its `bSpecialLit` matches the surface's (`FDynamicLight::Filter`,
+    /// HP1 `Render.dll` `0x10b31c70`).
+    pub fn reached_by(&self, light: &LightActor) -> bool {
+        let radius = light.world_radius();
+        light.special_lit == self.special_lit
+            && light
+                .location
+                .clamp(self.minimum, self.maximum)
+                .distance_squared(light.location)
+                < radius * radius
+    }
+}
+
+/// The constant shadow of a dynamic light, which has no shadow mask:
+/// `Render.dll` fills its shadow buffer with `0x7f` (HP1 `0x10b02970`, HP2
+/// `0x10b02990`), against 255 for a fully lit static texel, so it is
+/// `127 / 127.5` on the 0..2 visibility scale.
+pub const DYNAMIC_LIGHT_VISIBILITY: f32 = 127.0 / 127.5;
 
 struct LightmapContext {
     surfaces: Vec<Option<usize>>,
@@ -114,13 +149,20 @@ impl Model {
                 context.level_ambient,
                 &mut ambient_cache,
             )?;
-            result.push(self.authored_lightmap(
+            let surface = context.surfaces[lightmap_index];
+            let mut authored = self.authored_lightmap(
                 package,
                 lightmap_index,
-                context.surfaces[lightmap_index].is_some(),
+                surface.is_some(),
                 ambient,
                 &mut light_cache,
-            )?);
+            )?;
+            authored.special_lit = surface.is_some_and(|surface| {
+                self.surfaces[surface]
+                    .poly_flags
+                    .contains(crate::PolyFlags::SPECIAL_LIT)
+            });
+            result.push(authored);
         }
         Ok(result)
     }
@@ -137,6 +179,117 @@ impl Model {
             .into_iter()
             .map(|(_, image)| image)
             .collect())
+    }
+
+    /// The surface of each world light map that has one, for adding dynamic
+    /// lights.
+    pub fn dynamic_lightmap_surfaces(&self) -> Result<Vec<Option<DynamicLightmapSurface>>> {
+        let surfaces = self.lightmap_surfaces()?;
+        let mut result = Vec::with_capacity(surfaces.len());
+        for (lightmap_index, surface_index) in surfaces.into_iter().enumerate() {
+            let Some(surface_index) = surface_index else {
+                result.push(None);
+                continue;
+            };
+            let frame = self.surface_frame(surface_index)?;
+            let lightmap = &self.light_maps[lightmap_index];
+            let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
+            let locations = lightmap_locations(
+                lightmap_index,
+                lightmap,
+                frame.base,
+                frame.texture_u,
+                frame.texture_v,
+                width,
+                height,
+            )?;
+            let Some(&first) = locations.first() else {
+                result.push(None);
+                continue;
+            };
+            let (minimum, maximum) = locations
+                .iter()
+                .fold((first, first), |(minimum, maximum), point| {
+                    (minimum.min(*point), maximum.max(*point))
+                });
+            result.push(Some(DynamicLightmapSurface {
+                frame,
+                special_lit: self.surfaces[surface_index]
+                    .poly_flags
+                    .contains(crate::PolyFlags::SPECIAL_LIT),
+                minimum,
+                maximum,
+            }));
+        }
+        Ok(result)
+    }
+
+    /// Adds dynamic lights to a world light map's static image, as
+    /// `Render.dll`'s light manager merges them into a copy of the cached
+    /// static light map each frame: each light is unshadowed
+    /// ([`DYNAMIC_LIGHT_VISIBILITY`]) and saturates on top of the static
+    /// result.
+    pub fn add_dynamic_lights(
+        &self,
+        lightmap_index: usize,
+        surface: &DynamicLightmapSurface,
+        image: &LightmapImage,
+        lights: &[LightActor],
+    ) -> Result<LightmapImage> {
+        let lightmap = self
+            .light_maps
+            .get(lightmap_index)
+            .ok_or(Error::InvalidIndex {
+                field: "dynamic lightmap",
+                value: i32::try_from(lightmap_index).unwrap_or(i32::MAX),
+                length: self.light_maps.len(),
+            })?;
+        let (width, height) = lightmap_dimensions(lightmap_index, lightmap.clamp)?;
+        if image.rgba.len() != width * height * 4 {
+            return Err(Error::InvalidIndex {
+                field: "dynamic lightmap image",
+                value: i32::try_from(image.rgba.len()).unwrap_or(i32::MAX),
+                length: width * height * 4,
+            });
+        }
+        let SurfaceFrame {
+            base,
+            texture_u,
+            texture_v,
+            normal,
+        } = surface.frame;
+        let locations = lightmap_locations(
+            lightmap_index,
+            lightmap,
+            base,
+            texture_u,
+            texture_v,
+            width,
+            height,
+        )?;
+        let mut pixels = image
+            .rgba
+            .chunks_exact(4)
+            .map(|texel| Vec3::new(texel[0] as f32, texel[1] as f32, texel[2] as f32) / 255.0)
+            .collect::<Vec<_>>();
+        let shadow = vec![DYNAMIC_LIGHT_VISIBILITY; pixels.len()];
+        let normal = normal.normalize_or_zero();
+        for light in lights {
+            add_light(&mut pixels, &locations, normal, &shadow, *light);
+        }
+        Ok(lightmap_image(width, height, &pixels))
+    }
+
+    fn surface_frame(&self, surface_index: usize) -> Result<SurfaceFrame> {
+        let surface = &self.surfaces[surface_index];
+        Ok(SurfaceFrame {
+            base: self.points[index(surface.base_point, self.points.len(), "surface base point")?],
+            texture_u: self.vectors
+                [index(surface.texture_u, self.vectors.len(), "surface texture U")?],
+            texture_v: self.vectors
+                [index(surface.texture_v, self.vectors.len(), "surface texture V")?],
+            normal: self.vectors[index(surface.normal, self.vectors.len(), "surface normal")?],
+        })
     }
 
     /// Rebuilds only lightmaps whose serialized light list contains the
@@ -187,6 +340,27 @@ impl Model {
             ));
         }
         Ok(images)
+    }
+
+    /// The first surface of each light map, in BSP node order.
+    fn lightmap_surfaces(&self) -> Result<Vec<Option<usize>>> {
+        let mut lightmap_surfaces = vec![None; self.light_maps.len()];
+        for node in &self.nodes {
+            let surface_index = index(node.surface, self.surfaces.len(), "node surface")?;
+            let lightmap = self.surfaces[surface_index].light_map;
+            let Ok(lightmap_index) = usize::try_from(lightmap) else {
+                continue;
+            };
+            let slot = lightmap_surfaces
+                .get_mut(lightmap_index)
+                .ok_or(Error::InvalidIndex {
+                    field: "surface lightmap",
+                    value: lightmap,
+                    length: self.light_maps.len(),
+                })?;
+            slot.get_or_insert(surface_index);
+        }
+        Ok(lightmap_surfaces)
     }
 
     fn lightmap_context(&self, package: &Package) -> Result<LightmapContext> {
@@ -278,6 +452,7 @@ impl Model {
                     radius_inner: light.radius_inner,
                     cone: light.cone,
                     dark: light.dark,
+                    special_lit: light.special_lit,
                     volume_brightness: light.volume_brightness,
                     volume_fog: light.volume_fog,
                     volume_radius: light.volume_radius,
@@ -295,6 +470,7 @@ impl Model {
         Ok(AuthoredLightmap {
             ambient: hsb_to_rgb(ambient.hue, ambient.saturation, ambient.brightness),
             lights,
+            special_lit: false,
         })
     }
 
@@ -388,19 +564,7 @@ impl Model {
         light_cache: &mut LightLookup<'_>,
     ) -> Result<LightmapImage> {
         let frame = surface_index
-            .map(|surface_index| -> Result<SurfaceFrame> {
-                let surface = &self.surfaces[surface_index];
-                Ok(SurfaceFrame {
-                    base: self.points
-                        [index(surface.base_point, self.points.len(), "surface base point")?],
-                    texture_u: self.vectors
-                        [index(surface.texture_u, self.vectors.len(), "surface texture U")?],
-                    texture_v: self.vectors
-                        [index(surface.texture_v, self.vectors.len(), "surface texture V")?],
-                    normal: self.vectors
-                        [index(surface.normal, self.vectors.len(), "surface normal")?],
-                })
-            })
+            .map(|surface_index| self.surface_frame(surface_index))
             .transpose()?;
         self.light_surface(
             package,

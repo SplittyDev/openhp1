@@ -1483,6 +1483,7 @@ mod tests {
 
     fn scene(mode: SurfaceMode, sky: bool) -> RenderScene {
         RenderScene {
+            dynamic_lights: Vec::new(),
             mesh: TriangleMesh {
                 bsp_nodes: Vec::new(),
                 positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],

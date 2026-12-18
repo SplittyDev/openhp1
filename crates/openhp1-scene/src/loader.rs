@@ -34,6 +34,7 @@ use crate::{
     render_to_unreal, unreal_to_render,
 };
 
+mod dynamic_light;
 mod geometry_reuse;
 mod lumos;
 mod runtime_display;
@@ -74,6 +75,15 @@ pub struct LoadedScene {
     attached_weapons: HashMap<usize, SceneObject>,
     water_animations: TextureAnimations,
     changed_lightmaps: Vec<usize>,
+    /// This frame's dynamic lights, by actor index.
+    dynamic_lights: Vec<(usize, LightActor)>,
+    /// The world light map surfaces dynamic lights can reach, located on
+    /// first use.
+    dynamic_lightmap_surfaces: Option<Vec<Option<openhp1_map::DynamicLightmapSurface>>>,
+    /// The static images of light maps that dynamic lights currently reach.
+    dynamic_base_lightmaps: HashMap<usize, openhp1_map::LightmapImage>,
+    /// Actors whose lighting includes a dynamic light.
+    dynamically_lit_actors: HashSet<usize>,
     particles: HashMap<usize, ParticleSystem>,
     /// Scene blocks of destroyed runtime actors and particle systems, reused
     /// by later blocks of the same shape.
@@ -350,6 +360,7 @@ impl LoadedScene {
             )
             .map(|lightmap| RenderLightmap {
                 ambient: lightmap.ambient,
+                special_lit: lightmap.special_lit,
                 lights: lightmap
                     .lights
                     .into_iter()
@@ -375,6 +386,7 @@ impl LoadedScene {
                         inner_falloff_scale: light_inner_falloff_scale(light.radius_inner),
                         cone: light.cone,
                         dark: light.dark,
+                        special_lit: light.special_lit,
                         volume_brightness: light.volume_brightness,
                         volume_fog: light.volume_fog,
                         volume_radius: light.volume_radius,
@@ -447,6 +459,7 @@ impl LoadedScene {
             path,
             levels,
             render: RenderScene {
+                dynamic_lights: Vec::new(),
                 mesh,
                 textures,
                 lightmaps,
@@ -487,6 +500,10 @@ impl LoadedScene {
             attached_weapons: HashMap::new(),
             water_animations,
             changed_lightmaps: Vec::new(),
+            dynamic_lights: Vec::new(),
+            dynamic_lightmap_surfaces: None,
+            dynamic_base_lightmaps: HashMap::new(),
+            dynamically_lit_actors: HashSet::new(),
             particles: HashMap::new(),
             free_geometry: Vec::new(),
             spawned_actor_surfaces: HashMap::new(),
@@ -3393,6 +3410,11 @@ struct ActorState {
     collide_world: bool,
     align_bottom: bool,
     dynamic_light_mover: bool,
+    static_actor: bool,
+    no_delete: bool,
+    dynamic_light: bool,
+    /// `bMovable`, which `Actor`'s defaults set.
+    movable: bool,
     draw_scale: f32,
     draw_type: u8,
     brush: Option<SceneObject>,
@@ -3455,6 +3477,10 @@ impl Default for ActorState {
             collide_world: false,
             align_bottom: false,
             dynamic_light_mover: false,
+            static_actor: false,
+            no_delete: false,
+            dynamic_light: false,
+            movable: true,
             draw_scale: 1.0,
             draw_type: 0,
             brush: None,
@@ -3527,6 +3553,18 @@ impl ActorState {
         }
         if let Some(dynamic_light_mover) = properties.dynamic_light_mover {
             self.dynamic_light_mover = dynamic_light_mover;
+        }
+        if let Some(static_actor) = properties.static_actor {
+            self.static_actor = static_actor;
+        }
+        if let Some(no_delete) = properties.no_delete {
+            self.no_delete = no_delete;
+        }
+        if let Some(dynamic_light) = properties.dynamic_light {
+            self.dynamic_light = dynamic_light;
+        }
+        if let Some(movable) = properties.movable {
+            self.movable = movable;
         }
         if let Some(draw_scale) = properties.draw_scale {
             self.draw_scale = draw_scale;
@@ -4660,7 +4698,7 @@ fn brush_polygon_lightmap(
         return Ok(None);
     };
     let (frame, center) = brush_polygon_frame(polygon, transform, normal_transform);
-    let lit = lighting.model.brush_lightmap(
+    let mut lit = lighting.model.brush_lightmap(
         lighting.package,
         world,
         brush_index,
@@ -4669,6 +4707,7 @@ fn brush_polygon_lightmap(
         lighting.lights,
         lighting.brightnesses,
     )?;
+    lit.authored.special_lit = polygon.poly_flags.contains(PolyFlags::SPECIAL_LIT);
     let index = world.light_maps.len() + lighting.lightmaps.len();
     lighting.lightmaps.push(SceneBrushLightmap {
         model: Arc::clone(lighting.model),
@@ -8123,7 +8162,7 @@ mod tests {
         );
     }
 
-    fn particle_test_scene() -> super::LoadedScene {
+    pub(super) fn particle_test_scene() -> super::LoadedScene {
         let root = std::env::temp_dir().join(format!(
             "openhp1-scene-particle-elasticity-{}-{}",
             std::process::id(),
@@ -8147,6 +8186,7 @@ mod tests {
             path: PathBuf::from("particle-test.unr"),
             levels: Vec::new(),
             render: crate::RenderScene {
+                dynamic_lights: Vec::new(),
                 mesh: openhp1_map::TriangleMesh {
                     positions: vec![glam::Vec3::ZERO; 4],
                     texture_coordinates: vec![glam::Vec2::ZERO; 4],
@@ -8218,6 +8258,10 @@ mod tests {
             attached_weapons: Default::default(),
             water_animations: super::TextureAnimations::default(),
             changed_lightmaps: Vec::new(),
+            dynamic_lights: Vec::new(),
+            dynamic_lightmap_surfaces: None,
+            dynamic_base_lightmaps: Default::default(),
+            dynamically_lit_actors: Default::default(),
             particles: [(
                 0,
                 super::ParticleSystem {

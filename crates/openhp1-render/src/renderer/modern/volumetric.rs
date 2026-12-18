@@ -720,6 +720,7 @@ mod tests {
 
     fn light(actor_index: usize, volume_radius: u8) -> RenderLight {
         RenderLight {
+            special_lit: false,
             actor_index,
             source_texture: None,
             location: Vec3::new(1.0, 2.0, 3.0),
@@ -770,6 +771,7 @@ mod tests {
         let mut large_fallback = light(5, 0);
         large_fallback.radius = 255;
         let scene = RenderScene {
+            dynamic_lights: Vec::new(),
             mesh: TriangleMesh::default(),
             textures: vec![TextureImage {
                 width: 2,
@@ -782,6 +784,7 @@ mod tests {
             lightmaps: Vec::new(),
             realtime_lightmaps: vec![
                 RenderLightmap {
+                    special_lit: false,
                     ambient: Vec3::ZERO,
                     lights: vec![
                         light(3, 7),
@@ -792,6 +795,7 @@ mod tests {
                     ],
                 },
                 RenderLightmap {
+                    special_lit: false,
                     ambient: Vec3::ZERO,
                     lights: vec![light(3, 7)],
                 },

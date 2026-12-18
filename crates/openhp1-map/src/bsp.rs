@@ -60,6 +60,10 @@ impl PolyFlags {
     /// HP2 `Render.dll` reuses UE1's `PF_DirtyShadows` bit as the permanent
     /// mark set on a Lumos surface once a lit player comes within range.
     pub const LUMOS_REVEALED: Self = Self(0x0004_0000);
+    /// `PF_SpecialLit`: only `bSpecialLit` lights reach the surface, and
+    /// other lights do not (HP1 `Render.dll` `FDynamicLight::Filter`,
+    /// `0x10b31c70`).
+    pub const SPECIAL_LIT: Self = Self(0x0010_0000);
     /// HP2 reuses UE1's `PF_Gouraud` bit on Lumos surfaces that are invisible
     /// until revealed, rather than visible until revealed.
     pub const LUMOS_APPEARS: Self = Self(0x0020_0000);

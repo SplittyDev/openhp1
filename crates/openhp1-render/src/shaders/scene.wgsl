@@ -64,6 +64,11 @@ var visibility_texture: texture_2d<f32>;
 @group(2) @binding(3)
 var visibility_sampler: sampler;
 
+// This frame's dynamic lights. A slot with `effect.z == 0` is unused, and
+// `effect.w` is the light's bSpecialLit.
+@group(2) @binding(4)
+var<storage, read> dynamic_lights: array<RealtimeLight>;
+
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) texture_coordinates: vec2<f32>,
@@ -548,81 +553,120 @@ fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f
     let normal = normalize(input.world_normal);
     let end = lightmap.light_range.x + lightmap.light_range.y;
     for (var index = lightmap.light_range.x; index < end; index++) {
-        let light = realtime_lights[index];
-        let offset = light.position_radius.xyz - input.world_position;
-        let distance_squared = dot(offset, offset);
-        let radius_squared = light.position_radius.w * light.position_radius.w;
-        let visibility_uv = input.lighting_coordinates * light.visibility.xy + light.visibility.zw;
-        var strength = 0.0;
-        switch light.effect.x {
-            // LE_NonIncidence: Render.dll's smooth falloff scaled by the
-            // inner radius and clamped, with no incidence term.
-            case 13u: {
-                if distance_squared < radius_squared {
-                    let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
-                    let normalized = sqrt(distance_squared) / light.position_radius.w;
-                    let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
-                    strength = visibility * min(falloff * light.color.w, 1.0);
-                }
-            }
-            case 14u: {
-                let distance = sqrt(distance_squared);
-                let normalized = distance / light.position_radius.w;
-                if normalized >= 0.8 && normalized < 1.0 {
-                    let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
-                    strength = visibility * (1.0 - 10.0 * abs(normalized - 0.9));
-                }
-            }
-            case 17u: {
-                let planar = offset.x * offset.x + offset.z * offset.z;
-                if planar < radius_squared {
-                    let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
-                    strength = visibility * (1.0 - planar / radius_squared);
-                }
-            }
-            case 8u, 12u: {
-                if distance_squared < radius_squared && light.direction_outer.w < 1.0 && distance_squared > 0.0 {
-                    let distance = sqrt(distance_squared);
-                    let normalized_distance = distance_squared / radius_squared;
-                    let cosine = dot(offset / distance, light.direction_outer.xyz);
-                    let spot = max(1.0 - min((1.0 - cosine) / (1.0 - light.direction_outer.w), 1.0), 0.0);
-                    let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
-                    strength = visibility
-                        * ue1_distance_falloff(normalized_distance)
-                        * abs(dot(offset / distance, normal))
-                        * spot * spot;
-                }
-            }
-            case 4u: {}
-            // Render.dll's default spatial light function.
-            case 0u, 1u, 2u, 3u, 7u, 11u, 15u, 19u: {
-                if distance_squared < radius_squared && distance_squared > 0.0 {
-                    let distance = sqrt(distance_squared);
-                    let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
-                    let normalized = distance / light.position_radius.w;
-                    let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
-                    strength = visibility
-                        * min(falloff * abs(dot(offset / distance, normal)) * light.color.w, 1.0);
-                }
-            }
-            default: {
-                if distance_squared < radius_squared && distance_squared > 0.0 {
-                    let distance = sqrt(distance_squared);
-                    let visibility = textureSample(visibility_texture, visibility_sampler, visibility_uv).r * 2.0;
-                    strength = visibility
-                        * ue1_distance_falloff(distance_squared / radius_squared)
-                        * abs(dot(offset / distance, normal));
-                }
-            }
+        illumination = add_realtime_light(
+            illumination,
+            realtime_lights[index],
+            input.world_position,
+            normal,
+            input.lighting_coordinates,
+        );
+    }
+    // Render.dll links each frame's dynamic lights to every light-mapped
+    // surface of the same bSpecialLit class within their radius.
+    for (var index = 0u; index < arrayLength(&dynamic_lights); index++) {
+        let light = dynamic_lights[index];
+        if light.effect.z == 0u || light.effect.w != lightmap.light_range.z {
+            continue;
         }
-        let contribution = min(light.color.rgb * strength, vec3(1.0));
-        if light.effect.y != 0u {
-            illumination = max(illumination - contribution, vec3(0.0));
-        } else {
-            illumination += contribution;
-        }
+        illumination = add_realtime_light(
+            illumination,
+            light,
+            input.world_position,
+            normal,
+            input.lighting_coordinates,
+        );
     }
     return vec4(color.rgb * illumination * 2.0, color.a);
+}
+
+fn add_realtime_light(
+    illumination: vec3<f32>,
+    light: RealtimeLight,
+    world_position: vec3<f32>,
+    normal: vec3<f32>,
+    lighting_coordinates: vec2<f32>,
+) -> vec3<f32> {
+    let offset = light.position_radius.xyz - world_position;
+    let distance_squared = dot(offset, offset);
+    let radius_squared = light.position_radius.w * light.position_radius.w;
+    let visibility_uv = lighting_coordinates * light.visibility.xy + light.visibility.zw;
+    var strength = 0.0;
+    switch light.effect.x {
+        // LE_NonIncidence: Render.dll's smooth falloff scaled by the
+        // inner radius and clamped, with no incidence term.
+        case 13u: {
+            if distance_squared < radius_squared {
+                let visibility = light_visibility(light, visibility_uv);
+                let normalized = sqrt(distance_squared) / light.position_radius.w;
+                let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
+                strength = visibility * min(falloff * light.color.w, 1.0);
+            }
+        }
+        case 14u: {
+            let distance = sqrt(distance_squared);
+            let normalized = distance / light.position_radius.w;
+            if normalized >= 0.8 && normalized < 1.0 {
+                let visibility = light_visibility(light, visibility_uv);
+                strength = visibility * (1.0 - 10.0 * abs(normalized - 0.9));
+            }
+        }
+        case 17u: {
+            let planar = offset.x * offset.x + offset.z * offset.z;
+            if planar < radius_squared {
+                let visibility = light_visibility(light, visibility_uv);
+                strength = visibility * (1.0 - planar / radius_squared);
+            }
+        }
+        case 8u, 12u: {
+            if distance_squared < radius_squared && light.direction_outer.w < 1.0 && distance_squared > 0.0 {
+                let distance = sqrt(distance_squared);
+                let normalized_distance = distance_squared / radius_squared;
+                let cosine = dot(offset / distance, light.direction_outer.xyz);
+                let spot = max(1.0 - min((1.0 - cosine) / (1.0 - light.direction_outer.w), 1.0), 0.0);
+                let visibility = light_visibility(light, visibility_uv);
+                strength = visibility
+                    * ue1_distance_falloff(normalized_distance)
+                    * abs(dot(offset / distance, normal))
+                    * spot * spot;
+            }
+        }
+        case 4u: {}
+        // Render.dll's default spatial light function.
+        case 0u, 1u, 2u, 3u, 7u, 11u, 15u, 19u: {
+            if distance_squared < radius_squared && distance_squared > 0.0 {
+                let distance = sqrt(distance_squared);
+                let visibility = light_visibility(light, visibility_uv);
+                let normalized = distance / light.position_radius.w;
+                let falloff = 1.0 + 2.0 * normalized * normalized * normalized - 3.0 * normalized * normalized;
+                strength = visibility
+                    * min(falloff * abs(dot(offset / distance, normal)) * light.color.w, 1.0);
+            }
+        }
+        default: {
+            if distance_squared < radius_squared && distance_squared > 0.0 {
+                let distance = sqrt(distance_squared);
+                let visibility = light_visibility(light, visibility_uv);
+                strength = visibility
+                    * ue1_distance_falloff(distance_squared / radius_squared)
+                    * abs(dot(offset / distance, normal));
+            }
+        }
+    }
+    let contribution = min(light.color.rgb * strength, vec3(1.0));
+    if light.effect.y != 0u {
+        return max(illumination - contribution, vec3(0.0));
+    }
+    return illumination + contribution;
+}
+
+// A dynamic light has no shadow mask: Render.dll fills its shadow buffer
+// with 0x7f (HP1 `0x10b02970`, HP2 `0x10b02990`), against 255 for a fully lit
+// static texel, which is 127 / 127.5 on the authored 0..2 visibility scale.
+fn light_visibility(light: RealtimeLight, uv: vec2<f32>) -> f32 {
+    if light.visibility.x < 0.0 {
+        return 127.0 / 127.5;
+    }
+    return textureSample(visibility_texture, visibility_sampler, uv).r * 2.0;
 }
 
 fn ue1_distance_falloff(distance_squared: f32) -> f32 {

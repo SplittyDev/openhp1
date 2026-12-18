@@ -599,6 +599,7 @@ mod tests {
         materials: Vec<SurfaceMaterial>,
     ) -> RenderScene {
         RenderScene {
+            dynamic_lights: Vec::new(),
             mesh: openhp1_scene::TriangleMesh {
                 indices: indices.collect(),
                 triangle_surfaces,

@@ -20,6 +20,18 @@ struct VertexLight {
     dark: bool,
 }
 
+impl VertexLight {
+    /// Whether `center` lies within the light's radius; a cylinder light
+    /// ignores height.
+    fn reaches(&self, center: Vec3) -> bool {
+        let mut offset = self.location - center;
+        if self.effect == 17 {
+            offset.z = 0.0;
+        }
+        offset.length_squared() < self.radius * self.radius
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VertexLighting {
     level_ambient: Vec3,
@@ -34,7 +46,49 @@ pub struct ActorVertexLighting {
     lights: Vec<VertexLight>,
 }
 
+/// A dynamic light offered to actor lighting this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynamicActorLight {
+    pub light: LightActor,
+    /// Whether the light must see the actor. `Render.dll`'s actor light
+    /// manager skips the line check only for a non-static `bMovable` light
+    /// (HP1 `0x10b0a223`, HP2 `0x10b09d76`).
+    pub line_check: bool,
+}
+
 impl ActorVertexLighting {
+    /// Adds the dynamic lights that reach an actor centred at `center`. They
+    /// are filtered and shaded as the static lights are; `Render.dll`'s
+    /// three-light cap, fade and linear inner falloff are not modelled.
+    pub fn add_dynamic_lights(
+        &mut self,
+        model: &Model,
+        center: Vec3,
+        lights: &[DynamicActorLight],
+    ) {
+        for &DynamicActorLight { light, line_check } in lights {
+            if light.light_type == 0 || light.special_lit {
+                continue;
+            }
+            let vertex_light = VertexLight {
+                export_index: usize::MAX,
+                location: light.location,
+                color: hsb_to_rgb(light.hue, light.saturation, light.brightness),
+                hue: light.hue,
+                saturation: light.saturation,
+                radius: light.world_radius(),
+                light_type: light.light_type,
+                effect: light.effect,
+                dark: light.dark,
+            };
+            if vertex_light.reaches(center)
+                && !(line_check && model.blocks_light(light.location, center))
+            {
+                self.lights.push(vertex_light);
+            }
+        }
+    }
+
     pub fn color(&self, location: Vec3, normal: Vec3, unlit: bool) -> Vec3 {
         if unlit {
             return (self.ambient + self.scale_glow * 0.5) * 2.0;
@@ -297,14 +351,8 @@ impl VertexLighting {
             .iter()
             .copied()
             .filter(|light| {
-                if light.light_type == 0 {
-                    return false;
-                }
-                let mut offset = light.location - center;
-                if light.effect == 17 {
-                    offset.z = 0.0;
-                }
-                offset.length_squared() < light.radius * light.radius
+                light.light_type != 0
+                    && light.reaches(center)
                     && !model.blocks_light(light.location, center)
             })
             .collect();

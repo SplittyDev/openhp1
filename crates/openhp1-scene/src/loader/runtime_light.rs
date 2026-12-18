@@ -147,19 +147,7 @@ impl LoadedScene {
         )?;
         let mut lightmaps_changed = false;
         for (index, image) in lightmaps {
-            let destination = self
-                .render
-                .lightmaps
-                .get_mut(index)
-                .context("relit image refers to a missing scene lightmap")?;
-            if *destination == image {
-                continue;
-            }
-            *destination = image;
-            if !self.changed_lightmaps.contains(&index) {
-                self.changed_lightmaps.push(index);
-            }
-            lightmaps_changed = true;
+            lightmaps_changed |= self.replace_static_lightmap(index, image)?;
         }
         let world_lightmaps = self.actor_render.model.light_maps.len();
         for (offset, lightmap) in self.actor_render.brush_lightmaps.iter().enumerate() {

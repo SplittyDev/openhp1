@@ -9,10 +9,12 @@ use openhp1_package::{ObjectReference, Package, PropertyKind};
 use crate::{Actor, ActorProperties, Error, Level, Result, Rotator, decode::skip_object_stack};
 
 pub use lightmap::{
-    AuthoredLight, AuthoredLightmap, BrushLightmap, LightVisibility, LightmapImage, SurfaceFrame,
+    AuthoredLight, AuthoredLightmap, BrushLightmap, DYNAMIC_LIGHT_VISIBILITY,
+    DynamicLightmapSurface, LightVisibility, LightmapImage, SurfaceFrame,
 };
 pub use vertex::{
-    ActorVertexLighting, VertexLighting, bsp_sphere_leaves, bsp_zone_at, bsp_zone_at_checked,
+    ActorVertexLighting, DynamicActorLight, VertexLighting, bsp_sphere_leaves, bsp_zone_at,
+    bsp_zone_at_checked,
 };
 
 /// The light properties of one actor named by a light map's light list.

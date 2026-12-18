@@ -118,6 +118,26 @@ and `Adv3DungeonQuest`. The same `Render.dll` path also handles surfaces with
 only `PF_Modulated`; for them it changes only depth writes, which OpenHP1
 does not model.
 
+### Lumos light
+
+`LumosLight` extends `Actor`, so it is neither `bStatic` nor `bNoDelete` and
+is `bMovable`. `baseWand.PostBeginPlay` spawns one per wand. While it is on,
+`baseWand.Tick` moves it to the wand tip every tick.
+`TurnDynamicLightOn` sets the following, which gives a 400-unit radius:
+
+- `LightType` 1;
+- `LightEffect` 13 (`LE_NonIncidence`);
+- `LightBrightness` 144;
+- `LightHue` 32;
+- `LightSaturation` 72;
+- `LightRadius` 15;
+- `LightRadiusInner` 5.
+
+`TurnDynamicLightOff` zeroes them again. Nothing in it is specific to Lumos:
+`URender::SetupDynamics` picks it up as an ordinary dynamic light each frame
+while those properties are nonzero, and OpenHP1's per-frame dynamic light
+set does the same (see `docs/renderer.md`).
+
 ### Root motion
 
 HP2's `AActor::PlayAnim` (`0x10416830`) compares `RootBone` with `Move`.

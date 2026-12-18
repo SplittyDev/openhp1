@@ -112,6 +112,9 @@ pub struct RenderLight {
     pub inner_falloff_scale: f32,
     pub cone: u8,
     pub dark: bool,
+    /// `bSpecialLit`: the light reaches only `PF_SpecialLit` surfaces, and
+    /// other lights reach only the rest.
+    pub special_lit: bool,
     pub volume_brightness: u8,
     pub volume_fog: u8,
     pub volume_radius: u8,
@@ -132,6 +135,8 @@ impl RenderLight {
 pub struct RenderLightmap {
     pub ambient: Vec3,
     pub lights: Vec<RenderLight>,
+    /// Whether the light-mapped surface is `PF_SpecialLit`.
+    pub special_lit: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,6 +280,9 @@ pub struct RenderScene {
     pub lightmaps: Vec<LightmapImage>,
     /// Authored UE1 lights and visibility masks evaluated by the Modern renderer.
     pub realtime_lightmaps: Vec<RenderLightmap>,
+    /// This frame's dynamic lights (`URender::SetupDynamics`), which have no
+    /// shadow mask and reach every light-mapped surface within their radius.
+    pub dynamic_lights: Vec<RenderLight>,
     pub coronas: Vec<Corona>,
     /// World BSP collision used by the original actor-to-camera corona trace.
     pub corona_visibility: CoronaVisibility,
@@ -410,6 +418,7 @@ mod tests {
     #[test]
     fn runtime_light_changes_update_every_surface_copy() {
         let light = RenderLight {
+            special_lit: false,
             actor_index: 7,
             source_texture: None,
             location: Vec3::ZERO,
@@ -434,6 +443,7 @@ mod tests {
             },
         };
         let mut scene = RenderScene {
+            dynamic_lights: Vec::new(),
             mesh: TriangleMesh::default(),
             textures: Vec::new(),
             lightmaps: Vec::new(),
@@ -441,10 +451,12 @@ mod tests {
                 RenderLightmap {
                     ambient: Vec3::ZERO,
                     lights: vec![light.clone()],
+                    special_lit: false,
                 },
                 RenderLightmap {
                     ambient: Vec3::ZERO,
                     lights: vec![light],
+                    special_lit: false,
                 },
             ],
             coronas: Vec::new(),

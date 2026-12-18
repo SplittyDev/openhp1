@@ -589,31 +589,28 @@ impl LoadedScene {
             return Ok(false);
         }
 
+        let Some(center) = self.actor_lighting_center(actor_index)? else {
+            return Ok(false);
+        };
         let positions = self
             .hidden_actor_positions
             .get(&actor_index)
             .map(Vec::as_slice)
             .unwrap_or(&self.render.mesh.positions[vertices.clone()]);
-        let Some(&first) = positions.first() else {
-            return Ok(false);
-        };
-        ensure!(
-            positions.len() == vertices.len(),
-            "hidden actor position count differs from its render range"
-        );
-        let (minimum, maximum) = positions
-            .iter()
-            .copied()
-            .fold((first, first), |(minimum, maximum), position| {
-                (minimum.min(position), maximum.max(position))
-            });
-        let center = (minimum + maximum) * 0.5;
-        let lighting = self.actor_render.vertex_lighting.for_actor(
+        let mut lighting = self.actor_render.vertex_lighting.for_actor(
             &self.actor_render.model,
             center,
             state.ambient_glow,
             state.scale_glow,
         );
+        let dynamic_lights = self
+            .dynamic_actor_lights()
+            .into_iter()
+            .zip(&self.dynamic_lights)
+            .filter(|(_, (light_actor, _))| *light_actor != actor_index)
+            .map(|(light, _)| light)
+            .collect::<Vec<_>>();
+        lighting.add_dynamic_lights(&self.actor_render.model, center, &dynamic_lights);
         let actor_unlit = state.unlit || self.actor_render.model.zone_at(center) == 0;
         let mut changed = false;
         for (offset, &position) in positions.iter().enumerate() {
@@ -641,6 +638,49 @@ impl LoadedScene {
             animation.unlit = actor_unlit;
         }
         Ok(changed)
+    }
+
+    /// The centre of an actor's posed vertices, where its lighting is
+    /// evaluated, or `None` when it has no lit vertices.
+    pub(super) fn actor_lighting_center(&self, actor_index: usize) -> Result<Option<Vec3>> {
+        let Some(vertices) = self.actors[actor_index]
+            .render
+            .as_ref()
+            .map(|render| render.vertices.clone())
+        else {
+            return Ok(None);
+        };
+        if self.actor_states[actor_index].actor.draw_type == 8
+            || self
+                .sprites
+                .iter()
+                .any(|sprite| sprite.actor_index == actor_index)
+        {
+            return Ok(None);
+        }
+        ensure!(
+            vertices.start <= vertices.end && vertices.end <= self.render.mesh.positions.len(),
+            "actor render range is outside the scene mesh"
+        );
+        let positions = self
+            .hidden_actor_positions
+            .get(&actor_index)
+            .map(Vec::as_slice)
+            .unwrap_or(&self.render.mesh.positions[vertices.clone()]);
+        ensure!(
+            positions.len() == vertices.len(),
+            "hidden actor position count differs from its render range"
+        );
+        let Some(&first) = positions.first() else {
+            return Ok(None);
+        };
+        let (minimum, maximum) = positions
+            .iter()
+            .copied()
+            .fold((first, first), |(minimum, maximum), position| {
+                (minimum.min(position), maximum.max(position))
+            });
+        Ok(Some((minimum + maximum) * 0.5))
     }
 
     pub(super) fn rebuild_current_actor_render(&mut self, actor_index: usize) -> Result<bool> {

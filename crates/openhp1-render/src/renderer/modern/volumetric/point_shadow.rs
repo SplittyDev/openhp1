@@ -644,6 +644,7 @@ mod tests {
 
     fn light(radius: u8) -> RenderLight {
         RenderLight {
+            special_lit: false,
             actor_index: 1,
             source_texture: None,
             location: Vec3::ZERO,

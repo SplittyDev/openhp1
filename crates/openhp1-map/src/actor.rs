@@ -21,6 +21,14 @@ pub struct ActorProperties {
     pub align_bottom: Option<bool>,
     /// `Mover.bDynamicLightMover`.
     pub dynamic_light_mover: Option<bool>,
+    /// `Actor.bStatic`.
+    pub static_actor: Option<bool>,
+    /// `Actor.bNoDelete`.
+    pub no_delete: Option<bool>,
+    /// `Actor.bDynamicLight`.
+    pub dynamic_light: Option<bool>,
+    /// `Actor.bMovable`.
+    pub movable: Option<bool>,
     pub physics: Option<u8>,
     pub draw_scale: Option<f32>,
     pub draw_type: Option<u8>,
@@ -120,6 +128,18 @@ impl ActorProperties {
                 }
                 ("bDynamicLightMover", PropertyKind::Bool, _) => {
                     properties.dynamic_light_mover = property.bool_value;
+                }
+                ("bStatic", PropertyKind::Bool, _) => {
+                    properties.static_actor = property.bool_value;
+                }
+                ("bNoDelete", PropertyKind::Bool, _) => {
+                    properties.no_delete = property.bool_value;
+                }
+                ("bDynamicLight", PropertyKind::Bool, _) => {
+                    properties.dynamic_light = property.bool_value;
+                }
+                ("bMovable", PropertyKind::Bool, _) => {
+                    properties.movable = property.bool_value;
                 }
                 ("Physics", PropertyKind::Byte, _) => {
                     properties.physics = Some(value.read_u8()?);

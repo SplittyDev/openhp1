@@ -37,6 +37,31 @@ on world BSP geometry.
    the plain `F(S)` table (HP1 `0x10b05dc0` and table `0x10b43320`, HP2
    `0x10b05a20`). Other effects keep their own functions, and `LightSource` directional and cylinder lights are not yet
    distinguished.
+   Each frame `openhp1-scene` also gathers the dynamic lights that
+   `URender::SetupDynamics` would (HP1 `Render.dll` `0x10b3051a`, HP2
+   `0x10b30bd1`): every actor whose `LightType`, `LightBrightness` and
+   `LightRadius` are nonzero, unless it is `bStatic` or `bNoDelete` without
+   `bDynamicLight`, hidden or not. Placed `Light` actors therefore stay in
+   the serialized lists, while a spawned light such as HP2's `LumosLight`
+   is dynamic. A dynamic light has no shadow mask: `Render.dll` fills its
+   shadow buffer with `0x7f` against 255 for a fully lit static texel
+   (HP1 `0x10b02970`, HP2 `0x10b02990`), so it adds at visibility
+   `127 / 127.5`. `FDynamicLight::Filter` (HP1 `0x10b31c70`) links it to
+   every light-mapped surface of its own `bSpecialLit` class within its
+   radius, on either side of the plane. Classic adds the dynamic lights to a
+   copy of each reached static light map, saturating on top of it, and
+   restores the static image once none reaches it; Modern evaluates them from
+   a fixed-size slot buffer. Actor vertex lighting adds the dynamic lights
+   that reach an actor's centre, skipping the line check for a non-static
+   `bMovable` light (HP1 `0x10b0a223`, HP2 `0x10b09d76`), but shades them like
+   static lights: `Render.dll`'s three-light cap, fade, clamped incidence and
+   linear inner falloff for actors are not modelled. Mover brush light maps,
+   `LightType` time modulation (`URender::GlobalLighting`) and the animated
+   `LightEffect`s are not modelled either. Light colour comes from
+   `hsb_to_rgb`, whose brightness curve differs from `Render.dll`'s linear
+   `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255` (HP1
+   `0x10b0685d`); the two agree only near brightness 64, and the difference
+   applies to static and dynamic lights alike.
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.
 8. `openhp1-scene` resolves actor defaults and instance properties, retains
