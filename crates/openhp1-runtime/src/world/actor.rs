@@ -1241,6 +1241,10 @@ impl ScriptRuntime {
             .ok_or_else(|| DispatchError::UnresolvedObject {
                 message: "Engine.GameInfo class is missing".to_owned(),
             })?;
+        // Spawn takes the class as an object handle, as every other native
+        // spawn does. A raw export reference would be read as a handle first
+        // and can name an unrelated object once handles carry across travel.
+        let game_class = self.object_handle(object_id(&game_package, game_export))?;
         let mut level_instance = self
             .instances
             .remove(&level)
@@ -1251,9 +1255,7 @@ impl ScriptRuntime {
                 level,
                 &level_class,
                 &game_package,
-                &[Value::Object(
-                    i32::try_from(game_export + 1).map_err(|_| DispatchError::ObjectLimit)?,
-                )],
+                &[Value::Object(game_class)],
                 &mut level_instance,
                 &mut actions,
             )

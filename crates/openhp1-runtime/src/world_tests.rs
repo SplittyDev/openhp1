@@ -3472,6 +3472,147 @@ fn player_hud_initialization_spawns_the_configured_hud_subclass_once() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn game_info_spawn_is_not_confused_by_carried_object_handles() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-game-info-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let level_package_path = system.join("Test.u");
+    fs::write(
+        &level_package_path,
+        synthetic_runtime_package_for("LevelInfo"),
+    )
+    .unwrap();
+    fs::write(
+        system.join("Engine.u"),
+        synthetic_runtime_package_for("GameInfo"),
+    )
+    .unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+    let level_package = runtime.packages.load_path(&level_package_path).unwrap();
+    let game_package = runtime.packages.load("Engine").unwrap();
+    let level_class_id = object_id(&level_package, 0);
+    let game_class_id = object_id(&game_package, 0);
+    for class in [&level_class_id, &game_class_id] {
+        runtime
+            .scripts
+            .insert(class.clone(), synthetic_class_script(0));
+        runtime
+            .fields
+            .insert((class.clone(), "attachtag".to_owned()), None);
+    }
+    for event in [
+        "Tick",
+        "Spawned",
+        "PreBeginPlay",
+        "BeginPlay",
+        "PostBeginPlay",
+        "SetInitialState",
+        "InitGame",
+    ] {
+        runtime.function_lookups.insert(
+            FunctionLookup::new(game_class_id.clone(), None, event, 0),
+            None,
+        );
+    }
+    let level_fields = [
+        "TimeSeconds",
+        "bBegunPlay",
+        "bStartup",
+        "Game",
+        "Location",
+        "Rotation",
+        "Instigator",
+        "Level",
+        "XLevel",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| (name, runtime_actor_id(100 + index)))
+    .collect::<HashMap<_, _>>();
+    let game_fields = [
+        "Location",
+        "OldLocation",
+        "Rotation",
+        "DesiredRotation",
+        "Tag",
+        "Owner",
+        "Instigator",
+        "Level",
+        "XLevel",
+        "bCollideWorld",
+        "bCollideWhenPlacing",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| (name, runtime_actor_id(200 + index)))
+    .collect::<HashMap<_, _>>();
+    for (class, fields) in [
+        (&level_class_id, &level_fields),
+        (&game_class_id, &game_fields),
+    ] {
+        for (name, field) in fields {
+            runtime.fields.insert(
+                (class.clone(), name.to_ascii_lowercase()),
+                Some(field.clone()),
+            );
+        }
+    }
+
+    // The object-handle table carries across travel, so handle 1 may name
+    // an actor of the previous level. Engine.GameInfo is export 0, whose raw
+    // package reference is also 1.
+    assert_eq!(runtime.object_handle(runtime_actor_id(4)).unwrap(), 1);
+
+    let level = 7;
+    let level_object = runtime_actor_id(level);
+    runtime.actor_classes.insert(level, level_class_id);
+    runtime.object_actors.insert(level_object.clone(), level);
+    runtime.actor_objects.insert(level, level_object);
+    runtime.level_info = Some(level);
+    runtime.next_actor = level + 1;
+    let mut level_instance = InstanceState::default();
+    level_instance.insert(level_fields["Game"].clone(), StoredValue::Object(None));
+    level_instance.insert(
+        level_fields["Location"].clone(),
+        StoredValue::Value(Value::Vector([0.0; 3])),
+    );
+    level_instance.insert(
+        level_fields["Rotation"].clone(),
+        StoredValue::Value(Value::Rotator([0; 3])),
+    );
+    for name in ["Instigator", "Level", "XLevel"] {
+        level_instance.insert(level_fields[name].clone(), StoredValue::Object(None));
+    }
+    runtime.instances.insert(level, level_instance);
+    let mut game_defaults = InstanceState::default();
+    for name in ["bCollideWorld", "bCollideWhenPlacing"] {
+        game_defaults.insert(
+            game_fields[name].clone(),
+            StoredValue::Value(Value::Bool(false)),
+        );
+    }
+    runtime.class_defaults.insert(game_class_id, game_defaults);
+
+    let actions = runtime.initialize_game().unwrap();
+    assert!(actions.iter().any(|action| matches!(
+        action,
+        ActorAction::SpawnActor { class_name, .. } if class_name == "GameInfo"
+    )));
+    assert!(matches!(
+        runtime.instances[&level].get(&level_fields["Game"]),
+        Some(StoredValue::Object(Some(object))) if *object == runtime_actor_id(level + 1)
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
 pub(super) fn solid_box_collision() -> Arc<BspCollision> {
     let mut model = Model {
         bounds: PrimitiveBounds {

@@ -916,7 +916,11 @@ Local player setup lazily spawns the concrete class in `PlayerPawn.HUDType` and
 stores it in `myHUD`; authored HUD types may be `HPHud` subclasses such as
 `QuidHud` or `BroomHud`, and a second initialization does not spawn another HUD.
 Class-valued native arguments are runtime object handles and take precedence
-over numerically overlapping serialized package references.
+over numerically overlapping serialized package references. Host-side spawns,
+such as the level's `GameInfo`, `HUDType` and the HUD game, therefore pass a
+handle for their class rather than a raw export reference: the handle table
+carries across travel, so a low raw reference can name an actor of the
+previous level.
 `Actor.Spawn` runs a `FindSpot`-style BSP placement check before allocating an
 actor handle when `bCollideWorld` or `bCollideWhenPlacing` is set. It uses the
 class-default local collision extents, searches the adjacent axis and corner
