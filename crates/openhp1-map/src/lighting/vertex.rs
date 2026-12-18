@@ -231,6 +231,37 @@ impl VertexLighting {
         changed
     }
 
+    /// Replaces the hue, saturation, radius and effect of `export_index`'s
+    /// vertex light from `light`, keeping its runtime brightness.
+    pub fn set_light_properties(
+        &mut self,
+        export_index: usize,
+        light: &LightActor,
+        brightness: u8,
+    ) -> bool {
+        let mut changed = false;
+        for vertex_light in &mut self.lights {
+            if vertex_light.export_index != export_index {
+                continue;
+            }
+            let updated = VertexLight {
+                color: hsb_to_rgb(light.hue, light.saturation, brightness),
+                hue: light.hue,
+                saturation: light.saturation,
+                radius: light.world_radius(),
+                effect: light.effect,
+                ..*vertex_light
+            };
+            changed |= updated.color != vertex_light.color
+                || updated.hue != vertex_light.hue
+                || updated.saturation != vertex_light.saturation
+                || updated.radius != vertex_light.radius
+                || updated.effect != vertex_light.effect;
+            *vertex_light = updated;
+        }
+        changed
+    }
+
     pub fn set_light_type(&mut self, export_index: usize, light_type: u8) -> bool {
         let mut changed = false;
         for light in &mut self.lights {

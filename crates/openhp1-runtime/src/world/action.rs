@@ -485,6 +485,32 @@ pub struct WeaponAttachment {
     pub scale: f32,
 }
 
+/// The `Actor` light properties a script can change and the scene projects
+/// through [`ActorAction::SetLightProperty`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LightProperty {
+    Effect,
+    Hue,
+    Saturation,
+    Radius,
+    VolumeBrightness,
+}
+
+impl LightProperty {
+    /// The property for an `Actor` field name, case-insensitively.
+    pub fn from_field_name(name: &str) -> Option<Self> {
+        [
+            ("LightEffect", Self::Effect),
+            ("LightHue", Self::Hue),
+            ("LightSaturation", Self::Saturation),
+            ("LightRadius", Self::Radius),
+            ("VolumeBrightness", Self::VolumeBrightness),
+        ]
+        .into_iter()
+        .find_map(|(field, property)| name.eq_ignore_ascii_case(field).then_some(property))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActorAction {
     PlayAnimation {
@@ -693,6 +719,12 @@ pub enum ActorAction {
         actor: usize,
         light_type: u8,
     },
+    /// A byte light property other than `LightBrightness` and `LightType`.
+    SetLightProperty {
+        actor: usize,
+        property: LightProperty,
+        value: u8,
+    },
     SetOpacity {
         actor: usize,
         opacity: f32,
@@ -772,6 +804,7 @@ impl ActorAction {
             | Self::SetAmbientGlow { actor, .. }
             | Self::SetLightBrightness { actor, .. }
             | Self::SetLightType { actor, .. }
+            | Self::SetLightProperty { actor, .. }
             | Self::SetOpacity { actor, .. }
             | Self::SetWarpDestination { actor, .. }
             | Self::UnsupportedSceneProperty { actor, .. }

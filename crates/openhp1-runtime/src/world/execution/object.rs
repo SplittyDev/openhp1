@@ -950,6 +950,15 @@ fn scene_property_action(
                 light_type: *light_type,
             }
         }
+        (name, StoredValue::Value(Value::Byte(value)))
+            if LightProperty::from_field_name(name).is_some() =>
+        {
+            ActorAction::SetLightProperty {
+                actor,
+                property: crate::LightProperty::from_field_name(name)?,
+                value: *value,
+            }
+        }
         (name, StoredValue::Value(Value::Float(opacity)))
             if name.eq_ignore_ascii_case("Opacity") =>
         {
@@ -1020,6 +1029,26 @@ mod tests {
                 actor: 7,
                 height: 21.0,
             })
+        );
+    }
+
+    #[test]
+    fn light_byte_properties_project_to_the_scene() {
+        assert_eq!(
+            scene_projection_actions(7, "lighthue", &StoredValue::Value(Value::Byte(40))),
+            [ActorAction::SetLightProperty {
+                actor: 7,
+                property: crate::LightProperty::Hue,
+                value: 40,
+            }]
+        );
+        assert_eq!(
+            scene_projection_actions(7, "LightRadius", &StoredValue::Value(Value::Byte(9))),
+            [ActorAction::SetLightProperty {
+                actor: 7,
+                property: crate::LightProperty::Radius,
+                value: 9,
+            }]
         );
     }
 

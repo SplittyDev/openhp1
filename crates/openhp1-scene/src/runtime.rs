@@ -475,6 +475,13 @@ pub fn apply_runtime_actions_with(
             ActorAction::SetLightType { actor, light_type } => {
                 transformed |= scene.set_light_type(actor, light_type)?;
             }
+            ActorAction::SetLightProperty {
+                actor,
+                property,
+                value,
+            } => {
+                transformed |= scene.set_light_property(actor, property, value)?;
+            }
             ActorAction::UnsupportedSceneProperty { actor, property } => {
                 // A constructed script object has no scene actor to project.
                 let Some(target) = scene.actors.get_mut(actor) else {

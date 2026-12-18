@@ -391,7 +391,7 @@ impl LoadedScene {
         Ok(self.rebuild_current_actor_render(actor_index)? || corona_changed)
     }
 
-    fn refresh_actor_corona(&mut self, actor_index: usize) -> bool {
+    pub(super) fn refresh_actor_corona(&mut self, actor_index: usize) -> bool {
         let previous = self
             .render
             .coronas

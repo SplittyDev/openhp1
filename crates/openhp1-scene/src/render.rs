@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use glam::{Mat3, Vec3};
-use openhp1_map::{LightVisibility, LightmapImage, SkyZone, TriangleMesh, hsb_to_rgb};
+use openhp1_map::{LightActor, LightVisibility, LightmapImage, SkyZone, TriangleMesh, hsb_to_rgb};
 use openhp1_physics::BspCollision;
 
 use crate::{Rotator, unreal_to_render};
@@ -338,6 +338,31 @@ impl RenderScene {
         changed
     }
 
+    /// Copies a light's hue, saturation, radius, effect and volume
+    /// brightness into every surface's record of it.
+    pub(crate) fn set_light_properties(&mut self, actor_index: usize, light: &LightActor) -> bool {
+        let mut changed = false;
+        for record in self
+            .realtime_lightmaps
+            .iter_mut()
+            .flat_map(|lightmap| &mut lightmap.lights)
+            .filter(|record| record.actor_index == actor_index)
+        {
+            let updated = RenderLight {
+                effect: light.effect,
+                hue: light.hue,
+                saturation: light.saturation,
+                radius: light.radius,
+                world_radius: light.world_radius(),
+                volume_brightness: light.volume_brightness,
+                ..record.clone()
+            };
+            changed |= *record != updated;
+            *record = updated;
+        }
+        changed
+    }
+
     pub(crate) fn set_light_location(&mut self, actor_index: usize, location: Vec3) -> bool {
         let location = unreal_to_render(location);
         let mut changed = false;
@@ -438,6 +463,27 @@ mod tests {
                 .all(|lightmap| lightmap.lights[0].brightness == 128)
         );
         assert!(!scene.set_light_brightness(7, 128));
+        let changed = LightActor {
+            effect: 5,
+            hue: 40,
+            saturation: 100,
+            radius: 9,
+            volume_brightness: 12,
+            draw_scale: 1.0,
+            ..LightActor::default()
+        };
+        assert!(scene.set_light_properties(7, &changed));
+        assert!(scene.realtime_lightmaps.iter().all(|lightmap| {
+            let light = &lightmap.lights[0];
+            light.effect == 5
+                && light.hue == 40
+                && light.saturation == 100
+                && light.radius == 9
+                && light.world_radius == 250.0
+                && light.volume_brightness == 12
+                && light.brightness == 128
+        }));
+        assert!(!scene.set_light_properties(7, &changed));
         assert!(scene.set_light_location(7, Vec3::new(1.0, 2.0, 3.0)));
         assert!(scene.set_light_rotation(7, Rotator::default()));
         assert!(scene.realtime_lightmaps.iter().all(|lightmap| {

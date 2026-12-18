@@ -1,3 +1,5 @@
+use openhp1_runtime::LightProperty;
+
 use super::*;
 
 impl LoadedScene {
@@ -64,6 +66,70 @@ impl LoadedScene {
         let lightmaps_changed = self.relight_lightmaps_using(light_export)?;
         let actors_changed = vertex_lighting_changed && self.relight_actor_vertices()?;
         Ok(realtime_changed || lightmaps_changed || actors_changed)
+    }
+
+    /// Projects a runtime change to one of the byte light properties that
+    /// [`LightProperty`] names. Lightmaps, actor vertex lighting, Modern light
+    /// records and the corona all follow, as for `LightBrightness`.
+    pub fn set_light_property(
+        &mut self,
+        actor_index: usize,
+        property: LightProperty,
+        value: u8,
+    ) -> Result<bool> {
+        let actor_id = self
+            .actors
+            .get(actor_index)
+            .context("runtime refers to a missing scene actor")?
+            .id
+            .clone();
+        let state = &mut self.actor_states[actor_index].actor;
+        let (field, light_field) = match property {
+            LightProperty::Effect => (None, &mut state.light.effect),
+            LightProperty::Hue => (Some(&mut state.light_hue), &mut state.light.hue),
+            LightProperty::Saturation => (
+                Some(&mut state.light_saturation),
+                &mut state.light.saturation,
+            ),
+            LightProperty::Radius => (Some(&mut state.light_radius), &mut state.light.radius),
+            LightProperty::VolumeBrightness => (None, &mut state.light.volume_brightness),
+        };
+        if *light_field == value && field.as_deref().is_none_or(|field| *field == value) {
+            return Ok(false);
+        }
+        *light_field = value;
+        if let Some(field) = field {
+            *field = value;
+        }
+        let light = state.light;
+        let brightness = state.light_brightness;
+        let realtime_changed = self.render.set_light_properties(actor_index, &light);
+        let corona_changed = self.refresh_actor_corona(actor_index);
+        if !self.actor_states[actor_index].is_light
+            || actor_id.package != self.actor_render.map.summary().source.as_ref()
+        {
+            return Ok(realtime_changed || corona_changed);
+        }
+        let light_export = actor_id.export_index;
+        let Some(authored) = self.actor_render.lights.get_mut(&light_export) else {
+            return Ok(realtime_changed || corona_changed);
+        };
+        match property {
+            LightProperty::Effect => authored.effect = value,
+            LightProperty::Hue => authored.hue = value,
+            LightProperty::Saturation => authored.saturation = value,
+            LightProperty::Radius => authored.radius = value,
+            LightProperty::VolumeBrightness => authored.volume_brightness = value,
+        }
+        let authored = *authored;
+        let vertex_lighting_changed = self.actor_render.vertex_lighting.set_light_properties(
+            light_export,
+            &authored,
+            brightness,
+        );
+        let lightmaps_changed = self.relight_lightmaps_using(light_export)?;
+        let actors_changed = vertex_lighting_changed && self.relight_actor_vertices()?;
+        Ok(realtime_changed || corona_changed || lightmaps_changed || actors_changed)
     }
 
     /// Rebuilds the world and mover light maps whose light list names
