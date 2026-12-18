@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use glam::{Mat3, Vec3};
-use openhp1_map::{LightActor, LightVisibility, LightmapImage, SkyZone, TriangleMesh, hsb_to_rgb};
+use openhp1_map::{LightActor, LightVisibility, LightmapImage, SkyZone, TriangleMesh, light_color};
 use openhp1_physics::BspCollision;
 
 use crate::{Rotator, unreal_to_render};
@@ -182,11 +182,11 @@ pub struct RenderLight {
 
 impl RenderLight {
     pub fn color(&self) -> Vec3 {
-        hsb_to_rgb(self.hue, self.saturation, self.brightness)
+        light_color(self.hue, self.saturation, self.brightness)
     }
 
     pub fn source_color(&self) -> Vec3 {
-        hsb_to_rgb(self.hue, self.saturation, 255)
+        light_color(self.hue, self.saturation, 255)
     }
 }
 

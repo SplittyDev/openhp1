@@ -59,13 +59,19 @@ on world BSP geometry.
    lights to mover brush light maps as to world ones, but Classic does not
    composite them there. `LightType` time modulation
    (`URender::GlobalLighting`) and the animated `LightEffect`s are not
-   modelled either. Light colour comes from
-   `hsb_to_rgb`, whose brightness curve differs from `Render.dll`'s linear
-   `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255 *
-   Level.Brightness` (HP1 `0x10b0685d`, `FGetHSV` in `Engine.dll`). At
-   `Level.Brightness` 1, white comes out 0.206 natively and 0.204 here at
-   brightness 64, but 0.464 against 0.307 at 144. The difference applies to
-   static and dynamic lights alike and is not yet reconciled.
+   modelled either. Light colour is `Render.dll`'s linear
+   `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255` (HP1
+   `0x10b0685d`), using `Engine.dll`'s exact `FGetHSV`: a hue/saturation mix
+   times `clamp(0.7 / (sqrt(x) + 0.01) * x, 0, 1)`, `x = V * 1.4 / 255`.
+   One unit of light colour is light map byte 127.5, a fully lit shadow
+   texel. Each light's colour table saturates at 127 (`0x10b07086`), and the
+   light map starts from `FGetHSV(AmbientHue, AmbientSaturation,
+   AmbientBrightness) * 64` (`0x10b08c11`), so zone ambient is that colour
+   times `64 / 127.5`. Coronas use the hue/saturation mix alone, without the
+   brightness term (`R:3062-3097`). `Level.Brightness` (`+0x44c`) further
+   scales light colour natively; it is not decoded yet, and among shipped
+   maps only HP2's `BeanRewardRoom` names a `Brightness` property. Actor
+   ambient still uses the older square-root approximation `hsb_to_rgb`.
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.
 8. `openhp1-scene` resolves actor defaults and instance properties, retains

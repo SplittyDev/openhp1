@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use openhp1_map::{
     Actor, ActorProperties, ActorVertexLighting, BrushPolys, BspNode, Level, LightActor, Model,
-    PolyFlags, TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at, hsb_to_rgb,
+    PolyFlags, TriangleMesh, VertexLighting, bsp_sphere_leaves, bsp_zone_at, hue_saturation_color,
     light_inner_falloff_scale, light_world_radius,
 };
 use openhp1_mesh::{Mesh, MeshAnimationSequence, SkeletalAnimation};
@@ -3916,7 +3916,7 @@ fn append_scene_actor_corona(
         location: state.location,
         texture,
         draw_scale: state.draw_scale,
-        color: hsb_to_rgb(state.light_hue, state.light_saturation, 255),
+        color: hue_saturation_color(state.light_hue, state.light_saturation),
         static_leaf_orders: Vec::new(),
         dynamic_light_radius,
         dynamic_admission_radius,

@@ -290,6 +290,59 @@ fn decode_ambient(package: &Package, export_index: usize) -> Result<AmbientLight
     Ok(ambient)
 }
 
+/// The hue and saturation mix `FGetHSV` (HP1 `Engine.dll` ordinal 1182)
+/// scales by its brightness term: three 85-step hue sectors, mixed toward
+/// white by `saturation / 255`. `Render.dll` inlines the same mix for corona
+/// colours (HP1 `0x10b26f10` caller, `R:3062-3097`).
+pub fn hue_saturation_color(hue: u8, saturation: u8) -> Vec3 {
+    let base = if hue < 0x56 {
+        Vec3::new(
+            f32::from(0x55 - hue) * (1.0 / 85.0),
+            f32::from(hue) * (1.0 / 85.0),
+            0.0,
+        )
+    } else if hue < 0xab {
+        Vec3::new(
+            0.0,
+            f32::from(0xaa - hue) * (1.0 / 85.0),
+            f32::from(hue - 0x55) * (1.0 / 85.0),
+        )
+    } else {
+        Vec3::new(
+            f32::from(hue - 0xaa) * (1.0 / 85.0),
+            0.0,
+            f32::from(0xff - hue) * (1.0 / 84.0),
+        )
+    };
+    let saturation = f32::from(saturation) * (1.0 / 255.0);
+    (Vec3::ONE - base) * saturation + base
+}
+
+/// `FGetHSV(hue, saturation, value)` (HP1 `Engine.dll` ordinal 1182): the hue
+/// and saturation mix times `clamp(0.7 / (sqrt(x) + 0.01) * x, 0, 1)` with
+/// `x = value * 1.4 / 255`.
+pub fn hsv_color(hue: u8, saturation: u8, value: u8) -> Vec3 {
+    let scaled = f32::from(value) * 0.005_490_196;
+    let brightness = (0.7 / (scaled.sqrt() + 0.01) * scaled).clamp(0.0, 1.0);
+    hue_saturation_color(hue, saturation) * brightness
+}
+
+/// A light's colour: `URender::GlobalLighting` (HP1 `0x10b06810`) takes
+/// `FGetHSV(LightHue, LightSaturation, 255)`, and the light setup scales it
+/// by `LightBrightness / 255` (`R:20350-20372`). One unit is light map
+/// byte 127.5, the value of a fully lit shadow texel.
+pub fn light_color(hue: u8, saturation: u8, brightness: u8) -> Vec3 {
+    hsv_color(hue, saturation, 255) * (f32::from(brightness) / 255.0)
+}
+
+/// A zone's light map ambient in the units of [`light_color`].
+/// `Render.dll` fills the light map with `FGetHSV(AmbientHue,
+/// AmbientSaturation, AmbientBrightness) * 64` (HP1 `0x10b08c11`), and a fully
+/// lit texel adds a light's colour times 127.5.
+pub fn lightmap_ambient_color(hue: u8, saturation: u8, brightness: u8) -> Vec3 {
+    hsv_color(hue, saturation, brightness) * (64.0 / 127.5)
+}
+
 pub fn hsb_to_rgb(hue: u8, saturation: u8, brightness: u8) -> Vec3 {
     let value = 6.512_735 * f32::from(brightness).sqrt();
     if saturation >= 250 {
@@ -320,6 +373,23 @@ pub fn hsb_to_rgb(hue: u8, saturation: u8, brightness: u8) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hsv_color_matches_fgethsv() {
+        // White at full value is the brightness term alone.
+        let white = hsv_color(0, 255, 255);
+        assert!((white.x - 0.821_3).abs() < 0.000_1);
+        assert_eq!(white.x, white.y);
+        assert_eq!(white.y, white.z);
+        // Hue 0 at saturation 0 is pure red.
+        assert_eq!(hue_saturation_color(0, 0), Vec3::new(1.0, 0.0, 0.0));
+        // The third sector divides by 84.
+        assert_eq!(hue_saturation_color(255, 0), Vec3::new(1.0, 0.0, 0.0));
+        assert!(hsv_color(0, 255, 0).length() == 0.0);
+        // Light colour is linear in LightBrightness.
+        assert!((light_color(0, 255, 255).x - white.x).abs() < 0.000_001);
+        assert!((light_color(0, 255, 51).x - white.x * 0.2).abs() < 0.000_001);
+    }
 
     #[test]
     fn default_unreal_saturation_produces_grey_light() {

@@ -5,7 +5,9 @@ use openhp1_package::{ObjectReference, Package};
 
 use crate::{Model, Result};
 
-use super::{LightActor, LightLookup, decode_ambient, decode_level_ambient, hsb_to_rgb};
+use super::{
+    LightActor, LightLookup, decode_ambient, decode_level_ambient, hsb_to_rgb, light_color,
+};
 
 #[derive(Clone, Copy, Debug)]
 struct VertexLight {
@@ -75,7 +77,7 @@ impl ActorVertexLighting {
             let vertex_light = VertexLight {
                 export_index: usize::MAX,
                 location: light.location,
-                color: hsb_to_rgb(light.hue, light.saturation, light.brightness),
+                color: light_color(light.hue, light.saturation, light.brightness),
                 hue: light.hue,
                 saturation: light.saturation,
                 radius: light.world_radius(),
@@ -154,7 +156,7 @@ impl Model {
             lights.push(VertexLight {
                 export_index,
                 location: light.location,
-                color: hsb_to_rgb(light.hue, light.saturation, light.brightness),
+                color: light_color(light.hue, light.saturation, light.brightness),
                 hue: light.hue,
                 saturation: light.saturation,
                 radius: light.world_radius(),
@@ -281,7 +283,7 @@ impl VertexLighting {
             if light.export_index != export_index {
                 continue;
             }
-            let color = hsb_to_rgb(light.hue, light.saturation, brightness);
+            let color = light_color(light.hue, light.saturation, brightness);
             changed |= light.color != color;
             light.color = color;
         }
@@ -302,7 +304,7 @@ impl VertexLighting {
                 continue;
             }
             let updated = VertexLight {
-                color: hsb_to_rgb(light.hue, light.saturation, brightness),
+                color: light_color(light.hue, light.saturation, brightness),
                 hue: light.hue,
                 saturation: light.saturation,
                 radius: light.world_radius(),

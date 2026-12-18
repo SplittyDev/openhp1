@@ -7,7 +7,8 @@ use crate::{Error, Model, Result, decode::index};
 
 use super::{
     AmbientLight, LightActor, LightLookup, decode_ambient, decode_level_ambient,
-    default_light_falloff, hsb_to_rgb, non_incidence_falloff, uses_default_light_falloff,
+    default_light_falloff, light_color, lightmap_ambient_color, non_incidence_falloff,
+    uses_default_light_falloff,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -468,7 +469,7 @@ impl Model {
             }
         }
         Ok(AuthoredLightmap {
-            ambient: hsb_to_rgb(ambient.hue, ambient.saturation, ambient.brightness),
+            ambient: lightmap_ambient_color(ambient.hue, ambient.saturation, ambient.brightness),
             lights,
             special_lit: false,
         })
@@ -599,7 +600,10 @@ impl Model {
             });
         }
         let mut pixels =
-            vec![hsb_to_rgb(ambient.hue, ambient.saturation, ambient.brightness); width * height];
+            vec![
+                lightmap_ambient_color(ambient.hue, ambient.saturation, ambient.brightness);
+                width * height
+            ];
         let Some(SurfaceFrame {
             base,
             texture_u,
@@ -838,7 +842,7 @@ fn add_light(
 ) {
     let radius = light.world_radius();
     let radius_squared = radius * radius;
-    let color = hsb_to_rgb(light.hue, light.saturation, light.brightness);
+    let color = light_color(light.hue, light.saturation, light.brightness);
     let spot_direction = spotlight_direction(light.rotation);
     for ((pixel, point), &shadow) in pixels.iter_mut().zip(locations).zip(shadow) {
         let direction = light.location - *point;
@@ -1061,7 +1065,7 @@ mod tests {
         };
         let mut pixels = [Vec3::ZERO];
         add_light(&mut pixels, &[Vec3::ZERO], Vec3::X, &[1.0], light);
-        let expected = hsb_to_rgb(0, 0, 255) * (1.0 + 2.0 * 0.125 - 3.0 * 0.25);
+        let expected = light_color(0, 0, 255) * (1.0 + 2.0 * 0.125 - 3.0 * 0.25);
         assert!(
             (pixels[0] - expected).abs().max_element() < 1e-5,
             "{}",
