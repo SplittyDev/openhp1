@@ -773,11 +773,12 @@ impl ScriptRuntime {
                 .package
                 .summary()
                 .name(resolved.package.summary().exports[resolved.export_index].object_name);
-            let projection = execution::object::scene_projection_actions(actor, name, value);
-            actions.extend(projection.into_iter().filter(|action| {
-                !matches!(action, ActorAction::UnsupportedSceneProperty { .. })
-                    || changed.contains(field)
-            }));
+            actions.extend(restored_scene_actions(
+                actor,
+                name,
+                value,
+                changed.contains(field),
+            ));
         }
         Ok(actions)
     }
@@ -862,6 +863,47 @@ impl ScriptRuntime {
             location,
             rotation,
         })
+    }
+}
+
+/// The scene actions for one restored field. A field the scene cannot show
+/// is reported only when the restore `changed` it.
+fn restored_scene_actions(
+    actor: usize,
+    name: &str,
+    value: &StoredValue,
+    changed: bool,
+) -> Vec<ActorAction> {
+    execution::object::scene_projection_actions(actor, name, value)
+        .into_iter()
+        .filter(|action| changed || !matches!(action, ActorAction::UnsupportedSceneProperty { .. }))
+        .collect()
+}
+
+#[cfg(test)]
+mod restore_projection_tests {
+    use super::*;
+
+    #[test]
+    fn restore_reports_unprojected_fields_only_when_they_change() {
+        let bias = StoredValue::Value(Value::Float(2.0));
+        assert!(restored_scene_actions(7, "LODBias", &bias, false).is_empty());
+        assert_eq!(
+            restored_scene_actions(7, "LODBias", &bias, true),
+            [ActorAction::UnsupportedSceneProperty {
+                actor: 7,
+                property: "LODBias".to_owned(),
+            }]
+        );
+        // Fields the scene shows are always projected, changed or not.
+        assert_eq!(
+            restored_scene_actions(7, "LightHue", &StoredValue::Value(Value::Byte(32)), false),
+            [ActorAction::SetLightProperty {
+                actor: 7,
+                property: crate::LightProperty::Hue,
+                value: 32,
+            }]
+        );
     }
 }
 
