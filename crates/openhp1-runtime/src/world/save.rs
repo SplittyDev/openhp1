@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
 };
 
@@ -406,6 +406,9 @@ impl ScriptRuntime {
         self.collision_actors.clear();
         self.collision_actors_by_min_x.clear();
 
+        // The fields each restore changed from the values the scene was built
+        // with, so a projection reports only those it cannot show.
+        let mut restored_changes = BTreeMap::new();
         for saved in &snapshot.actors {
             let actor = *targets
                 .get(&saved.actor)
@@ -421,12 +424,22 @@ impl ScriptRuntime {
                 ));
             }
             let mut instance = self.instances.remove(&actor).unwrap_or_default();
+            let resolved_class = self.resolved_object(&class)?;
+            let class_defaults = self.load_class_defaults(&resolved_class, 0)?;
+            let mut changed = HashSet::new();
             for (field, value) in &saved.instance {
-                instance.insert(
-                    self.resolve_saved_object_id(field)?,
-                    self.restore_stored_value(value)?,
-                );
+                let field = self.resolve_saved_object_id(field)?;
+                let value = self.restore_stored_value(value)?;
+                let previous = match instance.get(&field).or(class_defaults.get(&field)) {
+                    Some(previous) => Some(previous.clone()),
+                    None => self.default_field_value(&field)?,
+                };
+                if previous.as_ref() != Some(&value) {
+                    changed.insert(field.clone());
+                }
+                instance.insert(field, value);
             }
+            restored_changes.insert(actor, changed);
             self.instances.insert(actor, instance);
             self.actor_states.insert(actor, saved.state.clone());
             self.state_revisions.insert(actor, saved.state_revision);
@@ -583,7 +596,8 @@ impl ScriptRuntime {
             let actor = *targets
                 .get(&saved.actor)
                 .ok_or_else(|| save_error("snapshot projection actor is missing"))?;
-            actions.extend(self.saved_scene_actions(actor)?);
+            let changed = restored_changes.remove(&actor).unwrap_or_default();
+            actions.extend(self.saved_scene_actions(actor, &changed)?);
             if saved.destroyed {
                 actions.push(ActorAction::DestroyActor { actor });
             }
@@ -739,7 +753,14 @@ impl ScriptRuntime {
         self.restore_plain_value(value)
     }
 
-    fn saved_scene_actions(&mut self, actor: usize) -> DispatchResult<Vec<ActorAction>> {
+    /// The scene actions that show `actor`'s restored values. Values the
+    /// scene cannot show are reported only when the restore `changed` them,
+    /// since unchanged ones are what the scene was already built with.
+    fn saved_scene_actions(
+        &mut self,
+        actor: usize,
+        changed: &HashSet<ObjectId>,
+    ) -> DispatchResult<Vec<ActorAction>> {
         let instance = self
             .instances
             .get(&actor)
@@ -747,14 +768,16 @@ impl ScriptRuntime {
             .ok_or(DispatchError::ActiveActorContext { actor })?;
         let mut actions = Vec::new();
         for (field, value) in &instance {
-            let field = self.resolved_object(field)?;
-            let name = field
+            let resolved = self.resolved_object(field)?;
+            let name = resolved
                 .package
                 .summary()
-                .name(field.package.summary().exports[field.export_index].object_name);
-            actions.extend(execution::object::scene_projection_actions(
-                actor, name, value,
-            ));
+                .name(resolved.package.summary().exports[resolved.export_index].object_name);
+            let projection = execution::object::scene_projection_actions(actor, name, value);
+            actions.extend(projection.into_iter().filter(|action| {
+                !matches!(action, ActorAction::UnsupportedSceneProperty { .. })
+                    || changed.contains(field)
+            }));
         }
         Ok(actions)
     }
