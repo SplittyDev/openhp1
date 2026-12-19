@@ -5,8 +5,10 @@
 //! vertex in `FLightManager::LightAndFog` (HP1 `0x10b02b10`). The gather is
 //! HP1 `0x10b09930` (HP2 `0x10b09500`); both games use the same constants.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use glam::Vec3;
 use openhp1_package::{ObjectReference, Package};
@@ -50,7 +52,7 @@ pub struct VertexLighting {
     zone_ambient: Vec<ZoneAmbient>,
     lights: Vec<LightActor>,
     /// Each light export's index in `lights`.
-    by_export: HashMap<usize, usize>,
+    by_export: FxHashMap<usize, usize>,
 }
 
 /// One light the light manager keeps for an actor this frame.
@@ -337,7 +339,7 @@ impl Model {
 
         let mut lookup = LightLookup::new(lights);
         let mut vertex_lights = Vec::new();
-        let mut by_export = HashMap::new();
+        let mut by_export = FxHashMap::default();
         for reference in &self.lights {
             let ObjectReference::Export(export_index) = *reference else {
                 continue;
@@ -583,7 +585,7 @@ impl VertexLighting {
         let fresh = !cache.exists;
         cache.exists = true;
 
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         let mut candidates = Vec::new();
         let mut consider = |key: ActorLightKey,
                             light: LightActor,

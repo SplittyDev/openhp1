@@ -1961,6 +1961,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "openhp1-package",
+ "rustc-hash 2.1.5",
  "thiserror 2.0.21",
 ]
 
