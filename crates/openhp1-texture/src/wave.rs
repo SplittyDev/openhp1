@@ -364,6 +364,20 @@ mod tests {
         }
     }
 
+    /// Every 64th entry of `Detail.WaterDE2`'s table, from an independent
+    /// single-precision transcription of `SetWaveLight`.
+    #[test]
+    fn wave_light_table_matches_the_transcribed_set_wave_light() {
+        let table = super::wave_light_table(&wave(Vec::new()));
+        let samples: Vec<u8> = table.iter().step_by(64).copied().collect();
+        assert_eq!(
+            samples,
+            [
+                26, 33, 41, 48, 57, 65, 74, 84, 95, 104, 113, 121, 127, 133, 138, 143
+            ]
+        );
+    }
+
     #[test]
     fn water_table_matches_the_native_constructor() {
         assert_eq!(water_table(0), 0);

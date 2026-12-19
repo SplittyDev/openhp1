@@ -131,10 +131,11 @@ The native core, from HP2 `Fire.dll`, works like this:
   `2V` and `V + V`. Odd steps shift the block half a cell, as B sits between
   the A cells.
 
-These rules were checked against the shipped kernels by running their bytes,
-with the patched operands, on synthetic fields. The field and every texel
-matched over four steps at several sizes. The Wave unit tests keep hashes from
-those runs.
+These rules were checked by running the shipped kernel bytes, with the patched
+operands, in a small x86 interpreter on synthetic fields. The field and every
+texel matched over four steps at several sizes. The Wave unit tests keep hashes
+from those runs. The interpreter and its generator scripts are not part of the
+repository.
 
 - **Wave tick.** `UWaveTexture::ConstantTimeTick` (`0x10509470`) runs
   `WaterRedrawDrops` and then `CalculateWater` when both sizes exceed 7.
@@ -143,11 +144,20 @@ those runs.
 - **Lighting table.** `UWaveTexture::PostLoad` builds the 1,024-entry table
   at `+0x8ec` with `SetWaveLight` (`0x10509510`). It is `BumpMapLight`
   (`+0x12f8`), `BumpMapAngle` (`+0x12f9`), `PhongRange` (`+0x12fa`) and
-  `PhongSize` (`+0x12fb`) applied to the `WaveAmp` (`+0xd9`) slope. The
-  native code computes in x87 extended precision and OpenHP1 in `f64`.
-  `WaterDE2`'s table is the same in single precision.
-- **Defaults.** `Fire.u` gives `WaveTexture` no defaults, so an absent
-  property is zero.
+  `PhongSize` (`+0x12fb`) applied to the `WaveAmp` (`+0xd9`) slope. This
+  formula comes from reading the x87 code, not from running it. The native
+  code keeps x87 extended precision and OpenHP1 uses `f64`. `WaterDE2`'s
+  table is the same in single precision.
+- **Defaults.** `Fire.u` serializes no class defaults for `FractalTexture`,
+  `WaterTexture` or `WaveTexture`, so an absent Wave property is zero.
+- **Priming.** Every procedural `ConstantTimeTick` (Fire, Wet, Wave, Ice)
+  steps only while `UClient::NoFractalAnim` (`Client+0x54`) is false.
+  `UFractalTexture::Prime` (`0x105077d0`, the same in HP1) primes only while
+  it is true. It runs at least 48 `ConstantTimeTick` calls with the flag
+  cleared, sets the flag back to 1, and otherwise defers to `UTexture::Prime`.
+  Neither game's shipped INI sets `NoFractalAnim`, so animated fractal
+  textures start unprimed. Wave follows this. Fire's port still primes
+  unconditionally, which does not match.
 - **Random movers.** `DROP_RandomMover` (4, `0x1050658a`) writes `0xb9` into
   field A and `0x47` into field B at its cell. It then moves X and Y by
   `(second & 3) - (first & 3)` of two random draws each, masked by
