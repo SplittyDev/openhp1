@@ -15476,3 +15476,104 @@ fn goto_state_from_end_state_preempts_the_outer_change_without_reentry() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+/// `UCanvas::execDrawActor` (HP2 `Engine.dll` `0x10391c00`) records the draw
+/// in tile order and always leaves its actor hidden, whether the actor is the
+/// caller, as in `HProp.RenderHud`, or another actor.
+#[test]
+fn canvas_draw_actor_records_the_draw_and_leaves_the_actor_hidden() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-draw-actor-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    fs::write(system.join("Test.u"), synthetic_config_package()).unwrap();
+    let mut runtime = save_snapshot_runtime(&root, 0);
+    let package = runtime.packages.load("Test").unwrap();
+    let class_id = object_id(&package, 0);
+    let hidden = runtime_actor_id(200);
+    runtime.fields.insert(
+        (class_id.clone(), "bhidden".to_owned()),
+        Some(hidden.clone()),
+    );
+    let other_object = runtime_actor_id(8);
+    runtime.actor_objects.insert(8, other_object.clone());
+    runtime.object_actors.insert(other_object.clone(), 8);
+    runtime.actor_classes.insert(8, class_id.clone());
+    runtime.instances.insert(
+        8,
+        [(hidden.clone(), StoredValue::Value(Value::Bool(false)))]
+            .into_iter()
+            .collect(),
+    );
+    let class = runtime.resolved_object(&class_id).unwrap();
+    let mut caller = runtime.instances.remove(&7).unwrap();
+    caller.insert(hidden.clone(), StoredValue::Value(Value::Bool(true)));
+    let caller_handle = runtime
+        .object_handle(runtime.actor_objects[&7].clone())
+        .unwrap();
+    let other_handle = runtime.object_handle(other_object).unwrap();
+
+    let mut actions = Vec::new();
+    runtime
+        .canvas_draw_actor(
+            7,
+            &class,
+            &[
+                Value::Object(caller_handle),
+                Value::Bool(false),
+                Value::Bool(true),
+            ],
+            &mut caller,
+            &mut actions,
+        )
+        .unwrap();
+    runtime
+        .canvas_draw_actor(
+            7,
+            &class,
+            &[Value::Object(other_handle), Value::Bool(true)],
+            &mut caller,
+            &mut actions,
+        )
+        .unwrap();
+
+    assert_eq!(
+        runtime.canvas_output.actors,
+        [
+            CanvasActorDraw {
+                actor: 7,
+                after_tiles: 0,
+                clear_z: true,
+                wireframe: false,
+            },
+            CanvasActorDraw {
+                actor: 8,
+                after_tiles: 0,
+                clear_z: false,
+                wireframe: true,
+            },
+        ]
+    );
+    assert_eq!(
+        caller.get(&hidden),
+        Some(&StoredValue::Value(Value::Bool(true)))
+    );
+    assert_eq!(
+        runtime.instances[&8].get(&hidden),
+        Some(&StoredValue::Value(Value::Bool(true)))
+    );
+    // Only the actor that was visible changes in the scene.
+    assert_eq!(
+        actions,
+        [ActorAction::SetHidden {
+            actor: 8,
+            hidden: true
+        }]
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}

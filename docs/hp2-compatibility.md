@@ -392,8 +392,9 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     Greek, Russian, Czech, Polish), those fonts name Windows TrueType fonts
     and have no glyph pages, so HUD text cannot draw there yet.
   - `STY_Modulated` tiles are not drawn (egui cannot multiply into the
-    framebuffer), and `DrawActor`, `DrawClippedActor`, and `DrawPortal`
-    report an error.
+    framebuffer), wireframe `DrawActor` calls are not drawn, and
+    `DrawClippedActor` and `DrawPortal` report an error. No HP2 script
+    calls `UWindowWindow.DrawClippedActor`, and none calls `DrawPortal`.
   - Not yet checked in a game build. Jellybean pickups were not confirmed
     headless: the probe could not walk Harry onto a Willow bean.
 - The executable shell is shared (`openhp1-shell`), and HP1's menus and HUD

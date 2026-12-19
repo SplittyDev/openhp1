@@ -14,10 +14,10 @@ pub use frame::{Frame, FunctionCall};
 pub use player::{PlayerInput, PlayerView};
 pub use value::Value;
 pub use world::{
-    ActorAction, AnimationChannelBinding, BossHealthUiState, BspDecalAttachment, CanvasTile,
-    ConsoleCommandHost, ConsoleCommandResponse, DispatchError, DispatchResult, DisplayFlag,
-    FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState, LightProperty,
-    ParticleColor, ParticleEmitter, ParticleFloat, ParticleTexture, ParticleWind,
+    ActorAction, AnimationChannelBinding, BossHealthUiState, BspDecalAttachment, CanvasActorDraw,
+    CanvasFrame, CanvasTile, ConsoleCommandHost, ConsoleCommandResponse, DispatchError,
+    DispatchResult, DisplayFlag, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,
+    LightProperty, ParticleColor, ParticleEmitter, ParticleFloat, ParticleTexture, ParticleWind,
     PersistentObjects, PlayerLumos, PlayerMusic, PlayerTravelState, PlayerUiState, RuntimeObject,
     ScriptConsole, ScriptRuntime, ScriptedTextureDraw, WeaponAttachment,
 };

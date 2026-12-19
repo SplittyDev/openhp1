@@ -169,6 +169,31 @@ impl ClassicDisplay {
         }
     }
 
+    /// Applies this frame's display gamma to a `Canvas.DrawActor` layer,
+    /// keeping its coverage. The CRT effect stays a whole-screen pass.
+    pub(super) fn resolve_overlay(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        scene_view: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+    ) {
+        let bind_group = bind_group(
+            device,
+            &self.layout,
+            scene_view,
+            &self.sampler,
+            &self.uniform,
+        );
+        draw_fullscreen(
+            encoder,
+            output,
+            &self.pipeline,
+            &bind_group,
+            "OpenHP1 Classic overlay display pass",
+        );
+    }
+
     pub(super) fn render(
         &self,
         queue: &wgpu::Queue,

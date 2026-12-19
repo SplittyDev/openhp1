@@ -1674,6 +1674,25 @@ impl LoadedScene {
         Ok(true)
     }
 
+    /// The actor's vertex range in [`RenderScene::mesh`] and its current
+    /// positions there. A hidden actor's drawn copy is collapsed, so its
+    /// positions come from the copy kept for when it shows again, which
+    /// `Canvas.DrawActor` draws.
+    pub fn actor_render_positions(&self, actor_index: usize) -> Option<(Range<usize>, &[Vec3])> {
+        let vertices = self
+            .actors
+            .get(actor_index)?
+            .render
+            .as_ref()?
+            .vertices
+            .clone();
+        let positions = match self.hidden_actor_positions.get(&actor_index) {
+            Some(positions) => positions.as_slice(),
+            None => self.render.mesh.positions.get(vertices.clone())?,
+        };
+        (positions.len() == vertices.len()).then_some((vertices, positions))
+    }
+
     pub fn set_actor_hidden(&mut self, actor_index: usize, hidden: bool) -> Result<bool> {
         let actor = self
             .actors

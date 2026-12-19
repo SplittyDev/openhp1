@@ -1605,6 +1605,28 @@ Natives (`world/canvas.rs`, addresses in HP2 `Engine.dll`):
   drawing, from a cursor moved to zero, so earlier text on the line does
   not widen the result. `StrLen` wraps at `ClipX`; `TextSize` sets `ClipX` to 32767. Both
   leave `CurX`/`CurY` (and `TextSize` `ClipX`) truncated.
+- `DrawActor` (467, `0x10391c00`) reads no Canvas state. It saves the
+  viewport actor's `RendMap` and sets it to `REN_Wire` for `WireFrame`. It
+  clears `A.bHidden`, calls `RenDev->ClearZ` for `ClearZ`, has the
+  viewport's renderer draw `A` in the scene's view (`Render->DrawActor`), and
+  then sets `A.bHidden` and restores `RendMap`. `A` is left hidden whatever
+  it was before. The runtime handles the call in the Canvas branch of
+  `dispatch_context_call`, where the calling actor's instance is reachable,
+  because the actor is usually the caller. It returns the draw in the pass's
+  `CanvasFrame` with the number of tiles drawn before it. The renderer side
+  is in `docs/renderer.md`. HP2's only reached caller is `HProp.RenderHud`,
+  `Canvas.DrawActor(self, false, true)`. `HPHud.PostRender` calls it for each
+  prop in `propArray` after `RenderHudItemManager`. `HProp.HitWall` adds a
+  prop there when it hits a wall while in `PickupProp` or `DropOffProp`, and
+  hides it and turns off its collision first. `PickupProp` removes it once
+  `managerStatus` has counted it. `Weapon.RenderOverlays` and
+  `Inventory.RenderOverlays` also call `DrawActor` (with `ClearZ` false).
+  `URender::DrawWorld` (HP2 `Render.dll` `0x10b27a1b..0x10b27a88`) calls the
+  viewport actor's `ViewTarget`, or the actor itself without one,
+  `RenderOverlays(Canvas)` after `DrawFrame`. It skips the call when
+  `Pawn.bBehindView` (`+0x2ac` bit 0) is set or `ShowFlags & 8` is clear. HP2
+  views through a camera `ViewTarget` whose `Actor.RenderOverlays` is empty.
+  The runtime does not make that call yet.
 
 ## Scripted textures
 

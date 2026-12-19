@@ -37,6 +37,23 @@ fn fragment_composite(input: FullscreenVertex) -> @location(0) vec4<f32> {
     );
 }
 
+// Resolves a `Canvas.DrawActor` layer like the scene, keeping its coverage
+// so the layer composites over the canvas drawn before it.
+@fragment
+fn fragment_overlay_composite(input: FullscreenVertex) -> @location(0) vec4<f32> {
+    let scene = textureSampleLevel(scene_texture, scene_sampler, input.uv, 0.0);
+    let mapped = tone_map(max(scene.rgb, vec3(0.0)));
+    let encoded = srgb_encode(clamp(mapped, vec3(0.0), vec3(1.0)));
+    let contrasted = display_contrast(encoded);
+    return vec4(
+        pow(
+            clamp(contrasted, vec3(0.0), vec3(1.0)),
+            vec3(settings.brightness_gamma),
+        ),
+        clamp(scene.a, 0.0, 1.0),
+    );
+}
+
 fn display_contrast(color: vec3<f32>) -> vec3<f32> {
     const LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
     let luminance = dot(color, LUMINANCE);

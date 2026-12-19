@@ -450,6 +450,23 @@ impl ScriptRuntime {
             );
         }
         let object = self.object_for_handle(receiver)?;
+        if object == host_canvas_id()
+            && let FunctionCall::Native(index) = call
+            && canvas::is_canvas_draw_actor(index)
+        {
+            // `DrawActor` changes its actor, which is often the caller.
+            self.canvas_draw_actor(
+                current_actor,
+                current_class,
+                arguments,
+                current_instance,
+                actions,
+            )?;
+            return Ok(CallOutput {
+                value: Value::None,
+                outputs: Vec::new(),
+            });
+        }
         if object == host_canvas_id() {
             let (class_id, mut instance) =
                 self.host_canvas

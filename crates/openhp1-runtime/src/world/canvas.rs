@@ -21,6 +21,29 @@ pub struct CanvasTile {
     pub z: f32,
 }
 
+/// One `Canvas.DrawActor` call. HP2 `Engine.dll`'s `UCanvas::execDrawActor`
+/// (`0x10391c00`) draws the actor with the viewport's scene renderer, in the
+/// viewport's view, into the frame the tiles also draw on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasActorDraw {
+    pub actor: usize,
+    /// How many of the pass's tiles were drawn before this actor.
+    pub after_tiles: usize,
+    /// `ClearZ`: the depth buffer is cleared before the actor is drawn, so
+    /// it covers everything drawn so far; otherwise it is depth tested
+    /// against the scene.
+    pub clear_z: bool,
+    /// `WireFrame`: the viewport's `RendMap` is `REN_Wire` for the draw.
+    pub wireframe: bool,
+}
+
+/// What one overlay pass drew, in drawing order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CanvasFrame {
+    pub tiles: Vec<CanvasTile>,
+    pub actors: Vec<CanvasActorDraw>,
+}
+
 impl CanvasTile {
     pub const INVISIBLE: u32 = 0x0000_0001;
     pub const MASKED: u32 = 0x0000_0002;
@@ -47,6 +70,10 @@ const CANVAS_TEXT_SIZE: u16 = 470;
 const CANVAS_DRAW_CLIPPED_ACTOR: u16 = 471;
 const CANVAS_DRAW_PORTAL: u16 = 480;
 
+pub(super) const fn is_canvas_draw_actor(index: u16) -> bool {
+    index == CANVAS_DRAW_ACTOR
+}
+
 pub(super) fn is_canvas_native(index: u16) -> bool {
     matches!(
         index,
@@ -72,9 +99,9 @@ impl ScriptRuntime {
         &mut self,
         width: u32,
         height: u32,
-    ) -> DispatchResult<(Vec<CanvasTile>, Vec<ActorAction>)> {
+    ) -> DispatchResult<(CanvasFrame, Vec<ActorAction>)> {
         let Some(player) = self.player_actor else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((CanvasFrame::default(), Vec::new()));
         };
         let canvas_class = self
             .packages
@@ -115,6 +142,7 @@ impl ScriptRuntime {
         self.canvas_output = CanvasOutput {
             frame: [width as f32, height as f32],
             tiles: Vec::new(),
+            actors: Vec::new(),
         };
         let canvas = Value::Object(self.object_handle(host_canvas_id())?);
         let mut actions = Vec::new();
@@ -155,7 +183,86 @@ impl ScriptRuntime {
             std::slice::from_ref(&canvas),
         )?);
         self.render_script_console(&canvas, width, height, &mut actions)?;
-        Ok((std::mem::take(&mut self.canvas_output.tiles), actions))
+        Ok((
+            CanvasFrame {
+                tiles: std::mem::take(&mut self.canvas_output.tiles),
+                actors: std::mem::take(&mut self.canvas_output.actors),
+            },
+            actions,
+        ))
+    }
+
+    /// `UCanvas::execDrawActor` (HP2 `Engine.dll` `0x10391c00`) for a call
+    /// made by `current_actor`. The native switches the viewport to wireframe
+    /// for `WireFrame`, clears `A.bHidden`, clears the depth buffer for
+    /// `ClearZ`, has the scene renderer draw `A`, then sets `A.bHidden` and
+    /// restores the render mode. It reads no Canvas state and leaves `A`
+    /// hidden whatever it was before.
+    pub(super) fn canvas_draw_actor(
+        &mut self,
+        current_actor: usize,
+        current_class: &ResolvedObject,
+        arguments: &[Value],
+        current_instance: &mut InstanceState,
+        actions: &mut Vec<ActorAction>,
+    ) -> DispatchResult<()> {
+        // The native dereferences `A` without a check; script passes a
+        // live actor.
+        let Some(Value::Object(handle)) = arguments.first() else {
+            return Ok(());
+        };
+        if *handle <= 0 {
+            return Ok(());
+        }
+        let actor = self.actor_for_handle(*handle)?;
+        let wireframe = matches!(arguments.get(1), Some(Value::Bool(true)));
+        let clear_z = matches!(arguments.get(2), Some(Value::Bool(true)));
+        self.canvas_output.actors.push(CanvasActorDraw {
+            actor,
+            after_tiles: self.canvas_output.tiles.len(),
+            clear_z,
+            wireframe,
+        });
+        let hidden_error = |message| DispatchError::UnresolvedObject { message };
+        let was_hidden = if actor == current_actor {
+            let hidden = self
+                .actor_bool(current_class, current_instance, "bHidden")
+                .map_err(hidden_error)?;
+            self.set_actor_value(
+                current_class,
+                current_instance,
+                "bHidden",
+                Value::Bool(true),
+            )
+            .map_err(hidden_error)?;
+            hidden
+        } else {
+            let class = self
+                .actor_classes
+                .get(&actor)
+                .cloned()
+                .ok_or(DispatchError::UnregisteredActor { actor })?;
+            let class = self.resolved_object(&class)?;
+            let mut instance = self
+                .instances
+                .remove(&actor)
+                .ok_or(DispatchError::ActiveActorContext { actor })?;
+            let result = self
+                .actor_bool(&class, &instance, "bHidden")
+                .and_then(|hidden| {
+                    self.set_actor_value(&class, &mut instance, "bHidden", Value::Bool(true))
+                        .map(|()| hidden)
+                });
+            self.instances.insert(actor, instance);
+            result.map_err(hidden_error)?
+        };
+        if !was_hidden {
+            actions.push(ActorAction::SetHidden {
+                actor,
+                hidden: true,
+            });
+        }
+        Ok(())
     }
 
     /// Runs a Canvas native and returns its value and its `out` arguments by
@@ -191,7 +298,7 @@ impl ScriptRuntime {
             _ => {
                 return Err(DispatchError::UnresolvedObject {
                     message: format!(
-                        "Canvas native {index} (DrawActor, DrawClippedActor or DrawPortal) is not implemented"
+                        "Canvas native {index} (DrawClippedActor or DrawPortal) is not implemented"
                     ),
                 });
             }
@@ -628,6 +735,7 @@ impl ScriptRuntime {
 pub(super) struct CanvasOutput {
     frame: [f32; 2],
     tiles: Vec<CanvasTile>,
+    pub(super) actors: Vec<CanvasActorDraw>,
 }
 
 impl CanvasOutput {
@@ -1020,6 +1128,7 @@ mod tests {
         CanvasOutput {
             frame: [640.0, 480.0],
             tiles: Vec::new(),
+            actors: Vec::new(),
         }
     }
 

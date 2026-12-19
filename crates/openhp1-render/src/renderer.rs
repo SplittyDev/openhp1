@@ -17,6 +17,7 @@ mod classic;
 mod corona;
 mod lighting;
 mod modern;
+mod overlay;
 mod pipeline;
 mod submission;
 mod target;
@@ -28,6 +29,7 @@ use classic::ClassicDisplay;
 use corona::CoronaRenderer;
 use lighting::ModernLighting;
 use modern::{HDR_FORMAT, ModernRenderer};
+pub use overlay::OverlayActor;
 #[cfg(test)]
 use pipeline::{blend_state, color_write_mask, depth_write_enabled, fragment_entry};
 use pipeline::{
@@ -285,6 +287,7 @@ pub struct Renderer {
     stats: RenderStats,
     settings: RendererSettings,
     flash: FlashPass,
+    overlay: overlay::OverlayTargets,
 }
 
 impl FlashPass {
@@ -1237,6 +1240,7 @@ impl Renderer {
             stats,
             settings,
             flash,
+            overlay: overlay::OverlayTargets::default(),
         }
     }
 
@@ -2189,12 +2193,39 @@ impl Renderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_scene<'pass>(
         &'pass self,
         pass: &mut wgpu::RenderPass<'pass>,
         camera_bind_group: &'pass wgpu::BindGroup,
         submission_index_buffer: &'pass wgpu::Buffer,
         plan: &SubmissionPlan,
+        backdrop_target: Option<&'pass SampledTarget>,
+        nested_warp_portal: Option<(&'pass WarpPortal, &'pass SampledTarget)>,
+        nested_mirror: Option<&'pass Mirror>,
+        scene_pass: ScenePass,
+    ) -> usize {
+        self.draw_commands(
+            pass,
+            camera_bind_group,
+            submission_index_buffer,
+            &self.dynamic_vertex_buffer,
+            &plan.commands,
+            backdrop_target,
+            nested_warp_portal,
+            nested_mirror,
+            scene_pass,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_commands<'pass>(
+        &'pass self,
+        pass: &mut wgpu::RenderPass<'pass>,
+        camera_bind_group: &'pass wgpu::BindGroup,
+        submission_index_buffer: &'pass wgpu::Buffer,
+        dynamic_vertex_buffer: &'pass wgpu::Buffer,
+        commands: &[SubmissionCommand],
         backdrop_target: Option<&'pass SampledTarget>,
         nested_warp_portal: Option<(&'pass WarpPortal, &'pass SampledTarget)>,
         nested_mirror: Option<&'pass Mirror>,
@@ -2213,12 +2244,12 @@ impl Renderer {
         if let Some(lighting) = &self.lighting {
             pass.set_bind_group(2, &lighting.bind_group, &[]);
         }
-        if !plan.commands.is_empty() {
+        if !commands.is_empty() {
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            pass.set_vertex_buffer(1, self.dynamic_vertex_buffer.slice(..));
+            pass.set_vertex_buffer(1, dynamic_vertex_buffer.slice(..));
             pass.set_index_buffer(submission_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         }
-        for command in &plan.commands {
+        for command in commands {
             match command {
                 SubmissionCommand::Geometry { batch, .. } => {
                     pass.set_pipeline(&pipelines[batch.pipeline]);

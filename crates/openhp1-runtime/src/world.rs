@@ -42,7 +42,7 @@ pub use actor::{
     BossHealthUiState, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,
     PlayerLumos, PlayerTravelState, PlayerUiState,
 };
-pub use canvas::CanvasTile;
+pub use canvas::{CanvasActorDraw, CanvasFrame, CanvasTile};
 pub use error::{DispatchError, DispatchResult};
 pub use host_console::ScriptConsole;
 pub use script_object::PersistentObjects;

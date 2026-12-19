@@ -60,6 +60,7 @@ pub(super) struct ModernRenderer {
     horizontal_bind_group: wgpu::BindGroup,
     vertical_bind_group: wgpu::BindGroup,
     composite_pipeline: wgpu::RenderPipeline,
+    overlay_composite_pipeline: wgpu::RenderPipeline,
     extract_pipeline: wgpu::RenderPipeline,
     horizontal_pipeline: wgpu::RenderPipeline,
     vertical_pipeline: wgpu::RenderPipeline,
@@ -197,6 +198,14 @@ impl ModernRenderer {
             "fragment_composite",
             output_format,
         );
+        let overlay_composite_pipeline = pipeline(
+            device,
+            &composite_pipeline_layout,
+            &composite_shader,
+            "OpenHP1 modern overlay composite pipeline",
+            "fragment_overlay_composite",
+            output_format,
+        );
         let extract_pipeline = pipeline(
             device,
             &bloom_pipeline_layout,
@@ -242,6 +251,7 @@ impl ModernRenderer {
             horizontal_bind_group,
             vertical_bind_group,
             composite_pipeline,
+            overlay_composite_pipeline,
             extract_pipeline,
             horizontal_pipeline,
             vertical_pipeline,
@@ -336,6 +346,33 @@ impl ModernRenderer {
         if let Some(volumetrics) = &mut self.volumetrics {
             volumetrics.prepare_frame(queue, camera, viewport_size, elapsed_time);
         }
+    }
+
+    /// Tone maps a `Canvas.DrawActor` layer with this frame's display
+    /// settings, without the scene-wide bloom, ambient occlusion,
+    /// volumetrics and antialiasing.
+    pub(super) fn resolve_overlay(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        scene_view: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+    ) {
+        let bind_group = composite_bind_group(
+            device,
+            &self.composite_layout,
+            scene_view,
+            scene_view,
+            &self.sampler,
+            &self.uniform,
+        );
+        draw_fullscreen(
+            encoder,
+            output,
+            &self.overlay_composite_pipeline,
+            &bind_group,
+            "OpenHP1 modern overlay composite pass",
+        );
     }
 
     pub(super) fn render(

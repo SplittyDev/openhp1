@@ -850,14 +850,18 @@ fn step(
             })
             .unwrap_or((1024, 768));
         match runtime.render_canvas(cw, ch) {
-            Ok((tiles, actions)) => {
+            Ok((canvas, actions)) => {
                 println!(
-                    "CANVAS f={frame} tiles={} actions={}",
-                    tiles.len(),
+                    "CANVAS f={frame} tiles={} actors={} actions={}",
+                    canvas.tiles.len(),
+                    canvas.actors.len(),
                     actions.len()
                 );
-                for tile in tiles.iter().take(40) {
+                for tile in canvas.tiles.iter().take(40) {
                     println!("TILE {tile:?}");
+                }
+                for actor in &canvas.actors {
+                    println!("CANVAS_ACTOR {actor:?}");
                 }
                 for action in &actions {
                     println!("CANVAS_ACTION {:.200}", format!("{action:?}"));

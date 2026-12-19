@@ -14,8 +14,8 @@ use glam::{Mat3, Quat, Vec3};
 use openhp1_audio::{AudioPlayer, SoundFlags};
 use openhp1_render::{Camera, DisplaySettings, RenderStats, Renderer, RendererSettings};
 use openhp1_runtime::{
-    ActorAction, ConsoleCommandAction, ConsoleCommandHost, ConsoleCommands, PersistentObjects,
-    PlayerInput, PlayerTravelState, PlayerView, ScriptRuntime, Value,
+    ActorAction, CanvasFrame, ConsoleCommandAction, ConsoleCommandHost, ConsoleCommands,
+    PersistentObjects, PlayerInput, PlayerTravelState, PlayerView, ScriptRuntime, Value,
 };
 use openhp1_scene::{
     LoadedScene, Rotator, apply_runtime_actions_with, initialize_runtime_with_console,
@@ -1492,30 +1492,46 @@ impl Graphics {
         );
         let render_size = self.presentation.size();
         let canvas_size = self.graphics_settings.hud_scale.canvas_size(render_size);
-        let canvas_tiles = if self.game_ui.draws_script_canvas() {
+        let canvas = if self.game_ui.draws_script_canvas() {
             let [width, height] = canvas_size;
             match self.runtime.render_canvas(width, height) {
-                Ok((tiles, actions)) => {
+                Ok((canvas, actions)) => {
                     self.apply_actions(actions);
-                    tiles
+                    canvas
                 }
                 Err(error) => {
                     self.last_error = Some(format!("Canvas overlay failed: {error}"));
-                    Vec::new()
+                    CanvasFrame::default()
                 }
             }
         } else {
-            Vec::new()
+            CanvasFrame::default()
         };
+        let canvas_layers = self.canvas.layers(&canvas.actors);
+        self.renderer
+            .prepare_overlay_layers(&self.device, render_size, canvas_layers.len());
+        let layer_textures = self.canvas.layer_textures(
+            &mut self.egui_renderer,
+            &self.device,
+            &self.renderer,
+            canvas_layers.len(),
+        );
+        let painted_layers = canvas_layers
+            .iter()
+            .map(|layer| layer.after_tiles)
+            .zip(layer_textures)
+            .collect::<Vec<_>>();
         let egui_output = egui_context.run_ui(egui_input, |ui| {
             self.canvas.paint(
                 ui.ctx(),
                 &mut self.scene,
-                &canvas_tiles,
+                &canvas.tiles,
+                &painted_layers,
                 egui::vec2(
                     render_size[0] as f32 / canvas_size[0] as f32,
                     render_size[1] as f32 / canvas_size[1] as f32,
                 ),
+                egui::vec2(render_size[0] as f32, render_size[1] as f32),
             );
             if let Some(error) = self.canvas.errors.pop() {
                 self.last_error = Some(error);
@@ -1560,6 +1576,34 @@ impl Graphics {
             self.display_settings,
             self.graphics_settings.visible_flash(self.screen_flash),
         );
+        if !canvas_layers.is_empty() {
+            let overlay_actors = canvas_layers
+                .iter()
+                .map(|layer| {
+                    layer
+                        .draws
+                        .iter()
+                        .filter_map(|draw| {
+                            let (vertices, positions) =
+                                self.scene.actor_render_positions(draw.actor)?;
+                            Some(openhp1_render::OverlayActor {
+                                actor_index: draw.actor,
+                                vertices,
+                                positions,
+                                clear_z: draw.clear_z,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            self.render_stats.draw_calls += self.renderer.render_overlays(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                render_size,
+                &overlay_actors,
+            );
+        }
         let screenshots = match prepare_screenshots(
             &self.device,
             &mut encoder,

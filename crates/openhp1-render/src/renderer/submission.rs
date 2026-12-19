@@ -319,36 +319,65 @@ impl SubmissionGeometry {
             {
                 continue;
             }
-            let start_triangle = actor.indices.start / 3;
-            let triangles = self
-                .indices
-                .get(actor.indices.clone())
-                .unwrap_or_default()
-                .chunks_exact(3);
-            for (offset, triangle) in triangles.enumerate() {
-                let Some(&surface) = self.triangle_surfaces.get(start_triangle + offset) else {
+            self.push_actor(actor, plan, bindings);
+        }
+    }
+
+    /// Appends one actor's triangles to `plan` the way the actor passes do,
+    /// for `Canvas.DrawActor`: its ordinary submissions, then its deferred
+    /// translucent ones. Returns the range of commands it added.
+    pub(super) fn plan_single_actor(
+        &self,
+        actor_index: usize,
+        plan: &mut SubmissionPlan,
+        bindings: &[MaterialBinding],
+    ) -> Range<usize> {
+        let start = plan.commands.len();
+        for translucent_pass in [false, true] {
+            for actor in self.actor_submissions.iter().filter(|actor| {
+                actor.actor_index == actor_index && actor.translucent_pass == translucent_pass
+            }) {
+                self.push_actor(actor, plan, bindings);
+            }
+        }
+        start..plan.commands.len()
+    }
+
+    fn push_actor(
+        &self,
+        actor: &ActorSubmission,
+        plan: &mut SubmissionPlan,
+        bindings: &[MaterialBinding],
+    ) {
+        let start_triangle = actor.indices.start / 3;
+        let triangles = self
+            .indices
+            .get(actor.indices.clone())
+            .unwrap_or_default()
+            .chunks_exact(3);
+        for (offset, triangle) in triangles.enumerate() {
+            let Some(&surface) = self.triangle_surfaces.get(start_triangle + offset) else {
+                continue;
+            };
+            if let Some(material) = self
+                .materials
+                .get(surface)
+                .filter(|material| material.mode != SurfaceMode::Hidden)
+            {
+                if material.mirror {
+                    plan.push_special(surface, triangle, SpecialKind::Mirror, &self.materials);
                     continue;
-                };
-                if let Some(material) = self
-                    .materials
-                    .get(surface)
-                    .filter(|material| material.mode != SurfaceMode::Hidden)
-                {
-                    if material.mirror {
-                        plan.push_special(surface, triangle, SpecialKind::Mirror, &self.materials);
-                        continue;
-                    }
-                    plan.push_geometry(
-                        surface,
-                        triangle,
-                        GeometrySource::Actor {
-                            actor_index: actor.actor_index,
-                        },
-                        &self.materials,
-                        &self.surface_bindings,
-                        bindings,
-                    );
                 }
+                plan.push_geometry(
+                    surface,
+                    triangle,
+                    GeometrySource::Actor {
+                        actor_index: actor.actor_index,
+                    },
+                    &self.materials,
+                    &self.surface_bindings,
+                    bindings,
+                );
             }
         }
     }
@@ -737,6 +766,51 @@ mod tests {
                 SubmissionCommand::Mirror { surface: 2, .. }
             ]
         ));
+    }
+
+    #[test]
+    fn single_actor_plan_holds_only_that_actor_ordinary_then_translucent() {
+        let geometry = geometry(
+            scene(
+                0..12,
+                vec![0, 0, 0, 0],
+                Vec::new(),
+                Vec::new(),
+                vec![
+                    ActorSubmission {
+                        actor_index: 7,
+                        indices: 0..3,
+                        translucent_pass: true,
+                    },
+                    ActorSubmission {
+                        actor_index: 8,
+                        indices: 3..6,
+                        translucent_pass: false,
+                    },
+                    ActorSubmission {
+                        actor_index: 7,
+                        indices: 6..9,
+                        translucent_pass: false,
+                    },
+                    ActorSubmission {
+                        actor_index: 7,
+                        indices: 9..12,
+                        translucent_pass: true,
+                    },
+                ],
+                vec![SurfaceMaterial::default()],
+            ),
+            vec![0],
+        );
+        let mut plan = SubmissionPlan {
+            indices: Vec::new(),
+            commands: Vec::new(),
+        };
+
+        let commands = geometry.plan_single_actor(7, &mut plan, &[binding(0)]);
+
+        assert_eq!(commands, 0..plan.commands.len());
+        assert_eq!(plan.indices, [6, 7, 8, 0, 1, 2, 9, 10, 11]);
     }
 
     #[test]

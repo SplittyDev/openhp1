@@ -184,6 +184,28 @@ on world BSP geometry.
     that fits the independently resizable window. Exact integer enlargement
     uses nearest sampling; other sizes use linear sampling and black
     letterbox/pillarbox bars.
+13. Actors that `Canvas.DrawActor` draws (see the Canvas section of
+    `docs/runtime.md`) are drawn after the frame, in layers, and composited
+    among the Canvas tiles. The shell paints those tiles with egui after the
+    renderer has finished. So each run of `DrawActor` calls with no tile
+    between them renders into one full-frame layer (`Renderer::render_overlays`).
+    The shell paints that layer at its place in the tile order.
+    - A layer clears to transparent black. Each actor draws in its own pass
+      against the frame's depth buffer, which it clears first for `ClearZ`
+      and loads otherwise, as retail's single Z buffer does.
+    - It uses the frame's camera, lighting, scene pipelines and the actor's
+      ordinary-then-translucent submissions.
+    - A second dynamic vertex buffer holds the drawn actors' real positions,
+      because a hidden actor's copy in the scene buffer is collapsed
+      (`LoadedScene::actor_render_positions` returns the saved positions).
+    - The layer is resolved like the scene: Classic gamma, or Modern tone
+      mapping and contrast without the whole-screen bloom, ambient
+      occlusion, volumetrics and antialiasing. The scene's alpha is kept as
+      coverage, and egui blends the layer as premultiplied color.
+    - Opaque and masked surfaces composite exactly. A translucent or
+      modulated actor surface is blended against transparent black rather
+      than the frame, so it composites only approximately.
+    - Wireframe draws are reported and skipped.
 
 Actor `Fatness` pushes every mesh vertex `Fatness / 16 - 8` world units along
 its normalized vertex normal, so the default 128 changes nothing. Retail
