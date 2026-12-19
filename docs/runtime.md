@@ -835,6 +835,22 @@ subsequent move into the wall stops immediately.
 The model leaf-hull clip preserves the original asymmetric 0.1-unit serialized
 bound tolerance: minimum X/Y/Z move outward, maximum X/Y move inward, and
 maximum Z moves outward.
+The actors a moving sweep tests come from the level collision hash, not from a
+bounds overlap test. `FCollisionHash::GetActorExtent` (HP1 `0x10303e22`, HP2
+`0x1036b4e0`) files each actor under the cells covered by its primitive's
+`GetCollisionBoundingBox(Actor, 1)`, which for a brush is the model box above.
+`ActorLineCheck` (HP1 `0x10365cc0`, HP2 `0x1036c8c0`) visits every actor filed
+in a cell that the trace box touches and calls that actor's primitive
+`LineCheck`. A cell index is `(Value + 32768) / 256`, stored as a float and
+converted by `fistp` with round-to-nearest-even. Core's only `_controlfp` call
+changes precision, not rounding. The index is clamped to `0..0x3fff` with signed
+compares, so an unconvertible value lands in cell 0. The distinction matters
+for brushes whose leaf hulls are wider than their model box. Adv7SlythComRoom's
+`OpenGates` movers are 2-unit slabs whose large faces are `NF_NotCsg` BSP
+nodes. Behind their four edge planes the BSP is therefore solid out to the
+32768-unit world box. Retail tests that slab only for traces in the gate's own
+hash cells. Choosing candidates by hull bounds made the slab an invisible wall
+across the common room.
 While keyframe interpolation is active, the original `physMovingBrush` also
 integrates the mover's velocity along `ZoneGravity` and moves it by that velocity
 plus half the gravity acceleration for the tick. Any actual gravity displacement

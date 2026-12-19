@@ -176,6 +176,75 @@ pub(super) fn collision_actor_sweep_box(actor: &CollisionActor) -> (Vec3, Vec3) 
     }
 }
 
+/// The minimum and maximum corners the level collision hash files an actor
+/// under.
+///
+/// `FCollisionHash::GetActorExtent` (HP1 `0x10303e22`, HP2 `0x1036b4e0`)
+/// asks the actor's primitive for `GetCollisionBoundingBox(Actor, 1)`. For a
+/// brush that is `UBoxPrim::GetCollisionBoundingBox`, the model's serialized
+/// `BoundingBox` placed by the owner, not the bounds of its collision hulls:
+/// a hull behind non-CSG nodes can be cut only by the 32768-unit world box.
+/// Other actors keep their exact collision bounds; their primitive check
+/// cannot hit outside them, so hash cells add no hits for them.
+pub(super) fn collision_actor_hash_box(actor: &CollisionActor) -> Option<(Vec3, Vec3)> {
+    match &actor.brush {
+        Some(brush) => {
+            let (center, extents) = brush.collision_bounding_box(
+                actor.location,
+                actor.rotation,
+                actor.pre_pivot,
+                actor.main_scale,
+            );
+            Some((center - extents, center + extents))
+        }
+        None => collision_actor_world_bounds(actor)
+            .map(|(center, extents)| (center - extents, center + extents)),
+    }
+}
+
+/// `FCollisionHash`'s cell index for one coordinate.
+///
+/// `GetActorExtent` and `ActorLineCheck` (HP1 `0x10365cc0`, HP2
+/// `0x1036c8c0`) store `(Value + 32768) * (1/256)` as a float and convert it
+/// with `fistp` under the default round-to-nearest-even mode (Core's only
+/// `_controlfp` call masks precision, `0x30000`). The result is clamped to
+/// `0..0x3fff` with signed compares, so an out-of-range conversion, which
+/// yields `0x80000000`, lands in cell 0.
+pub(super) fn collision_hash_cell(value: f32) -> i32 {
+    const HALF_WORLD: f32 = 32768.0;
+    const SCALE: f32 = 1.0 / 256.0;
+    const LAST: i32 = 0x3fff;
+    let converted = crate::world::scripted_texture::fistp((value + HALF_WORLD) * SCALE);
+    converted.clamp(0, LAST)
+}
+
+/// Whether `ActorLineCheck` visits an actor filed under `hash_box` for a
+/// trace whose box spans `minimum..maximum`: the two boxes share a hash cell
+/// on every axis.
+pub(super) fn collision_hash_boxes_share_cell(
+    (hash_minimum, hash_maximum): (Vec3, Vec3),
+    minimum: Vec3,
+    maximum: Vec3,
+) -> bool {
+    (0..3).all(|axis| {
+        collision_hash_cell(hash_minimum[axis]) <= collision_hash_cell(maximum[axis])
+            && collision_hash_cell(hash_maximum[axis]) >= collision_hash_cell(minimum[axis])
+    })
+}
+
+/// The bounds the min-x candidate index sorts by: an actor's collision
+/// bounds joined with its hash box, so every query filtering by either one
+/// finds it.
+pub(super) fn collision_actor_index_bounds(actor: &CollisionActor) -> Option<(Vec3, Vec3)> {
+    let (center, extents) = collision_actor_world_bounds(actor)?;
+    let Some((hash_minimum, hash_maximum)) = collision_actor_hash_box(actor) else {
+        return Some((center, extents));
+    };
+    let minimum = (center - extents).min(hash_minimum);
+    let maximum = (center + extents).max(hash_maximum);
+    Some(((minimum + maximum) * 0.5, (maximum - minimum) * 0.5))
+}
+
 pub(super) fn collision_actor_world_bounds(actor: &CollisionActor) -> Option<(Vec3, Vec3)> {
     match &actor.brush {
         Some(brush) => brush.transformed_bounds(
@@ -713,5 +782,109 @@ mod tests {
         let hit = sweep_collision_actors(&mover, &above, Vec3::new(0.0, 0.0, 20.0))
             .expect("a pawn over the brush stops it");
         assert_eq!(hit.normal, Vec3::NEG_Z);
+    }
+
+    #[test]
+    fn hash_cells_round_to_nearest_even_and_clamp_signed() {
+        assert_eq!(collision_hash_cell(0.0), 128);
+        assert_eq!(collision_hash_cell(127.9), 128);
+        // 128 maps to 128.5 exactly, and 384 to 129.5: ties go to even.
+        assert_eq!(collision_hash_cell(128.0), 128);
+        assert_eq!(collision_hash_cell(384.0), 130);
+        assert_eq!(collision_hash_cell(-32768.0), 0);
+        assert_eq!(collision_hash_cell(-40_000.0), 0);
+        assert_eq!(collision_hash_cell(5_000_000.0), 0x3fff);
+        // fistp stores 0x80000000 for values it cannot convert.
+        assert_eq!(collision_hash_cell(1.0e12), 0);
+        assert_eq!(collision_hash_cell(f32::NAN), 0);
+    }
+
+    /// A brush whose only collision hull is cut by its own plane and the
+    /// 32768-unit world box, as behind a shipped gate's non-CSG faces, while
+    /// its serialized bounding box is the 20-unit cube it was built from.
+    fn open_hull_brush() -> Arc<BspCollision> {
+        use openhp1_map::{BspNode, Model, PrimitiveBounds};
+        let model = Model {
+            bounds: PrimitiveBounds {
+                minimum: Vec3::splat(-10.0),
+                maximum: Vec3::splat(10.0),
+                valid: true,
+                sphere: [0.0; 4],
+            },
+            vectors: Vec::new(),
+            points: Vec::new(),
+            nodes: vec![BspNode {
+                plane: [0.0, -1.0, 0.0, 10.0],
+                zone_mask: 0,
+                flags: 0,
+                vertex_pool: 0,
+                surface: -1,
+                back: -1,
+                front: -1,
+                coplanar: -1,
+                collision_bound: 0,
+                render_bound: -1,
+                zones: [0; 2],
+                vertex_count: 4,
+                leaves: [0; 2],
+            }],
+            surfaces: Vec::new(),
+            vertices: Vec::new(),
+            shared_side_count: 0,
+            zones: Vec::new(),
+            polys: openhp1_package::ObjectReference::None,
+            light_maps: Vec::new(),
+            light_bits: Vec::new(),
+            collision_bounds: Vec::new(),
+            leaf_hulls: [0, -1]
+                .into_iter()
+                .chain(
+                    [-10.0_f32, -10.0, -10.0, 32768.0, 10.0, 10.0]
+                        .map(|value| value.to_bits() as i32),
+                )
+                .collect(),
+            leaves: Vec::new(),
+            lights: Vec::new(),
+            root_outside: true,
+            linked: false,
+        };
+        Arc::new(BspCollision::from_model(&model).unwrap())
+    }
+
+    #[test]
+    fn line_checks_find_brushes_by_their_model_box_hash_cells() {
+        let gate = CollisionActor {
+            brush_class: true,
+            brush: Some(open_hull_brush()),
+            ..collision_actor(1, Vec3::ZERO, true)
+        };
+        let pawn_at = |x| collision_actor(0, Vec3::new(x, -40.0, 0.0), true);
+        let delta = Vec3::new(0.0, 40.0, 0.0);
+        let trace_box = |pawn: &CollisionActor| {
+            let (center, extents) = collision_actor_sweep_box(pawn);
+            (
+                center.min(center + delta) - extents,
+                center.max(center + delta) + extents,
+            )
+        };
+        let hash_box = collision_actor_hash_box(&gate).unwrap();
+        assert_eq!(hash_box, (Vec3::splat(-10.0), Vec3::splat(10.0)));
+        // The index still sorts by bounds that reach the hull's far end.
+        let (center, extents) = collision_actor_index_bounds(&gate).unwrap();
+        assert!(center.x + extents.x >= 32768.0);
+
+        // The hull itself stops a pawn 420 units along it, but that pawn's
+        // trace shares no hash cell with the brush, so the hash never offers
+        // the brush to the line check.
+        let far = pawn_at(420.0);
+        assert!(sweep_collision_actors(&far, &gate, delta).is_some());
+        let (minimum, maximum) = trace_box(&far);
+        assert!(!collision_hash_boxes_share_cell(hash_box, minimum, maximum));
+
+        // In the brush's own cell the hull is tested, and blocks, as retail.
+        let near = pawn_at(100.0);
+        assert!(sweep_collision_actors(&near, &gate, delta).is_some());
+        let (minimum, maximum) = trace_box(&near);
+        assert!(collision_hash_boxes_share_cell(hash_box, minimum, maximum));
     }
 }

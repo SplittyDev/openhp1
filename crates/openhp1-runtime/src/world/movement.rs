@@ -14,6 +14,7 @@ mod properties;
 use collision::*;
 
 const ACTOR_TRACE_MARGIN: f32 = 1.0;
+const COLLISION_HASH_CELL_SIZE: f32 = 256.0;
 const MOVING_BRUSH_EXTENT_SHRINK: f32 = 0.51;
 const MOVE_TRACE_PADDING: f32 = 2.0;
 const MOVE_HIT_EPSILON: f32 = 0.0001;
@@ -81,18 +82,24 @@ struct CollisionActor {
 pub(super) struct CachedCollisionActor {
     actor: CollisionActor,
     fields: CollisionFields,
-    /// `collision_actor_world_bounds(&actor)`, refreshed by
-    /// `reindex_cached_collision_actor` after every change to `actor`.
+    /// `collision_actor_index_bounds(&actor)`, the center and half-size the
+    /// min-x index sorts by, refreshed by `reindex_cached_collision_actor`
+    /// after every change to `actor`.
     world_bounds: Option<(Vec3, Vec3)>,
+    /// `collision_actor_hash_box(&actor)`, the corners the level collision
+    /// hash files the actor under, refreshed with `world_bounds`.
+    hash_box: Option<(Vec3, Vec3)>,
 }
 
 impl CachedCollisionActor {
     fn new(actor: CollisionActor, fields: CollisionFields) -> Self {
-        let world_bounds = collision_actor_world_bounds(&actor);
+        let world_bounds = collision_actor_index_bounds(&actor);
+        let hash_box = collision_actor_hash_box(&actor);
         Self {
             actor,
             fields,
             world_bounds,
+            hash_box,
         }
     }
 }
@@ -2141,13 +2148,18 @@ impl ScriptRuntime {
             current_center.min(end) - current_extents - Vec3::splat(ACTOR_TRACE_MARGIN);
         let query_maximum =
             current_center.max(end) + current_extents + Vec3::splat(ACTOR_TRACE_MARGIN);
+        // `FCollisionHash::ActorLineCheck` visits every actor filed in a
+        // 256-unit hash cell the trace box touches, so a candidate may lie
+        // up to one cell beyond the box.
         let candidate_count = self.collision_actors_by_min_x.partition_point(|&actor| {
-            collision_actor_min_x(&self.collision_actors, actor) <= query_maximum.x
+            collision_actor_min_x(&self.collision_actors, actor)
+                <= query_maximum.x + COLLISION_HASH_CELL_SIZE
         });
         // An actor starting more than the widest indexed actor's width left
-        // of the query ends left of it too, so the x test below would reject
-        // it; start past those. The unit margin absorbs rounding.
-        let skip_below = query_minimum.x - self.collision_actor_max_width - 1.0;
+        // of the reach ends left of it too, so the cell test below would
+        // reject it; start past those. The unit margin absorbs rounding.
+        let skip_below =
+            query_minimum.x - COLLISION_HASH_CELL_SIZE - self.collision_actor_max_width - 1.0;
         let first = if skip_below.is_finite() {
             self.collision_actors_by_min_x[..candidate_count].partition_point(|&actor| {
                 collision_actor_min_x(&self.collision_actors, actor) < skip_below
@@ -2169,15 +2181,10 @@ impl ScriptRuntime {
             {
                 continue;
             }
-            let Some((other_location, other_extents)) = cached.world_bounds else {
+            let Some(hash_box) = cached.hash_box else {
                 continue;
             };
-            if other_location.x + other_extents.x < query_minimum.x
-                || other_location.y + other_extents.y < query_minimum.y
-                || other_location.y - other_extents.y > query_maximum.y
-                || other_location.z + other_extents.z < query_minimum.z
-                || other_location.z - other_extents.z > query_maximum.z
-            {
+            if !collision_hash_boxes_share_cell(hash_box, query_minimum, query_maximum) {
                 continue;
             }
             let other = other.clone();
@@ -2878,7 +2885,8 @@ impl ScriptRuntime {
 
     pub(super) fn reindex_cached_collision_actor(&mut self, actor: usize) {
         if let Some(Some(cached)) = self.collision_actors.get_mut(actor) {
-            cached.world_bounds = collision_actor_world_bounds(&cached.actor);
+            cached.world_bounds = collision_actor_index_bounds(&cached.actor);
+            cached.hash_box = collision_actor_hash_box(&cached.actor);
         }
         if let Some(index) = self
             .collision_actors_by_min_x

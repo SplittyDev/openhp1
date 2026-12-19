@@ -219,7 +219,7 @@ fn text_glyphs(
 
 /// x87 `fistp` under the default round-to-nearest-even mode; NaN and values
 /// outside `i32` give the integer indefinite `0x80000000`.
-fn fistp(value: f32) -> i32 {
+pub(in crate::world) fn fistp(value: f32) -> i32 {
     let rounded = value.round_ties_even();
     if rounded.is_finite() && rounded >= i32::MIN as f32 && rounded < 2_147_483_648.0 {
         rounded as i32
