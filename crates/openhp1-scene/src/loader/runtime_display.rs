@@ -570,13 +570,30 @@ impl LoadedScene {
     }
 
     pub(super) fn relight_actor_vertices_at(&mut self, actor_index: usize) -> Result<bool> {
+        let sprite = self
+            .sprites
+            .iter()
+            .any(|sprite| sprite.actor_index == actor_index);
+        let relight = self.prepare_actor_relight(actor_index, sprite)?;
+        let colors = self.shade_actor_relight(&relight)?;
+        Ok(self.apply_actor_relight(relight, colors))
+    }
+
+    /// Gathers `actor_index`'s lights for this frame. `sprite` says whether
+    /// the actor draws as a sprite. Gathering advances the actor's light
+    /// fades, so actors must be prepared in actor order.
+    pub(super) fn prepare_actor_relight(
+        &mut self,
+        actor_index: usize,
+        sprite: bool,
+    ) -> Result<ActorRelight> {
         let state = &self.actor_states[actor_index].actor;
         let Some(vertices) = self.actors[actor_index]
             .render
             .as_ref()
             .map(|render| render.vertices.clone())
         else {
-            return Ok(false);
+            return Ok(ActorRelight::Unchanged);
         };
         ensure!(
             vertices.start <= vertices.end
@@ -585,63 +602,102 @@ impl LoadedScene {
                 && vertices.end <= self.render.mesh.vertex_colors.len(),
             "actor render range is outside the scene mesh"
         );
-        if self
-            .sprites
-            .iter()
-            .any(|sprite| sprite.actor_index == actor_index)
-        {
-            let color = Vec3::splat(state.scale_glow.clamp(0.0, 1.0));
-            let target = &mut self.render.mesh.vertex_colors[vertices];
-            let changed = target.iter().any(|&existing| existing != color);
-            target.fill(color);
-            return Ok(changed);
+        if sprite {
+            return Ok(ActorRelight::Fill {
+                vertices,
+                color: Vec3::splat(state.scale_glow.clamp(0.0, 1.0)),
+            });
         }
         if state.draw_type == 8 {
-            return Ok(false);
+            return Ok(ActorRelight::Unchanged);
         }
 
         let Some(center) = self.actor_lighting_center(actor_index)? else {
-            return Ok(false);
+            return Ok(ActorRelight::Unchanged);
         };
         let lighting = self.gather_actor_lighting(actor_index);
-        let positions = self
-            .hidden_actor_positions
-            .get(&actor_index)
-            .map(Vec::as_slice)
-            .unwrap_or(&self.render.mesh.positions[vertices.clone()]);
         let actor_unlit = self.actor_states[actor_index].actor.unlit
             || self.actor_render.model.zone_at(center) == 0;
-        let mut changed = false;
+        Ok(ActorRelight::Shade {
+            actor_index,
+            vertices,
+            lighting,
+            actor_unlit,
+        })
+    }
+
+    /// Shades a prepared actor's vertices without changing the scene, so
+    /// actors can be shaded in parallel. Returns no colours for an actor
+    /// that is not shaded vertex by vertex.
+    pub(super) fn shade_actor_relight(&self, relight: &ActorRelight) -> Result<Vec<Vec3>> {
+        let ActorRelight::Shade {
+            actor_index,
+            vertices,
+            lighting,
+            actor_unlit,
+        } = relight
+        else {
+            return Ok(Vec::new());
+        };
+        let positions = self
+            .hidden_actor_positions
+            .get(actor_index)
+            .map(Vec::as_slice)
+            .unwrap_or(&self.render.mesh.positions[vertices.clone()]);
+        let mut colors = Vec::with_capacity(positions.len());
         for (offset, &position) in positions.iter().enumerate() {
             let destination = vertices.start + offset;
             let surface = self.render.mesh.vertex_surfaces[destination];
-            let unlit = actor_unlit
+            let unlit = *actor_unlit
                 || self
                     .render
                     .surface_materials
                     .get(surface)
                     .context("actor vertex refers to a missing material")?
                     .unlit;
-            let color = lighting.color(position, self.render.mesh.normals[destination], unlit);
-            if self.render.mesh.vertex_colors[destination] != color {
-                self.render.mesh.vertex_colors[destination] = color;
-                changed = true;
-            }
+            colors.push(lighting.color(position, self.render.mesh.normals[destination], unlit));
         }
-        if let Some(animation) = self
-            .animations
-            .iter_mut()
-            .find(|animation| animation.actor_index == actor_index)
-        {
-            animation.lighting = lighting;
-            animation.unlit = actor_unlit;
-        }
-        Ok(changed)
+        Ok(colors)
     }
 
-    /// The centre of an actor's posed vertices, where its lighting is
-    /// evaluated, or `None` when it has no lit vertices.
-    pub(super) fn actor_lighting_center(&self, actor_index: usize) -> Result<Option<Vec3>> {
+    /// Writes a shaded actor's colours and hands its lighting to its
+    /// animation. Returns whether any vertex colour changed.
+    pub(super) fn apply_actor_relight(&mut self, relight: ActorRelight, colors: Vec<Vec3>) -> bool {
+        match relight {
+            ActorRelight::Unchanged => false,
+            ActorRelight::Fill { vertices, color } => {
+                let target = &mut self.render.mesh.vertex_colors[vertices];
+                let changed = target.iter().any(|&existing| existing != color);
+                target.fill(color);
+                changed
+            }
+            ActorRelight::Shade {
+                actor_index,
+                vertices,
+                lighting,
+                actor_unlit,
+            } => {
+                let target = &mut self.render.mesh.vertex_colors
+                    [vertices.start..vertices.start + colors.len()];
+                let changed = target != colors.as_slice();
+                target.copy_from_slice(&colors);
+                if let Some(animation) = self
+                    .animations
+                    .iter_mut()
+                    .find(|animation| animation.actor_index == actor_index)
+                {
+                    animation.lighting = lighting;
+                    animation.unlit = actor_unlit;
+                }
+                changed
+            }
+        }
+    }
+
+    /// The centre of a lit mesh actor's posed vertices, where its lighting
+    /// is evaluated, or `None` when it has no vertices. The caller has
+    /// already excluded sprites and `DT_None` actors.
+    fn actor_lighting_center(&self, actor_index: usize) -> Result<Option<Vec3>> {
         let Some(vertices) = self.actors[actor_index]
             .render
             .as_ref()
@@ -649,14 +705,6 @@ impl LoadedScene {
         else {
             return Ok(None);
         };
-        if self.actor_states[actor_index].actor.draw_type == 8
-            || self
-                .sprites
-                .iter()
-                .any(|sprite| sprite.actor_index == actor_index)
-        {
-            return Ok(None);
-        }
         ensure!(
             vertices.start <= vertices.end && vertices.end <= self.render.mesh.positions.len(),
             "actor render range is outside the scene mesh"

@@ -6,8 +6,25 @@
 //! viewpoint. The scene therefore relights every lit actor once a frame.
 
 use openhp1_map::{ActorLightingFrame, DynamicActorLight, LightAnimation};
+use rayon::prelude::*;
 
 use super::*;
+
+/// One actor's relighting for a frame, gathered before its vertices are
+/// shaded.
+pub(super) enum ActorRelight {
+    /// The actor has no lit vertices.
+    Unchanged,
+    /// A sprite, whose vertices all take its `ScaleGlow`.
+    Fill { vertices: Range<usize>, color: Vec3 },
+    /// A lit mesh, shaded vertex by vertex with its gathered lights.
+    Shade {
+        actor_index: usize,
+        vertices: Range<usize>,
+        lighting: ActorVertexLighting,
+        actor_unlit: bool,
+    },
+}
 
 /// The viewpoint and clock actor lighting is gathered for.
 #[derive(Clone, Copy, Debug)]
@@ -74,9 +91,24 @@ impl LoadedScene {
             view.real_time + delta_seconds,
             ActorLightingFrame::fade_step(delta_seconds),
         );
+        // Gathering advances light fades and caches, so it runs in actor
+        // order; shading reads only the scene and each actor's own lighting.
+        let mut sprites = vec![false; self.actors.len()];
+        for sprite in &self.sprites {
+            if let Some(entry) = sprites.get_mut(sprite.actor_index) {
+                *entry = true;
+            }
+        }
+        let relights = (0..self.actors.len())
+            .map(|actor_index| self.prepare_actor_relight(actor_index, sprites[actor_index]))
+            .collect::<Result<Vec<_>>>()?;
+        let colors = relights
+            .par_iter()
+            .map(|relight| self.shade_actor_relight(relight))
+            .collect::<Result<Vec<_>>>()?;
         let mut changed = false;
-        for actor_index in 0..self.actors.len() {
-            changed |= self.relight_actor_vertices_at(actor_index)?;
+        for (relight, colors) in relights.into_iter().zip(colors) {
+            changed |= self.apply_actor_relight(relight, colors);
         }
         Ok(changed)
     }

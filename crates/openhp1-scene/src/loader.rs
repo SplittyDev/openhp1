@@ -35,7 +35,7 @@ use crate::{
 };
 
 mod actor_lighting;
-use actor_lighting::ActorLightingView;
+use actor_lighting::{ActorLightingView, ActorRelight};
 mod corona_movers;
 mod dynamic_light;
 mod geometry_reuse;
