@@ -877,6 +877,16 @@ by the whole rotation change. `physMovingBrush` advances `PhysAlpha` by
 `Hit.Time`, which starts at 1.0, ends below 1.0. So a trapdoor whose slide is
 jammed still swings open. Adv7SlythComRoom's `TrapDoorFromSlim` (`Mover22`)
 rolls 180° while it slides 16 units toward the `Ectoplasma` that blocks it.
+Open gaps in this path:
+
+- When `Hit.Time` ends below 1.0, `physMovingBrush` also stores two 12-byte
+  vectors at Mover `+0x510` and `+0x51c` (`0x10413f15..0x10413f48`). They are
+  `HitPosition` and `HitNormal` (`Mover` fields `+0x208`/`+0x214` after
+  `Actor`'s 0x284 and `Brush`'s 0x5c bytes). The runtime writes neither, and
+  `GridMover.Tick` reads `HitNormal`.
+- The runtime forces a full step for a zero-length move even when
+  encroachment refuses the turn. Retail advances `PhysAlpha` only when
+  `MoveActor` succeeds.
 The outer `AActor::performPhysics` moving-brush branch then derives `Velocity`
 from the frame's realized displacement. A completed idle mover consequently
 has zero velocity on its following tick. Harry's `DoJump` adds the base's
