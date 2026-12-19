@@ -223,25 +223,12 @@ impl FireAnimation {
     }
 
     pub fn tick_with_rng(&mut self, delta_time: f32, rng: &mut FireRng) -> bool {
-        if !delta_time.is_finite() || delta_time == 0.0 {
-            return false;
-        }
-        if self.max_frame_rate == 0.0 {
-            return self.step(rng);
-        }
-        self.accumulator += delta_time;
-        let maximum = frame_rate(self.max_frame_rate);
-        if self.accumulator < 1.0 / maximum {
-            return false;
-        }
-        let minimum_period = 1.0 / frame_rate(self.min_frame_rate);
-        if self.accumulator < minimum_period {
-            self.accumulator = 0.0;
-        } else {
-            self.accumulator -= minimum_period;
-            self.accumulator = self.accumulator.min(minimum_period);
-        }
-        self.step(rng)
+        texture_tick_due(
+            &mut self.accumulator,
+            delta_time,
+            self.min_frame_rate,
+            self.max_frame_rate,
+        ) && self.step(rng)
     }
 
     pub fn indices(&self) -> &[u8] {
@@ -835,6 +822,36 @@ fn filter_fire(pixels: &mut [u8], width: usize, height: usize, table: &[u8; 1024
             pixels[x + y * width] = table[sum];
         }
     }
+}
+
+/// Whether `UTexture::Tick` (HP2 `Engine.dll` `0x10430120`) runs the
+/// texture's `ConstantTimeTick` this tick. It ticks every time without a
+/// `MaxFrameRate`; otherwise once the accumulated time reaches
+/// `1 / MaxFrameRate`, keeping at most one `1 / MinFrameRate` period.
+pub(crate) fn texture_tick_due(
+    accumulator: &mut f32,
+    delta_time: f32,
+    min_frame_rate: f32,
+    max_frame_rate: f32,
+) -> bool {
+    if !delta_time.is_finite() || delta_time == 0.0 {
+        return false;
+    }
+    if max_frame_rate == 0.0 {
+        return true;
+    }
+    *accumulator += delta_time;
+    if *accumulator < 1.0 / frame_rate(max_frame_rate) {
+        return false;
+    }
+    let minimum_period = 1.0 / frame_rate(min_frame_rate);
+    if *accumulator < minimum_period {
+        *accumulator = 0.0;
+    } else {
+        *accumulator -= minimum_period;
+        *accumulator = accumulator.min(minimum_period);
+    }
+    true
 }
 
 fn frame_rate(rate: f32) -> f32 {

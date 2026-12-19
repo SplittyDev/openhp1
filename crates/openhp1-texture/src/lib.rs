@@ -7,6 +7,7 @@ mod font;
 mod palette;
 mod scripted;
 mod texture;
+mod wave;
 
 pub use error::{Error, Result};
 pub use fire::{FireAnimation, FireRng, FireSpark, FireTexture};
@@ -17,6 +18,7 @@ pub use texture::{
     IceAnimation, IcePanningStyle, IceTexture, IceTimeMethod, MipLevel, Texture,
     TextureRenderFlags, WaterAnimation, WaterDrop, WetTexture, texture_poly_flags,
 };
+pub use wave::{WaveAnimation, WaveTexture};
 
 /// Identifies authored window texture paths without deciding whether they may
 /// emit light in a particular renderer.

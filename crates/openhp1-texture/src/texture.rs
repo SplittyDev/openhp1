@@ -3,7 +3,8 @@ use std::sync::Arc;
 use openhp1_package::{ObjectReader, ObjectReference, Package, PropertyKind};
 
 use crate::{
-    Error, FireRng, FireSpark, FireTexture, Palette, Result, ScriptedTexture, decode::nonnegative,
+    Error, FireRng, FireSpark, FireTexture, Palette, Result, ScriptedTexture, WaveTexture,
+    decode::nonnegative,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -44,6 +45,7 @@ pub struct Texture {
     pub ice: Option<IceTexture>,
     pub fire: Option<FireTexture>,
     pub scripted: Option<ScriptedTexture>,
+    pub wave: Option<WaveTexture>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -210,6 +212,11 @@ impl Texture {
         let mut active_sparks = 0;
         let mut water_drop_count = 0;
         let mut water_drops = Vec::new();
+        let mut wave_amp = 0;
+        let mut bump_map_light = 0;
+        let mut bump_map_angle = 0;
+        let mut phong_range = 0;
+        let mut phong_size = 0;
         let mut render_flags = TextureRenderFlags::default();
 
         while let Some(property) = reader.next_property()? {
@@ -352,6 +359,21 @@ impl Texture {
                 "bRising" if property.kind == PropertyKind::Bool => {
                     rising = property.bool_value.unwrap_or(false);
                 }
+                "WaveAmp" if property.kind == PropertyKind::Byte => {
+                    wave_amp = reader.property_reader(&property).read_u8()?;
+                }
+                "BumpMapLight" if property.kind == PropertyKind::Byte => {
+                    bump_map_light = reader.property_reader(&property).read_u8()?;
+                }
+                "BumpMapAngle" if property.kind == PropertyKind::Byte => {
+                    bump_map_angle = reader.property_reader(&property).read_u8()?;
+                }
+                "PhongRange" if property.kind == PropertyKind::Byte => {
+                    phong_range = reader.property_reader(&property).read_u8()?;
+                }
+                "PhongSize" if property.kind == PropertyKind::Byte => {
+                    phong_size = reader.property_reader(&property).read_u8()?;
+                }
                 "NumDrops" if property.kind == PropertyKind::Int => {
                     let offset = reader.property_reader(&property).absolute_position();
                     water_drop_count = nonnegative(
@@ -415,7 +437,7 @@ impl Texture {
                     destination.indices.clone_from(&source.indices);
                 }
             }
-            TextureClass::Ice | TextureClass::Scripted => {}
+            TextureClass::Ice | TextureClass::Scripted | TextureClass::Wave => {}
             TextureClass::Fire => {
                 let count_offset = reader.absolute_position();
                 let spark_count =
@@ -433,7 +455,7 @@ impl Texture {
             }
         }
         let wet = (class == TextureClass::Wet)
-            .then(|| decode_water_drops(water_drop_count, water_drops))
+            .then(|| decode_water_drops(water_drop_count, water_drops.clone()))
             .transpose()?
             .map(|drops| WetTexture {
                 source_texture,
@@ -441,6 +463,17 @@ impl Texture {
             });
         let scripted =
             (class == TextureClass::Scripted).then_some(ScriptedTexture { source_texture });
+        let wave = (class == TextureClass::Wave)
+            .then(|| decode_water_drops(water_drop_count, water_drops))
+            .transpose()?
+            .map(|drops| WaveTexture {
+                drops,
+                wave_amp,
+                bump_map_light,
+                bump_map_angle,
+                phong_range,
+                phong_size,
+            });
         let ice = (class == TextureClass::Ice).then_some(IceTexture {
             glass_texture,
             source_texture,
@@ -496,6 +529,7 @@ impl Texture {
             ice,
             fire,
             scripted,
+            wave,
         })
     }
 
@@ -1111,6 +1145,7 @@ enum TextureClass {
     Fire,
     Ice,
     Scripted,
+    Wave,
 }
 
 fn texture_class(package: &Package, export_index: usize) -> Result<TextureClass> {
@@ -1129,8 +1164,9 @@ fn texture_class(package: &Package, export_index: usize) -> Result<TextureClass>
         "FireTexture" => Ok(TextureClass::Fire),
         "IceTexture" => Ok(TextureClass::Ice),
         "ScriptedTexture" => Ok(TextureClass::Scripted),
+        "WaveTexture" => Ok(TextureClass::Wave),
         _ => Err(Error::WrongClass {
-            expected: "Texture, WetTexture, FireTexture, IceTexture, or ScriptedTexture",
+            expected: "Texture, WetTexture, FireTexture, IceTexture, ScriptedTexture, or WaveTexture",
             actual: actual.to_owned(),
         }),
     }
@@ -1304,6 +1340,7 @@ mod tests {
             ice: None,
             fire: None,
             scripted: None,
+            wave: None,
         };
         let palette = Palette {
             colors: vec![

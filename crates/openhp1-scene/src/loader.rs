@@ -23,7 +23,7 @@ use openhp1_runtime::{
 use openhp1_script::class_defaults_reader;
 use openhp1_texture::{
     FireAnimation, FireTexture, IceAnimation, Palette, Texture, TextureRenderFlags, WaterAnimation,
-    is_window_texture_name,
+    WaveAnimation, is_window_texture_name,
 };
 use tracing::{info, warn};
 
@@ -2088,8 +2088,10 @@ impl LoadedScene {
     pub fn tick_textures(&mut self, delta_time: f32) -> Result<(Vec<usize>, bool)> {
         let mut changed = Vec::new();
         let animations = &mut self.water_animations;
-        // Each water and fire texture simulates only its own state, so they
-        // step in parallel; their pixels and images are applied in order.
+        // Water and fire textures step in parallel and their pixels and images
+        // are applied in order. Wet drops of DROP_FixedRandomSpot draw from
+        // Fire's shared random table, so with several such textures the order
+        // of those draws varies between runs.
         let waters = {
             use rayon::prelude::*;
             animations
@@ -2113,6 +2115,18 @@ impl LoadedScene {
             if let (Some(texture), Some(rgba)) = (water.texture, rgba) {
                 self.render.textures[texture].rgba = rgba?;
                 changed.push(texture);
+            }
+        }
+        // Wave drops move by draws from Fire's shared random table, so waves
+        // step one at a time in a fixed order.
+        for wave in &mut animations.wave {
+            if wave.animation.tick(delta_time) {
+                animations
+                    .pixels
+                    .insert(wave.id.clone(), wave.animation.indices().to_vec());
+                self.render.textures[wave.texture].rgba =
+                    wave.animation.rgba(&wave.palette, wave.masked)?;
+                changed.push(wave.texture);
             }
         }
         let fires = {
@@ -2713,6 +2727,14 @@ struct AnimatedWaterTexture {
     animation: WaterAnimation,
 }
 
+struct AnimatedWaveTexture {
+    id: SceneObjectId,
+    texture: usize,
+    masked: bool,
+    palette: Palette,
+    animation: WaveAnimation,
+}
+
 struct AnimatedFireTexture {
     id: SceneObjectId,
     palette: Palette,
@@ -2729,6 +2751,7 @@ struct FireTextureSubscriber {
 #[derive(Default)]
 struct TextureAnimations {
     water: Vec<AnimatedWaterTexture>,
+    wave: Vec<AnimatedWaveTexture>,
     fire: Vec<AnimatedFireTexture>,
     ice: Vec<AnimatedIceTexture>,
     generic: Vec<AnimatedGenericTexture>,
@@ -6093,6 +6116,19 @@ fn decode_texture(
     } else {
         None
     };
+    let wave = texture
+        .wave
+        .as_ref()
+        .map(|wave| {
+            wave.animate(
+                mip.width,
+                mip.height,
+                &mip.indices,
+                texture.min_frame_rate,
+                texture.max_frame_rate,
+            )
+        })
+        .transpose()?;
     let fire = texture.fire.clone();
     let override_image = (generic.is_none() && can_override_texture(&texture))
         .then(|| crate::load_texture_override(packages, resolved, logical_dimensions))
@@ -6105,6 +6141,7 @@ fn decode_texture(
         texture,
         palette,
         water,
+        wave,
         fire,
         ice,
         generic,
@@ -6113,7 +6150,10 @@ fn decode_texture(
 }
 
 fn can_override_texture(texture: &Texture) -> bool {
-    texture.wet.is_none() && texture.fire.is_none() && texture.ice.is_none()
+    texture.wet.is_none()
+        && texture.fire.is_none()
+        && texture.ice.is_none()
+        && texture.wave.is_none()
 }
 
 fn decode_generic_texture_animation(
@@ -6263,6 +6303,7 @@ struct DecodedTexture {
     texture: Texture,
     palette: Palette,
     water: Option<WaterAnimation>,
+    wave: Option<WaveAnimation>,
     fire: Option<FireTexture>,
     ice: Option<DecodedIceTexture>,
     generic: Option<GenericTextureAnimation>,
@@ -6299,6 +6340,16 @@ impl DecodedTexture {
                 logical_width: mip.width,
                 logical_height: mip.height,
                 rgba: water.rgba(&self.palette, masked)?,
+                mips: Vec::new(),
+            });
+        }
+        if let Some(wave) = &self.wave {
+            return Ok(TextureImage {
+                width: mip.width,
+                height: mip.height,
+                logical_width: mip.width,
+                logical_height: mip.height,
+                rgba: wave.rgba(&self.palette, masked)?,
                 mips: Vec::new(),
             });
         }
@@ -6398,6 +6449,8 @@ fn append_texture_image(
         .context("texture has no mip levels")?;
     let pixels = if let Some(water) = &decoded.water {
         water.indices().to_vec()
+    } else if let Some(wave) = &decoded.wave {
+        wave.indices().to_vec()
     } else if decoded.fire.is_some() {
         mip.indices.clone()
     } else if let Some(ice) = &decoded.ice {
@@ -6413,6 +6466,15 @@ fn append_texture_image(
         water_animations.water.push(AnimatedWaterTexture {
             id: decoded.id.clone(),
             texture: Some(index),
+            masked,
+            palette: decoded.palette.clone(),
+            animation: animation.clone(),
+        });
+    }
+    if let Some(animation) = &decoded.wave {
+        water_animations.wave.push(AnimatedWaveTexture {
+            id: decoded.id.clone(),
+            texture: index,
             masked,
             palette: decoded.palette.clone(),
             animation: animation.clone(),
@@ -6472,7 +6534,10 @@ fn append_texture_image(
             Some(index),
             animation,
             masked,
-            decoded.water.is_none() && decoded.fire.is_none() && decoded.ice.is_none(),
+            decoded.water.is_none()
+                && decoded.wave.is_none()
+                && decoded.fire.is_none()
+                && decoded.ice.is_none(),
         )?);
     }
     Ok(index)
@@ -6744,9 +6809,11 @@ mod tests {
                 ice: None,
                 fire: Some(fire.clone()),
                 scripted: None,
+                wave: None,
             },
             palette,
             water: None,
+            wave: None,
             fire: Some(fire),
             ice: None,
             generic: None,
@@ -6892,6 +6959,7 @@ mod tests {
                 ice: None,
                 fire: None,
                 scripted: None,
+                wave: None,
             },
             palette: Palette {
                 colors: (0..4)
@@ -6904,6 +6972,7 @@ mod tests {
                     .collect(),
             },
             water: None,
+            wave: None,
             fire: None,
             ice: None,
             generic: None,
@@ -6959,6 +7028,7 @@ mod tests {
                 ice: None,
                 fire: None,
                 scripted: None,
+                wave: None,
             },
             palette: Palette {
                 colors: vec![Color {
@@ -6969,6 +7039,7 @@ mod tests {
                 }],
             },
             water: None,
+            wave: None,
             fire: None,
             ice: None,
             generic: Some(super::GenericTextureAnimation {

@@ -98,18 +98,68 @@ process-global RNG. Wave maps the resulting gradients through its own exact
 1,024-byte lighting table into base-mip palette indices; Wet applies a distinct
 source-refraction output.
 
-OpenHP1's current full-resolution float water model and fixed 30 Hz accumulator
-are approximations. Exact replacement is tracked as `BASE-009C`. The optimized
-retail kernels at [`Ghidra_Fire.c:12658`](../res/Ghidra_Fire.c#L12658) have
-corrupted decompiler aliases, so their scalar equations must come from shipped
-x86 disassembly or complete injected-state golden vectors rather than guessed
-from the invalid C output.
+OpenHP1's Wet textures still use a full-resolution float water model and a
+fixed 30 Hz accumulator, which are approximations; exact Wet output is tracked
+as `BASE-009C`. Wave uses the native byte simulation (`openhp1-texture`'s
+`wave` module). The optimized retail kernels at
+[`Ghidra_Fire.c:12658`](../res/Ghidra_Fire.c#L12658) have corrupted decompiler
+aliases, so their equations come from the shipped x86 code instead.
 
-The only shipped HP1 Wave export is `Detail.WaterDE2`. It is referenced as
-`DetailTexture` by twelve `Liquids` textures that no HP1 map or class imports.
-HP2 does use them: `Adv7SlythComRoom`'s fountain stream is `Liquids.liquid6`,
-whose `WaterDE2` detail texture is not decoded yet, so those surfaces draw
-without their detail layer.
+The native core, from HP2 `Fire.dll`, works like this:
+
+- **Field.** `UWaterTexture::PostLoad` (`0x10508af0`) allocates
+  `USize * VSize / 2` bytes filled with `0x80`. Each of its `VSize / 2` rows
+  holds two `USize / 2`-cell fields side by side, A then B.
+- **Water table.** The constructor (`0x105088a0`) fills the 1,536-byte table at
+  `+0xcf0` with `clamp(i / 2 - 256 + (i < 768), 0, 255)`.
+- **Kernel calls.** `CalculateWater` (`0x105059f0`) increments the byte at
+  `+0x12f0` and calls `0x1050ee60` with mip 0's data, the field, the tables at
+  `+0x8ec` and `+0xcf0`, and the size. That function runs the kernel at
+  `0x10516dd0` for an odd counter and `0x10516560` for an even one.
+- **Kernel code.** Both kernels are hand-written code in `.data`. Their
+  operands are zero placeholders that setup routines (`0x10516a78`,
+  `0x10516200`) patch with the buffer addresses on the first call, so a plain
+  disassembly does not show them.
+- **Field update.** The odd kernel rewrites each B cell `(r, c)` from the A
+  cells `(r, c)`, `(r, c+1)`, `(r+1, c)` and `(r+1, c+1)`. The even kernel
+  rewrites each A cell from the B cells at `c-1` and `r-1`. Both wrap at the
+  edges. The new value is `table[0x200 + sum of the four - 2 * old]`.
+- **Output.** Every texel of mip 0 is written in 2x2 blocks from the field the
+  step reads. With `G(r, c)` the horizontal difference `S(r, c+1) - S(r, c-1)`
+  and `V(r, c) = (G(r, c) + G(r+1, c)) >> 1`, the four texels of a block take
+  the `+0x8ec` table at `0x200 + 2G`, `G + G` of the neighbouring cell,
+  `2V` and `V + V`. Odd steps shift the block half a cell, as B sits between
+  the A cells.
+
+These rules were checked against the shipped kernels by running their bytes,
+with the patched operands, on synthetic fields. The field and every texel
+matched over four steps at several sizes. The Wave unit tests keep hashes from
+those runs.
+
+- **Wave tick.** `UWaveTexture::ConstantTimeTick` (`0x10509470`) runs
+  `WaterRedrawDrops` and then `CalculateWater` when both sizes exceed 7.
+  `UTexture::Tick` (HP2 `Engine.dll` `0x10430120`) calls it with the same
+  `MinFrameRate`/`MaxFrameRate` cadence as Fire.
+- **Lighting table.** `UWaveTexture::PostLoad` builds the 1,024-entry table
+  at `+0x8ec` with `SetWaveLight` (`0x10509510`). It is `BumpMapLight`
+  (`+0x12f8`), `BumpMapAngle` (`+0x12f9`), `PhongRange` (`+0x12fa`) and
+  `PhongSize` (`+0x12fb`) applied to the `WaveAmp` (`+0xd9`) slope. The
+  native code computes in x87 extended precision and OpenHP1 in `f64`.
+  `WaterDE2`'s table is the same in single precision.
+- **Defaults.** `Fire.u` gives `WaveTexture` no defaults, so an absent
+  property is zero.
+- **Random movers.** `DROP_RandomMover` (4, `0x1050658a`) writes `0xb9` into
+  field A and `0x47` into field B at its cell. It then moves X and Y by
+  `(second & 3) - (first & 3)` of two random draws each, masked by
+  `UMask >> 1` and `VMask >> 1`. A unit test keeps the result of running the
+  shipped routine.
+
+The only shipped Wave export is `Detail.WaterDE2`: 256x256, 18 random-mover
+drops, `WaveAmp` 35, `BumpMapLight` 46, `BumpMapAngle` 13, `PhongRange` 158
+and `PhongSize` 2. The Wave port handles only random-mover drops and refuses
+others. `WaterDE2` is the `DetailTexture` of twelve `Liquids` textures. No HP1
+map or class imports them, but `Adv7SlythComRoom`'s fountain stream in HP2 is
+`Liquids.liquid6`.
 
 Drops are drawn by `UWaterTexture::WaterRedrawDrops` (HP2 `Fire.dll`
 `0x10506440`), which picks each drop's case through the byte table at

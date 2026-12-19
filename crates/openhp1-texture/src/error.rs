@@ -126,6 +126,15 @@ pub enum Error {
     #[error("unsupported water drop type {0}")]
     UnsupportedWaterDropType(u8),
 
+    #[error("wave drop {index} at ({x}, {y}) lies outside the {width}x{height} water field")]
+    InvalidWaveDropPosition {
+        index: usize,
+        x: u8,
+        y: u8,
+        width: u32,
+        height: u32,
+    },
+
     #[error("mip {mip_index} is {width}x{height} but contains {actual} palette indices")]
     InvalidMipLength {
         mip_index: usize,
