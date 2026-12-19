@@ -313,7 +313,19 @@ occluded window. The 1.2 ms includes the bounds pass, about 0.5 ms,
 which `render()` used to run itself. A visible run of the gated build
 measured about 24.1 ms per frame.
 
-Posing still shades every animated vertex with the actor's previous
-lighting, and `light_actors` overwrites those colours for drawn actors in
-the same frame. That duplicated shading is part of the 3.1 ms animation
-stage.
+### Posing without shading
+
+Posing used to shade every animated vertex with the actor's previous
+lighting, and `light_actors` then overwrote those colours for every drawn
+actor in the same frame. The game now poses without shading
+(`tick_animations_with_completions(delta, false)`); the viewer, which does
+not relight each frame, still shades while posing. Shading was about 16%
+of the posing work across rayon workers.
+
+Verification: a temporary check wrote NaN into every unshaded posed
+colour and looked for NaN in each drawn animated actor after
+`light_actors`. Over 1,544 visible frames with 8 to 10 drawn animated
+actors each, it found none.
+
+In back-to-back visible runs, the animation stage went from 3.05 ms to
+2.78 ms, and the frame from about 23.2 ms to 22.4 ms.
