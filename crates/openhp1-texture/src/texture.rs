@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use openhp1_package::{ObjectReader, ObjectReference, Package, PropertyKind};
 
-use crate::{Error, FireSpark, FireTexture, Palette, Result, ScriptedTexture, decode::nonnegative};
+use crate::{
+    Error, FireRng, FireSpark, FireTexture, Palette, Result, ScriptedTexture, decode::nonnegative,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MipLevel {
@@ -142,7 +144,7 @@ pub struct IceAnimation {
     local_source: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct WaterCell {
     pressure: f32,
     velocity: f32,
@@ -807,7 +809,7 @@ impl WetTexture {
         source_indices: &[u8],
     ) -> Result<Option<WaterAnimation>> {
         for drop in &self.drops {
-            if !matches!(drop.kind, 0 | 1 | 2 | 3 | 6 | 7 | 12 | 16) {
+            if !matches!(drop.kind, 0 | 1 | 2 | 3 | 5 | 6 | 7 | 12 | 16) {
                 return Err(Error::UnsupportedWaterDropType(drop.kind));
             }
         }
@@ -863,14 +865,27 @@ impl WetTexture {
 }
 
 impl WaterAnimation {
+    /// Steps the water, drawing random drops from Fire's process-wide
+    /// random table that `FireTexture`s share.
     pub fn tick(&mut self, delta_time: f32) -> bool {
+        self.tick_with_random(delta_time, &mut || {
+            crate::fire::fire_rng().lock().unwrap().next_u32()
+        })
+    }
+
+    /// [`Self::tick`] with the random table given.
+    pub fn tick_with_rng(&mut self, delta_time: f32, rng: &mut FireRng) -> bool {
+        self.tick_with_random(delta_time, &mut || rng.next_u32())
+    }
+
+    fn tick_with_random(&mut self, delta_time: f32, random: &mut dyn FnMut() -> u32) -> bool {
         if !delta_time.is_finite() || delta_time <= 0.0 {
             return false;
         }
         self.accumulator += delta_time.min(0.1);
         let mut changed = false;
         while self.accumulator >= 1.0 / 30.0 {
-            self.step();
+            self.step(random);
             self.accumulator -= 1.0 / 30.0;
             changed = true;
         }
@@ -885,8 +900,8 @@ impl WaterAnimation {
         &self.indices
     }
 
-    fn step(&mut self) {
-        self.apply_drops();
+    fn step(&mut self, random: &mut dyn FnMut() -> u32) {
+        self.apply_drops(random);
         let current = self.current;
         let next = 1 - current;
         let (source, destination) = if current == 0 {
@@ -922,7 +937,7 @@ impl WaterAnimation {
         self.render_source();
     }
 
-    fn apply_drops(&mut self) {
+    fn apply_drops(&mut self, random: &mut dyn FnMut() -> u32) {
         let field = &mut self.fields[self.current];
         // ponytail: SurrealEngine covers the wave step and emitters 0/1; the
         // other HP1-used emitters are minimal semantic versions until a
@@ -961,6 +976,24 @@ impl WaterAnimation {
                         base_x,
                         base_y,
                         0.5 * (f32::from(drop.depth) * std::f32::consts::PI / 128.0).sin(),
+                    );
+                }
+                5 => {
+                    // DROP_FixedRandomSpot (HP2 Fire.dll 0x1050669d): two
+                    // draws from Fire's random table, whose low bytes become
+                    // the drop cell's height in the native current and
+                    // previous fields. This model keeps one field, so the
+                    // first draw sets the pressure as DROP_FixedDepth's byte
+                    // does; the second only advances the shared table.
+                    let height = random() as u8;
+                    random();
+                    set_pressure(
+                        field,
+                        self.width,
+                        self.height,
+                        base_x,
+                        base_y,
+                        (f32::from(height) - 128.0) / 255.0,
                     );
                 }
                 6 | 7 => {
@@ -1462,6 +1495,35 @@ mod tests {
         assert!(animation.tick(1.0 / 60.0));
         assert_ne!(animation.indices, source);
         assert_eq!(animation.indices.len(), source.len());
+    }
+
+    #[test]
+    fn fixed_random_spot_sets_its_cell_from_two_fire_random_draws() {
+        let wet = super::WetTexture {
+            source_texture: ObjectReference::None,
+            drops: vec![super::WaterDrop {
+                kind: 5,
+                depth: 0,
+                x: 32,
+                y: 64,
+                bytes: [0; 4],
+            }],
+        };
+        let mut animation = wet.animate(8, 8, 8, 8, &[0; 64]).unwrap().unwrap();
+        let mut table = [0; 512];
+        table[0x80] = 0xc0;
+        table[0x84] = 0x11;
+        let mut rng = crate::FireRng::new(table, 0);
+        let mut expected = rng.clone();
+        expected.next_u32();
+        expected.next_u32();
+        let mut field = animation.fields[animation.current].clone();
+
+        animation.apply_drops(&mut || rng.next_u32());
+        field[2 + 4 * 8].pressure = (f32::from(0xc0_u8) - 128.0) / 255.0;
+
+        assert_eq!(animation.fields[animation.current], field);
+        assert_eq!(rng, expected);
     }
 
     #[test]

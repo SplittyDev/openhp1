@@ -116,7 +116,7 @@ impl FireRng {
 
 static FIRE_RNG: OnceLock<Mutex<FireRng>> = OnceLock::new();
 
-fn fire_rng() -> &'static Mutex<FireRng> {
+pub(crate) fn fire_rng() -> &'static Mutex<FireRng> {
     // Native consumes the current process-global Core appRand stream. Seeding
     // MSVCRT rand from current UNIX seconds approximates the shipped startup,
     // but cannot reproduce any appRand calls made before Fire initializes.

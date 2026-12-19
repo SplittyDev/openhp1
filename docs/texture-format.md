@@ -105,10 +105,23 @@ corrupted decompiler aliases, so their scalar equations must come from shipped
 x86 disassembly or complete injected-state golden vectors rather than guessed
 from the invalid C output.
 
-The only shipped Wave export is `Detail.WaterDE2`. It is referenced as
-`DetailTexture` by twelve unused `Liquids` textures, and a full-package scan
-finds no map or class import of those owners. This removes a shipped live test
-case, not the engine-compatibility requirement.
+The only shipped HP1 Wave export is `Detail.WaterDE2`. It is referenced as
+`DetailTexture` by twelve `Liquids` textures that no HP1 map or class imports.
+HP2 does use them: `Adv7SlythComRoom`'s fountain stream is `Liquids.liquid6`,
+whose `WaterDE2` detail texture is not decoded yet, so those surfaces draw
+without their detail layer.
+
+Drops are drawn by `UWaterTexture::WaterRedrawDrops` (HP2 `Fire.dll`
+`0x10506440`), which picks each drop's case through the byte table at
+`0x10506ec4` and the jump table at `0x10506e68`. Fire and water textures share
+the process-wide random table at `0x10518460` (index at `0x10518660`), which
+`FireRng` models. `DROP_FixedRandomSpot` (5, `0x1050669d`) draws twice from it
+and writes the low bytes into the drop's cell in the native current and
+previous fields. The one-field model sets the cell's pressure from the first
+byte, as it does for `DROP_FixedDepth`'s depth byte, and the second draw only
+advances the table. HP2's `SlytherinCR.Floors.Fountain_SL` uses it. A wet
+texture with a drop type that is not modeled fails to load and draws the
+renderer's magenta placeholder.
 
 ## ScriptedTexture
 
