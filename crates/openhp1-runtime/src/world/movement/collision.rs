@@ -551,10 +551,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_colliding_actors_require_a_usable_collision_size() {
+    fn test_collision_fields() -> CollisionFields {
         let field = |index: usize| runtime_actor_id(900 + index);
-        let fields = CollisionFields {
+        CollisionFields {
             location: field(0),
             height: field(1),
             radius: field(2),
@@ -572,7 +571,12 @@ mod tests {
             brush_class: false,
             projectile: false,
             player_pawn: false,
-        };
+        }
+    }
+
+    #[test]
+    fn only_colliding_actors_require_a_usable_collision_size() {
+        let fields = test_collision_fields();
         let mut instance = InstanceState::default();
         instance.insert(
             fields.width.clone(),
@@ -886,5 +890,50 @@ mod tests {
         assert!(sweep_collision_actors(&near, &gate, delta).is_some());
         let (minimum, maximum) = trace_box(&near);
         assert!(collision_hash_boxes_share_cell(hash_box, minimum, maximum));
+    }
+    #[test]
+    fn traces_offer_brushes_only_in_their_model_box_hash_cells() {
+        let root = std::env::temp_dir().join(format!(
+            "openhp1-runtime-trace-hash-cells-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("System")).unwrap();
+        std::fs::write(
+            root.join("System/Default.ini"),
+            "[Core.System]\nPaths=*.u\n",
+        )
+        .unwrap();
+        let mut runtime =
+            ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
+        let gate = CollisionActor {
+            brush_class: true,
+            brush: Some(open_hull_brush()),
+            ..collision_actor(1, Vec3::ZERO, true)
+        };
+        runtime.collision_actors = vec![
+            None,
+            Some(CachedCollisionActor::new(gate, test_collision_fields())),
+        ];
+        let mut trace = |x| {
+            runtime
+                .trace_collision_actors(
+                    Vec3::new(x, -40.0, 0.0),
+                    Vec3::new(x, 0.0, 0.0),
+                    Vec3::ZERO,
+                    0,
+                    &InstanceState::default(),
+                    true,
+                )
+                .unwrap()
+                .into_iter()
+                .map(|hit| hit.actor)
+                .collect::<Vec<_>>()
+        };
+
+        // The gate's hull reaches x = 420, but a trace there shares no hash
+        // cell with the gate's model box; one in the gate's cell hits it.
+        assert!(trace(420.0).is_empty());
+        assert_eq!(trace(100.0), [1]);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

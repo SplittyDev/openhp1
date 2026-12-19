@@ -841,7 +841,10 @@ bounds overlap test. `FCollisionHash::GetActorExtent` (HP1 `0x10303e22`, HP2
 `GetCollisionBoundingBox(Actor, 1)`, which for a brush is the model box above.
 `ActorLineCheck` (HP1 `0x10365cc0`, HP2 `0x1036c8c0`) visits every actor filed
 in a cell that the trace box touches and calls that actor's primitive
-`LineCheck`. A cell index is `(Value + 32768) / 256`, stored as a float and
+`LineCheck`. The box spans the trace's start and end, grown by its extent,
+including a zero extent. Script `Trace` and `TraceActors` reach the same
+`ActorLineCheck`, so `SpellCursor.UpdateCursor`'s aim trace (native 277) skips
+any brush whose hash cells it does not touch. A cell index is `(Value + 32768) / 256`, stored as a float and
 converted by `fistp` with round-to-nearest-even. Core's only `_controlfp` call
 changes precision, not rounding. The index is clamped to `0..0x3fff` with signed
 compares, so an unconvertible value lands in cell 0. The distinction matters

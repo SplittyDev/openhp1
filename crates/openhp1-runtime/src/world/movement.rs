@@ -204,19 +204,27 @@ impl ScriptRuntime {
             shape_bounds: None,
         };
         let delta = end - start;
+        // `FCollisionHash::ActorLineCheck` (HP2 `0x1036c8c0`) offers the
+        // primitive line check only the actors filed in a hash cell of the
+        // box around both ends grown by the extent, zero extent included.
+        let query_minimum = start.min(end) - extent;
+        let query_maximum = start.max(end) + extent;
         let mut hits = Vec::new();
         for actor in 0..self.collision_actors.len() {
             if actor == current_actor || self.destroyed.contains(&actor) {
                 continue;
             }
-            let Some(other) = self.collision_actors[actor]
-                .as_ref()
-                .map(|cached| &cached.actor)
-            else {
+            let Some(cached) = self.collision_actors[actor].as_ref() else {
                 continue;
             };
+            let other = &cached.actor;
             if !actor_matches_trace_flags(other.collide_actors, other.brush.is_some(), trace_actors)
             {
+                continue;
+            }
+            if !cached.hash_box.is_some_and(|hash_box| {
+                collision_hash_boxes_share_cell(hash_box, query_minimum, query_maximum)
+            }) {
                 continue;
             }
             let Some(hit) = sweep_collision_actors(&trace, other, delta) else {
