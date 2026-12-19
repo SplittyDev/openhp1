@@ -218,18 +218,40 @@ pub(super) fn collision_hash_cell(value: f32) -> i32 {
     converted.clamp(0, LAST)
 }
 
+/// The `FCollisionHash` cells a box spans on each axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CollisionHashCells {
+    minimum: [i32; 3],
+    maximum: [i32; 3],
+}
+
+impl CollisionHashCells {
+    pub(super) fn new(minimum: Vec3, maximum: Vec3) -> Self {
+        Self {
+            minimum: minimum.to_array().map(collision_hash_cell),
+            maximum: maximum.to_array().map(collision_hash_cell),
+        }
+    }
+
+    /// Whether the two boxes share a hash cell on every axis.
+    pub(super) fn share_cell(&self, other: &Self) -> bool {
+        (0..3).all(|axis| {
+            self.minimum[axis] <= other.maximum[axis] && self.maximum[axis] >= other.minimum[axis]
+        })
+    }
+}
+
 /// Whether `ActorLineCheck` visits an actor filed under `hash_box` for a
 /// trace whose box spans `minimum..maximum`: the two boxes share a hash cell
 /// on every axis.
+#[cfg(test)]
 pub(super) fn collision_hash_boxes_share_cell(
     (hash_minimum, hash_maximum): (Vec3, Vec3),
     minimum: Vec3,
     maximum: Vec3,
 ) -> bool {
-    (0..3).all(|axis| {
-        collision_hash_cell(hash_minimum[axis]) <= collision_hash_cell(maximum[axis])
-            && collision_hash_cell(hash_maximum[axis]) >= collision_hash_cell(minimum[axis])
-    })
+    CollisionHashCells::new(hash_minimum, hash_maximum)
+        .share_cell(&CollisionHashCells::new(minimum, maximum))
 }
 
 /// The bounds the min-x candidate index sorts by: an actor's collision

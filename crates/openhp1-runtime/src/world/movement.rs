@@ -86,20 +86,25 @@ pub(super) struct CachedCollisionActor {
     /// min-x index sorts by, refreshed by `reindex_cached_collision_actor`
     /// after every change to `actor`.
     world_bounds: Option<(Vec3, Vec3)>,
-    /// `collision_actor_hash_box(&actor)`, the corners the level collision
-    /// hash files the actor under, refreshed with `world_bounds`.
-    hash_box: Option<(Vec3, Vec3)>,
+    /// The cells of `collision_actor_hash_box(&actor)`, the box the level
+    /// collision hash files the actor under, refreshed with `world_bounds`.
+    hash_cells: Option<CollisionHashCells>,
+}
+
+fn collision_actor_hash_cells(actor: &CollisionActor) -> Option<CollisionHashCells> {
+    collision_actor_hash_box(actor)
+        .map(|(minimum, maximum)| CollisionHashCells::new(minimum, maximum))
 }
 
 impl CachedCollisionActor {
     fn new(actor: CollisionActor, fields: CollisionFields) -> Self {
         let world_bounds = collision_actor_index_bounds(&actor);
-        let hash_box = collision_actor_hash_box(&actor);
+        let hash_cells = collision_actor_hash_cells(&actor);
         Self {
             actor,
             fields,
             world_bounds,
-            hash_box,
+            hash_cells,
         }
     }
 }
@@ -209,6 +214,7 @@ impl ScriptRuntime {
         // box around both ends grown by the extent, zero extent included.
         let query_minimum = start.min(end) - extent;
         let query_maximum = start.max(end) + extent;
+        let query_cells = CollisionHashCells::new(query_minimum, query_maximum);
         let mut hits = Vec::new();
         for actor in 0..self.collision_actors.len() {
             if actor == current_actor || self.destroyed.contains(&actor) {
@@ -222,9 +228,10 @@ impl ScriptRuntime {
             {
                 continue;
             }
-            if !cached.hash_box.is_some_and(|hash_box| {
-                collision_hash_boxes_share_cell(hash_box, query_minimum, query_maximum)
-            }) {
+            if !cached
+                .hash_cells
+                .is_some_and(|cells| cells.share_cell(&query_cells))
+            {
                 continue;
             }
             let Some(hit) = sweep_collision_actors(&trace, other, delta) else {
@@ -2219,6 +2226,7 @@ impl ScriptRuntime {
             0
         };
         let actors = self.collision_actors_by_min_x[first..candidate_count].to_vec();
+        let query_cells = CollisionHashCells::new(query_minimum, query_maximum);
         let mut hits = Vec::new();
         for actor in actors {
             if actor == current.actor || self.destroyed.contains(&actor) {
@@ -2232,10 +2240,10 @@ impl ScriptRuntime {
             {
                 continue;
             }
-            let Some(hash_box) = cached.hash_box else {
+            let Some(cells) = cached.hash_cells else {
                 continue;
             };
-            if !collision_hash_boxes_share_cell(hash_box, query_minimum, query_maximum) {
+            if !cells.share_cell(&query_cells) {
                 continue;
             }
             let other = other.clone();
@@ -2937,7 +2945,7 @@ impl ScriptRuntime {
     pub(super) fn reindex_cached_collision_actor(&mut self, actor: usize) {
         if let Some(Some(cached)) = self.collision_actors.get_mut(actor) {
             cached.world_bounds = collision_actor_index_bounds(&cached.actor);
-            cached.hash_box = collision_actor_hash_box(&cached.actor);
+            cached.hash_cells = collision_actor_hash_cells(&cached.actor);
         }
         if let Some(index) = self
             .collision_actors_by_min_x
