@@ -865,6 +865,18 @@ instead of completing or falling to support in one frame. Only interpolation
 overshoot can be processed again in the current tick. It returns immediately
 once `bInterpolating` clears; an idle mover does not keep falling between
 pushes.
+Each interpolation step is one `MoveActor` call that carries both the keyed
+location delta and the keyed rotation (HP2 `Engine.dll`
+`0x10413e8e..0x10413ed2`). `MoveActor` sweeps the translation from the current
+orientation. Unless the remapped hit time is at most 1e-4, in which case it
+returns unmoved (`0x103b4602..0x103b4656`), it adds the realized part of the
+delta to `Location` and stores the whole new `Rotation`, however short the
+slide (`0x103b4ac9..0x103b4b0a`). It also turns the actors based on the brush
+by the whole rotation change. `physMovingBrush` advances `PhysAlpha` by
+`Hit.Time` only when `MoveActor` succeeds. It clears `bInterpolating` when
+`Hit.Time`, which starts at 1.0, ends below 1.0. So a trapdoor whose slide is
+jammed still swings open. Adv7SlythComRoom's `TrapDoorFromSlim` (`Mover22`)
+rolls 180° while it slides 16 units toward the `Ectoplasma` that blocks it.
 The outer `AActor::performPhysics` moving-brush branch then derives `Velocity`
 from the frame's realized displacement. A completed idle mover consequently
 has zero velocity on its following tick. Harry's `DoJump` adds the base's

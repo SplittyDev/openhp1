@@ -13315,10 +13315,9 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         .find_property(&mover_class, "KeyRot", 0)
         .unwrap()
         .unwrap();
-    moving_brush.insert(
-        key_rot.clone(),
-        StoredValue::Array(vec![StoredValue::Value(Value::Rotator([0; 3])); 8]),
-    );
+    let mut key_rotations = vec![StoredValue::Value(Value::Rotator([0; 3])); 8];
+    key_rotations[1] = StoredValue::Value(Value::Rotator([0, 0, 32768]));
+    moving_brush.insert(key_rot.clone(), StoredValue::Array(key_rotations));
     runtime.instances.insert(1, rejected_instance.clone());
     runtime.collision_actors.clear();
     runtime.collision_actors_by_min_x.clear();
@@ -13345,6 +13344,13 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
                 .unwrap()
         )
         .abs_diff_eq(Vec3::new(19.89, 0.0, 0.0), 1.0e-5)
+    );
+    assert_eq!(
+        runtime
+            .actor_rotator(&mover_class, &moving_brush, "Rotation")
+            .unwrap(),
+        [0, 0, 32768],
+        "physMovingBrush's single MoveActor stores the keyed rotation on a blocked slide"
     );
 
     runtime.instances.get_mut(&1).unwrap().insert(

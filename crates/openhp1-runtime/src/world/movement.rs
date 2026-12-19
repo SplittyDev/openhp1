@@ -1022,6 +1022,28 @@ impl ScriptRuntime {
         )
     }
 
+    /// `ULevel::MoveActor` with both a delta and a `NewRotation`, as
+    /// `physMovingBrush` calls it for each keyframe step.
+    pub(super) fn try_move_actor_with_rotation(
+        &mut self,
+        actor: usize,
+        actor_class: &ResolvedObject,
+        delta: [f32; 3],
+        rotation: [i32; 3],
+        instance: &mut InstanceState,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<MovementHit, String> {
+        self.try_move_actor_inner(
+            actor,
+            actor_class,
+            delta,
+            Some(rotation),
+            true,
+            instance,
+            Some(actions),
+        )
+    }
+
     pub(super) fn test_move_actor(
         &mut self,
         actor: usize,
@@ -1263,13 +1285,21 @@ impl ScriptRuntime {
                 });
             }
         }
-        if let Some(rotation) = rotation {
+        let new_rotation = rotation.map(|rotation| {
             let axes = crate::rotator_axes(rotation);
-            current.rotation = Mat3::from_cols(
+            Mat3::from_cols(
                 Vec3::from_array(axes[0]),
                 Vec3::from_array(axes[1]),
                 Vec3::from_array(axes[2]),
-            );
+            )
+        });
+        // A moving actor sweeps from its current coordinates; `MoveActor`
+        // writes `NewRotation` only after the trace and hands it to
+        // `CheckEncroachment` with the new location (HP2 `Engine.dll`
+        // `0x103b4a41..0x103b4a75`). A rotation in place is tested in its new
+        // orientation.
+        if stationary && let Some(new_rotation) = new_rotation {
+            current.rotation = new_rotation;
         }
         let collide_world = self.actor_bool(actor_class, instance, "bCollideWorld")?;
         let delta_length = delta.length();
@@ -1318,7 +1348,11 @@ impl ScriptRuntime {
                 &mut evaluation,
             )?
         };
-        if blocking_hit.fraction < 1.0 && trace_padding > 0.0 {
+        // `ULevel::MoveActor` (HP2 `Engine.dll` `0x103b4602..0x103b4656`)
+        // remaps every short hit time through the trace padding, which is
+        // zero for moving brushes, and returns at once, unmoved and
+        // unrotated, when the result is at most 1e-4.
+        if blocking_hit.fraction < 1.0 && delta_length > 0.0 {
             blocking_hit.fraction =
                 move_hit_fraction(blocking_hit.fraction, delta_length, trace_padding);
         }
@@ -1349,7 +1383,10 @@ impl ScriptRuntime {
         if !stationary {
             self.set_actor_location(actor, actor_class, instance, location, actions)?;
         }
-        if blocking_hit.fraction == 1.0
+        // Past that early return, `MoveActor` adds the realized part of the
+        // delta to `Location` and stores the whole `NewRotation`, however
+        // short the move (HP2 `0x103b4ac9..0x103b4b0a`).
+        if blocking_hit.fraction > 0.0
             && let Some(rotation) = rotation
         {
             self.set_actor_rotation(actor, actor_class, instance, rotation, actions)?;
@@ -1398,7 +1435,10 @@ impl ScriptRuntime {
                 .ok_or_else(|| DispatchError::ActiveActorContext { actor }.to_string())?;
             result?;
         }
-        if blocking_hit.fraction == 1.0
+        // A moving brush turns the actors based on it by the whole rotation
+        // change on any move past the early return (HP2
+        // `0x103b468d..0x103b49ae`).
+        if blocking_hit.fraction > 0.0
             && let (Some(rotation), Some(previous_rotation)) = (rotation, previous_rotation)
         {
             self.turn_based_actors(
@@ -1415,6 +1455,9 @@ impl ScriptRuntime {
 
         let mut moved = current.clone();
         moved.location = location;
+        if let Some(new_rotation) = new_rotation {
+            moved.rotation = new_rotation;
+        }
         if moved.brush.is_some()
             && self.moving_brush_encroached(actor, actor_class, instance, &moved, actions)?
         {

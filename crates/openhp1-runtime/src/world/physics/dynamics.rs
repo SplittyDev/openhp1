@@ -1241,19 +1241,29 @@ impl ScriptRuntime {
                 "interpolate actor=#{actor} key={key} alpha={previous_alpha:.6}->{alpha:.6} current={current:?} target={target_position:?} delta={:?}",
                 target_position - current,
             ));
-            let hit = self.try_move_actor(
+            // `physMovingBrush` makes one `MoveActor` call with the keyed
+            // location delta and rotation (HP2 `Engine.dll`
+            // `0x10413e8e..0x10413ed2`), so a step whose slide is blocked
+            // still turns to its keyed rotation.
+            let step = target_position - current;
+            let mut hit = self.try_move_actor_with_rotation(
                 actor,
                 class,
-                (target_position - current).to_array(),
+                step.to_array(),
+                target_rotation,
                 instance,
                 actions,
             )?;
+            // `Hit.Time` starts at 1.0 (`0x10413d38`) and a step with no
+            // delta traces nothing, so a pure turn never stops early.
+            if step.length_squared() < 0.00000001 {
+                hit.fraction = 1.0;
+            }
             self.record_mover_trace(format!(
                 "interpolate-result actor=#{actor} fraction={:.6} normal={:?} actor={:?} node={:?}",
                 hit.fraction, hit.normal, hit.actor, hit.node,
             ));
             if hit.fraction == 1.0 {
-                self.try_move_actor_rotated(actor, class, target_rotation, instance, actions)?;
                 self.set_actor_value(class, instance, "PhysAlpha", Value::Float(alpha))?;
                 if alpha == 1.0 && !gravity_moved {
                     self.set_actor_value(class, instance, "bInterpolating", Value::Bool(false))?;
