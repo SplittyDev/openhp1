@@ -366,3 +366,38 @@ In four alternating visible runs, the runtime stage went from 11.54 ms to
 
 `other_actor_property` still clones the other actor's whole property map
 on each call; it is about 2% of the tick.
+
+### Interpreter lookups
+
+Script `Tick` events spend most of their time on lookups and allocation,
+not on running opcodes:
+
+- Hashing package paths in `resolve_reference` and `resolved_object`:
+  about 9% of event time.
+- `malloc` and `free`: about 10%, mostly struct values
+  (`HashMap<String, Value>`) and call argument vectors.
+- SipHash on the frame's `i32`-keyed maps: about 4%.
+- The probe-event check on `Super.Tick`-style final calls: about 9%.
+
+Changes:
+
+- `Frame`'s local, instance, default and struct-member maps use Fx
+  hashing. Saving sorts the locals, so map order does not reach save
+  files.
+- `resolve_reference` and `resolved_object` keep front caches keyed by
+  the package path's address and length. Each entry holds its path, and
+  both caches are bounded.
+- `state_ignores_event` caches each class and state name's `ignores` mask
+  by address and checks the name before use. It no longer clones the
+  state name or builds a lowercase key on each call.
+
+In alternating visible runs, these took the runtime stage from about
+10.8 ms to 10.4 ms.
+
+`PackageStore::config_values` still `stat`s its INI files on each call,
+because it re-reads a file that changed on disk. It is about 2.5% of event
+time.
+
+Larger gains would need structural changes to the interpreter, such as
+struct values that do not allocate a `HashMap<String, Value>` per copy,
+and slot-indexed locals in place of maps.
