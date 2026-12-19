@@ -237,6 +237,11 @@ pub struct ScriptRuntime {
     scripts: HashMap<ObjectId, Arc<ScriptExport>>,
     function_lookups: HashMap<FunctionLookup, Option<ObjectId>>,
     state_lookups: HashMap<StateLookup, Option<ObjectId>>,
+    /// `state_ignores_event`'s answer for a class and state name: the
+    /// state's `ignores` mask, or `None` when the class has no such state.
+    /// Keyed by the class's package address, export index and the state
+    /// name's address and length; the name is compared before use.
+    state_ignore_masks: HashMap<(usize, usize, usize, usize), StateIgnoreMask>,
     /// Each class's resolved `SuperField`; class hierarchies never change
     /// once packages load.
     base_classes: HashMap<ObjectId, Option<ObjectId>>,
@@ -289,10 +294,16 @@ pub struct ScriptRuntime {
     /// class's package address, export index and the name's address and
     /// length; each entry keeps that package alive.
     actor_property_fields: HashMap<(usize, usize, usize, usize), ActorPropertyField>,
-    resolved_references: HashMap<(Arc<str>, i32), Option<ObjectId>>,
+    /// Keyed by the source package path's address and length and the
+    /// reference; each entry keeps that path alive.
+    resolved_references: HashMap<(usize, usize, i32), (Arc<str>, Option<ObjectId>)>,
     /// Loaded packages by `ObjectId` source path, so resolving an object
     /// skips the package store's file-stem lookup.
     packages_by_source: HashMap<Arc<str>, Arc<Package>>,
+    /// `packages_by_source` by the path's address and length, so repeated
+    /// lookups with the same path skip hashing its text; each entry keeps
+    /// that path alive.
+    packages_by_source_address: HashMap<(usize, usize), (Arc<str>, Arc<Package>)>,
     zero_values: HashMap<ObjectId, Option<Value>>,
     /// `default_field_value` results by field; fields and their zero values
     /// never change while the world runs.
@@ -439,6 +450,13 @@ struct ActorPropertyField {
     field: Option<ObjectId>,
     /// The field's constant zero value, filled when first needed.
     default: Option<Option<StoredValue>>,
+}
+
+struct StateIgnoreMask {
+    /// Holds the class's package so the address in the key stays unique.
+    _package: Arc<Package>,
+    state: Box<str>,
+    mask: Option<u64>,
 }
 
 struct FieldLookup {

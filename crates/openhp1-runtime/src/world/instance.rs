@@ -3,6 +3,11 @@ use super::*;
 
 /// Upper bound on `find_property`'s exact-spelling front cache.
 const FIELD_LOOKUP_LIMIT: usize = 16 * 1024;
+/// Upper bound on `resolved_object`'s path-address cache.
+const PACKAGE_ADDRESS_LIMIT: usize = 4 * 1024;
+/// Upper bound on `resolve_reference`'s cache. Entries are keyed by package
+/// path address, so paths built at run time could otherwise accumulate.
+const RESOLVED_REFERENCE_LIMIT: usize = 256 * 1024;
 
 fn ini_string(value: &str) -> Option<String> {
     (!value.contains(['\r', '\n'])
@@ -1289,6 +1294,13 @@ impl ScriptRuntime {
     }
 
     pub(super) fn resolved_object(&mut self, object: &ObjectId) -> DispatchResult<ResolvedObject> {
+        let address = (object.package.as_ptr() as usize, object.package.len());
+        if let Some((_, package)) = self.packages_by_source_address.get(&address) {
+            return Ok(ResolvedObject {
+                package: Arc::clone(package),
+                export_index: object.export_index,
+            });
+        }
         let package = match self.packages_by_source.get(&object.package) {
             Some(package) => Arc::clone(package),
             None => {
@@ -1300,6 +1312,13 @@ impl ScriptRuntime {
                 package
             }
         };
+        // Paths built at run time arrive at fresh addresses; start over when
+        // full so the map stays bounded.
+        if self.packages_by_source_address.len() >= PACKAGE_ADDRESS_LIMIT {
+            self.packages_by_source_address.clear();
+        }
+        self.packages_by_source_address
+            .insert(address, (Arc::clone(&object.package), Arc::clone(&package)));
         Ok(ResolvedObject {
             package,
             export_index: object.export_index,
@@ -1311,8 +1330,9 @@ impl ScriptRuntime {
         source: &Arc<Package>,
         reference: i32,
     ) -> DispatchResult<Option<ObjectId>> {
-        let key = (Arc::clone(&source.summary().source), reference);
-        if let Some(resolved) = self.resolved_references.get(&key) {
+        let path = &source.summary().source;
+        let key = (path.as_ptr() as usize, path.len(), reference);
+        if let Some((_, resolved)) = self.resolved_references.get(&key) {
             return Ok(resolved.clone());
         }
         let resolved = self
@@ -1322,7 +1342,13 @@ impl ScriptRuntime {
                 package: Arc::clone(&object.package.summary().source),
                 export_index: object.export_index,
             });
-        self.resolved_references.insert(key, resolved.clone());
+        if self.resolved_references.len() >= RESOLVED_REFERENCE_LIMIT {
+            self.resolved_references.clear();
+        }
+        self.resolved_references.insert(
+            key,
+            (Arc::clone(&source.summary().source), resolved.clone()),
+        );
         Ok(resolved)
     }
 

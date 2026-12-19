@@ -1,5 +1,9 @@
 use super::*;
 
+/// Upper bound on `state_ignores_event`'s cache; state names built at run
+/// time arrive at fresh addresses.
+const STATE_IGNORE_MASK_LIMIT: usize = 16 * 1024;
+
 impl ScriptRuntime {
     pub(super) fn set_actor_state(
         &mut self,
@@ -438,15 +442,14 @@ impl ScriptRuntime {
         ) {
             return Ok(false);
         }
-        let name = name.to_owned();
         Ok(event_disabled(
             &self.disabled_events,
             actor,
             self.actor_states
                 .get(&actor)
                 .and_then(|state| state.as_deref()),
-            &name,
-        ) || self.state_ignores_event(actor, actor_class, &name)?)
+            name,
+        ) || self.state_ignores_event(actor, actor_class, name)?)
     }
 
     pub(super) fn refresh_tick_actor(
@@ -484,17 +487,42 @@ impl ScriptRuntime {
         let Some(index) = probe_event_index(event) else {
             return Ok(false);
         };
-        let Some(state_name) = self.actor_states.get(&actor).and_then(Clone::clone) else {
+        let Some(Some(state_name)) = self.actor_states.get(&actor) else {
             return Ok(false);
         };
-        let Some(state) = self.find_state(class, &state_name)? else {
-            return Ok(false);
+        // Events dispatch every tick; answer from the state's constant mask
+        // without building the lowercase lookup key.
+        let key = (
+            Arc::as_ptr(&class.package) as *const () as usize,
+            class.export_index,
+            state_name.as_ptr() as usize,
+            state_name.len(),
+        );
+        if let Some(cached) = self.state_ignore_masks.get(&key)
+            && *cached.state == **state_name
+        {
+            return Ok(cached.mask.is_some_and(|mask| mask & (1_u64 << index) == 0));
+        }
+        let state_name = state_name.clone();
+        let mask = match self.find_state(class, &state_name)? {
+            Some(state) => match &self.script(&state)?.metadata {
+                ScriptMetadata::State(state) => Some(state.ignore_mask),
+                _ => None,
+            },
+            None => None,
         };
-        let metadata = self.script(&state)?;
-        Ok(matches!(
-            &metadata.metadata,
-            ScriptMetadata::State(state) if state.ignore_mask & (1_u64 << index) == 0
-        ))
+        if self.state_ignore_masks.len() >= STATE_IGNORE_MASK_LIMIT {
+            self.state_ignore_masks.clear();
+        }
+        self.state_ignore_masks.insert(
+            key,
+            StateIgnoreMask {
+                _package: Arc::clone(&class.package),
+                state: state_name.into(),
+                mask,
+            },
+        );
+        Ok(mask.is_some_and(|mask| mask & (1_u64 << index) == 0))
     }
 
     fn find_matching_state(
