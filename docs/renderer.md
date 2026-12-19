@@ -93,8 +93,14 @@ on world BSP geometry.
 
    Actor vertex lighting follows `Render.dll`'s light manager, which gathers
    an actor's lights every time it draws it (HP1 `0x10b09930`, HP2
-   `0x10b09500`; the games differ only in field offsets). The scene runs the
-   gather for every lit actor once a frame (`LoadedScene::light_actors`).
+   `0x10b09500`; the games differ only in field offsets). The gather is
+   reached only from the draw functions: `DrawMesh`, `DrawLodMesh` and the
+   other mesh paths call `GLightManager->SetupForActor` (vtable `+8`). The
+   scene runs it once a frame for each lit actor the renderer will draw
+   (`Renderer::drawn_actors`, then `LoadedScene::light_actors`), and for
+   each actor `Canvas.DrawActor` draws (`LoadedScene::light_canvas_actor`).
+   Hidden actors are skipped, because `SetupDynamics` rejects `bHidden`
+   actors. Viewers and load-time lighting still light every actor.
    Candidates are the lights cached for the actor last frame, then the model
    lights from the actor leaf's `iPermeating` run, then the dynamic lights
    whose sphere reaches that leaf. A candidate must share the actor's
@@ -141,9 +147,19 @@ on world BSP geometry.
    actors keep the earlier `(hsb_to_rgb ambient + glow + ScaleGlow / 2) *
    2`.
 
+   An actor that is not drawn keeps its light cache, a `GCache` entry
+   keyed by its object index (`index << 8 + 0x30`). The fade step comes from
+   the viewport's frame time (`0x10b09930`), so when the actor is drawn
+   again its fades resume with a single frame's step.
+
    Remaining differences: light keys stand in for object indices in the
-   flicker entry and the line-check stagger. Fades advance for every actor
-   each frame, not only for actors drawn that frame. A gather repeated in the
+   flicker entry and the line-check stagger. "Drawn" means inside the main
+   or sky-zone frustum; the original also requires `SetupDynamics`'s
+   distance and owner tests and `OccludeBsp`'s span test, so OpenHP1 still
+   gathers for some actors the original would not draw. With a mirror or
+   warp portal in the map, every actor is lit. `GCache` can evict an unused
+   cache under memory pressure, which is not modelled. Some single-actor
+   updates also relight an actor that is not drawn. A gather repeated in the
    same frame does not fade further.
 7. `openhp1-map` decodes the BSP `SkyZoneInfo` actor's fixed location and
    Unreal rotator.
@@ -664,8 +680,8 @@ min/mag to point. The renderer does not cull by zones. The main pass
 skips actors whose current vertex bounds lie wholly outside the view
 frustum, with a one-unit margin, so it never drops a covered pixel. The
 original decides actor visibility through `OccludeBsp`, which is not
-modelled yet. Sky, portal, mirror and reflection passes draw every
-actor. Visible
+modelled yet. The sky-zone pass culls the same way with its own camera.
+Portal, mirror and reflection passes draw every actor. Visible
 vertex- and skeletal-mesh actors are decoded, lit, rendered, and can play
 serialized or runtime-selected animation sequences. Their transforms use
 HP1's upward-positive pitch, so their visual forward axis matches runtime

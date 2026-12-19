@@ -186,3 +186,134 @@ round:
 Ticking actors in parallel is not an option: `AActor::Tick` order,
 `TickParent` dependencies, and cross-actor script effects must match
 `Engine.dll` exactly.
+
+## Actor lighting round (2026-12-19)
+
+Measured in the profiling build with a visible window, the Modern
+renderer at 1600x1200 (XeGTAO, SMAA, detail textures), from a spare save
+slot of Grandstaircase_hub. Stage medians come from temporary,
+uncommitted timers over 240 frames.
+
+`e0d3911` added `Render.dll`'s actor light manager. `light_actors`
+relit every one of the 2,790 actors on the main thread each frame, which
+cost 14.4 ms and took the frame from about 27 ms to 38.7 ms. About two
+thirds of that was per-vertex shading in `ActorVertexLighting::color`.
+
+- Lights are still gathered serially in actor order, because gathering
+  advances each actor's light fades and caches. Vertex shading then runs
+  with `rayon`: it reads only the scene and the actor's gathered
+  lighting. Colours are compared and written back in actor order, so the
+  result matches a serial pass even if two actor ranges overlapped.
+  None overlapped in this map.
+- Sprite membership is looked up once per frame. Before, each actor
+  scanned the 1,031 sprites twice.
+- The gather's candidate set and the light export lookup hash with Fx
+  instead of SipHash.
+
+`light_actors` went from 14.4 ms to about 4.1 ms, and the frame from
+38.7 ms to about 27.5 ms. Of the rest, about 2 ms is the serial gather.
+
+The frame is main-thread bound: the CPU stages add up to the whole
+frame. Stage medians after this round:
+
+| Stage | Time |
+| --- | --- |
+| Runtime tick (`update_runtime`) | 12.4 ms |
+| Animation (`update_animations`) | 3.1 ms |
+| Actor lighting | 4.1 ms |
+| Scene vertex update | 4.3 ms |
+| Render encoding | 2.3 ms |
+| Everything else | about 1 ms |
+
+The runtime tick has the same flat profile as before: script events
+about 32%, physics about 30%, pawn pain about 10%. Built at `5508250`
+and run on the same save, the tick measured 11.1 ms and animation
+2.9 ms. About 1.2 ms of tick time has been added since. The 8.4 ms
+recorded in the earlier rounds was measured with an occluded window, so
+it is not directly comparable.
+
+A timestamp from `Queue::on_submitted_work_done` does not measure GPU
+time here. The callback only runs when wgpu is next polled, so it tracks
+the frame interval. GPU time needs timestamp queries.
+
+`Render.dll` gathers an actor's lights only when it draws that actor;
+the next section acts on that.
+
+### Runtime tick
+
+Builds were compared back to back from a fresh copy of the same save,
+twice each. The window was occluded in these runs (the display was
+asleep), so render encoding and present did not run. The tick measured
+about 10.1 ms there, against 12.4 ms with a visible window above, the
+same gap the earlier rounds saw. Only the relative change is comparable.
+
+- `FCollisionHash` cell indices are computed once when an actor is
+  indexed or moved, and once per query. Before, each candidate in a
+  sweep or line check converted twelve coordinates to cells. That test
+  was the largest self-time entry under actor physics.
+- `zone_physics` borrows the zone actor's instance instead of copying
+  every property of it, often the `LevelInfo`, for each physics actor
+  every tick. Its property readers go through `find_property`,
+  `default_field_value`, `resolved_object` and `resolve_reference`, none
+  of which read `self.instances` or `object_instances`. The instance is
+  therefore taken out of the map and put back, as the tick already does
+  for the ticking actor.
+
+Together these take the occluded tick from about 10.2 ms to 9.5 ms. The
+visible frame time for this round has not been measured.
+
+Keying the tick dependency field cache by class alone, with no `Arc`
+clone on a hit, measured under 0.1 ms and was dropped.
+`particle_emitters` still copies each particle actor's instance once a
+frame, about 0.3 ms, because it also reads its owner's properties.
+
+The tick profile is flat again. The largest self-time entries are
+`tick_dependency`, `instance_property` and `update_point_region` (about
+5% each), then `find_property` and `default_field_value`. The next real
+gain needs the structural change noted above: slot-indexed actor
+properties instead of hash maps keyed by field `ObjectId`.
+
+### Lighting only drawn actors
+
+In HP1's `Render.dll`, the light manager's `SetupForActor` (vtable
+`+8`) is called only from the actor draw functions (`DrawMesh`,
+`DrawLodMesh`, and the mesh paths at `0x10b0e920`, `0x10b0ff00` and
+`0x10b15090`). An actor that is not drawn is not gathered, and its
+`GCache` light cache stays as it was. `docs/renderer.md` records the
+details.
+
+- `Renderer::drawn_actors` computes each actor submission's bounds from
+  the scene's positions before lighting and tests them against the main
+  frustum and the sky-zone frustum. `render()` reuses those bounds, so
+  lighting and culling agree. With a mirror or warp portal in the map,
+  it returns `None` and every actor is lit.
+- The sky-zone pass now culls with its own frustum too. Before, it drew
+  every actor.
+- `light_actors` skips actors that are not drawn and `bHidden` actors.
+  Actors `Canvas.DrawActor` draws are lit when the canvas draws them,
+  and the overlay takes their colours from the scene.
+
+Per frame in this save, the main pass keeps about 107 of 1,990 actor
+submissions, about 26k of 331k actor vertices. About 50 actors are now
+shaded, against 311 before.
+
+Verification:
+
+- Offscreen frames of three fixed views in Grandstaircase_hub, after
+  eight lit frames each, in both renderers. They are byte-identical with
+  and without the gate (85, 246 and 602 drawn actors), and with and
+  without the sky-pass cull.
+- In the game, a temporary check compared the drawn bounds and camera
+  matrix with the ones `render()` used on every frame, through the
+  opening cutscene's camera moves. It found no differences, and no
+  canvas actor went unlit.
+
+The lighting stage went from 3.7 ms to 1.2 ms, back to back with an
+occluded window. The 1.2 ms includes the bounds pass, about 0.5 ms,
+which `render()` used to run itself. A visible run of the gated build
+measured about 24.1 ms per frame.
+
+Posing still shades every animated vertex with the actor's previous
+lighting, and `light_actors` overwrites those colours for drawn actors in
+the same frame. That duplicated shading is part of the 3.1 ms animation
+stage.
