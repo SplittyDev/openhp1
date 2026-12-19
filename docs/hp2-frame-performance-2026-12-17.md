@@ -329,3 +329,40 @@ actors each, it found none.
 
 In back-to-back visible runs, the animation stage went from 3.05 ms to
 2.78 ms, and the frame from about 23.2 ms to 22.4 ms.
+
+## Runtime tick profile (2026-12-19)
+
+A sample of the visible game, plus temporary per-class timers, split the
+per-actor tick (about 8.3 ms of the runtime stage) as follows:
+
+- UnrealScript `Tick` events: about 40%.
+- Physics: about 30%.
+- Pawn pain and zone checks: about 11%. Most of this is HP2's candles,
+  which are Pawns.
+- Property reads by name: about 18%, inside the parts above.
+
+About 270 classes take part, and none costs more than 0.9 ms per frame.
+The 46 jellybeans are the largest single group. They stay in
+`PHYS_Falling` and bounce in place every frame. That matches retail:
+`HProp.BounceIntoPlace.HitWall` halves and mirrors `Velocity` and plays a
+sound, and nothing in the state ever changes `Physics`.
+
+Config reads `stat` their INI file on every call (`PackageStore::
+config_values`); this is under 1% of the tick.
+
+### Cached property fields
+
+Native code reads the same few properties for every actor through
+`required_actor_property`, and `AActor::Tick` follows `TickParent`,
+`TickParent2` and `Owner` through `tick_dependency`. Both now cache each
+class's field by address: the class's package, the export index, and the
+fixed name's address and length. Every caller passes a literal name, and
+the signatures take `&'static str` to keep it that way. Each entry keeps
+its package alive, so its address cannot be reused. The field's zero value
+is filled the first time an instance lacks the field, as before.
+
+In four alternating visible runs, the runtime stage went from 11.54 ms to
+10.87 ms on average, and the frame from about 22.9 ms to 22.2 ms.
+
+`other_actor_property` still clones the other actor's whole property map
+on each call; it is about 2% of the tick.
