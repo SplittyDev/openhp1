@@ -485,7 +485,7 @@ impl ScriptRuntime {
             let actor = *targets
                 .get(&saved.actor)
                 .ok_or_else(|| save_error("snapshot frame actor is missing"))?;
-            let mut locals = std::collections::HashMap::new();
+            let mut locals = rustc_hash::FxHashMap::default();
             for (field, value) in &frame.locals {
                 locals.insert(*field, self.restore_frame_value(value)?);
             }

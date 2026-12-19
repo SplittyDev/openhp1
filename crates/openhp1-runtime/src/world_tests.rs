@@ -1259,7 +1259,7 @@ fn save_snapshot_runtime(root: &std::path::Path, value: i32) -> ScriptRuntime {
             state: class,
             frame: FrameSnapshot::from_save_parts(
                 12,
-                std::collections::HashMap::from([(5, Value::Object(1))]),
+                rustc_hash::FxHashMap::from_iter([(5, Value::Object(1))]),
             ),
             latent: LatentAction::FinishAnimation(7),
         },

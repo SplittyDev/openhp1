@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use openhp1_script::Bytecode;
 
@@ -176,7 +176,7 @@ impl FrameSnapshot {
     pub(crate) fn at(instruction_pointer: usize) -> Self {
         Self {
             instruction_pointer,
-            locals: HashMap::new(),
+            locals: HashMap::default(),
             iterators: Vec::new(),
         }
     }
@@ -238,11 +238,11 @@ impl<'a> Frame<'a> {
             expression_depth: 0,
             current_context: -1,
             context_parents: Vec::new(),
-            locals: HashMap::new(),
-            instance: HashMap::new(),
-            defaults: HashMap::new(),
-            array_element_defaults: HashMap::new(),
-            struct_members: HashMap::new(),
+            locals: HashMap::default(),
+            instance: HashMap::default(),
+            defaults: HashMap::default(),
+            array_element_defaults: HashMap::default(),
+            struct_members: HashMap::default(),
             hosted_instance: false,
             creating_iterator: false,
             suspend_requested: false,

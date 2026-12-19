@@ -40,7 +40,7 @@ fn byte_to_int_converts_a_boolean_instance_value() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut instance = HashMap::from([(7, Value::Bool(true))]);
+    let mut instance = HashMap::from_iter([(7, Value::Bool(true))]);
     let mut frame = Frame::new(&bytecode);
     assert_eq!(
         frame
@@ -66,7 +66,7 @@ fn run_with_instance(version: u16, bytes: Vec<u8>, instance: &mut HashMap<i32, V
 fn version_79_numbers_conversions_through_float_to_bool_one_higher() {
     // HP2's Core.dll: 0x3b is ByteToInt, 0x46 is FloatToBool, and 0x47
     // (ObjectToBool) keeps its slot.
-    let mut instance = HashMap::from([(7, Value::Byte(200)), (8, Value::Float(0.5))]);
+    let mut instance = HashMap::from_iter([(7, Value::Byte(200)), (8, Value::Float(0.5))]);
     let mut byte_to_int = vec![0x04, 0x3b, 0x01];
     byte_to_int.extend(7_i32.to_le_bytes());
     assert_eq!(
@@ -97,7 +97,7 @@ fn version_79_debug_info_is_skipped_without_a_debugger() {
     bytes.extend([0x04, 0x1d]);
     bytes.extend(42_i32.to_le_bytes());
     assert_eq!(
-        run_with_instance(79, bytes, &mut HashMap::new()),
+        run_with_instance(79, bytes, &mut HashMap::default()),
         Value::Int(42)
     );
 }
@@ -311,7 +311,7 @@ fn iterates_values_and_clears_the_output_slot() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut instance = HashMap::new();
+    let mut instance = HashMap::default();
     let mut frame = Frame::new(&bytecode);
     let result = frame
         .execute_with_instance(&mut instance, |request, _| match request {
@@ -854,7 +854,7 @@ fn bool_variable_remains_assignable() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut instance = HashMap::from([(7, Value::Bool(true))]);
+    let mut instance = HashMap::from_iter([(7, Value::Bool(true))]);
     let mut frame = Frame::new(&bytecode);
     assert_eq!(
         frame
@@ -985,8 +985,8 @@ fn context_reads_and_writes_remote_instance_fields() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut instance = HashMap::new();
-    let mut remote = HashMap::new();
+    let mut instance = HashMap::default();
+    let mut remote = HashMap::default();
     let mut frame = Frame::new(&bytecode);
     let result = frame
         .execute_with_instance(&mut instance, |request, _| match request {
@@ -1062,7 +1062,7 @@ fn object_context_reads_the_receivers_class_default() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut defaults = HashMap::new();
+    let mut defaults = HashMap::default();
     let result = Frame::new(&bytecode)
         .execute_hosted(|request| match request {
             FrameRequest::ResolveObject { reference: 1 } => {
@@ -1112,7 +1112,7 @@ fn context_reads_and_writes_remote_struct_members() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut remote = HashMap::new();
+    let mut remote = HashMap::default();
     let mut frame = Frame::new(&bytecode);
     frame.set_struct_member(
         9,
@@ -1233,7 +1233,7 @@ fn self_context_persists_instance_state_and_null_context_short_circuits() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut instance = HashMap::new();
+    let mut instance = HashMap::default();
     let mut frame = Frame::new(&bytecode);
     assert_eq!(
         frame
@@ -1273,7 +1273,7 @@ fn null_context_preserves_rotator_assignment_type() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut instance = HashMap::from([(7, Value::Rotator([1, 2, 3]))]);
+    let mut instance = HashMap::from_iter([(7, Value::Rotator([1, 2, 3]))]);
     let mut frame = Frame::new(&bytecode);
 
     assert_eq!(
@@ -1328,7 +1328,7 @@ fn hosted_instance_reads_and_writes_without_a_frame_copy() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut instance = HashMap::new();
+    let mut instance = HashMap::default();
     let mut frame = Frame::new(&bytecode);
     let result = frame
         .execute_hosted(|request| match request {
@@ -1508,7 +1508,7 @@ fn hosted_self_defaults_are_read_and_written_through_the_host() {
         bytes,
         tokens: Vec::new(),
     };
-    let mut defaults = HashMap::new();
+    let mut defaults = HashMap::default();
     let result = Frame::new(&bytecode)
         .execute_hosted(|request| match request {
             FrameRequest::GetDefault {
