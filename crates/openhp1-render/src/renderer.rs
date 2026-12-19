@@ -272,6 +272,8 @@ pub struct Renderer {
     sky_target: Option<SampledTarget>,
     bounds: SceneBounds,
     sky_zone: Option<openhp1_scene::SkyZone>,
+    /// Whether `drawn_actors` has computed this frame's actor bounds.
+    actor_bounds_current: bool,
     target_format: wgpu::TextureFormat,
     texture_layout: wgpu::BindGroupLayout,
     camera_layout: wgpu::BindGroupLayout,
@@ -1225,6 +1227,7 @@ impl Renderer {
             sky_target,
             bounds,
             sky_zone: scene.sky_zone,
+            actor_bounds_current: false,
             target_format,
             texture_layout,
             camera_layout,
@@ -1632,6 +1635,48 @@ impl Renderer {
         self.auto_uv += delta_time * AUTO_UV_PER_SECOND;
     }
 
+    /// Which scene actors this frame's passes will draw, by index, worked
+    /// out from the scene's current positions before they are uploaded.
+    /// Actor lighting uses it to light only drawn actors, as `Render.dll`
+    /// gathers an actor's lights only in its draw functions. The main and
+    /// sky passes then cull with these same bounds. `None` means any actor
+    /// may be drawn, because mirror and warp-portal views are not culled.
+    pub fn drawn_actors(
+        &mut self,
+        scene: &RenderScene,
+        camera: &Camera,
+        viewport_size: [u32; 2],
+    ) -> Option<Vec<bool>> {
+        if !self.mirrors.is_empty()
+            || !self.warp_portals.is_empty()
+            || scene.mesh.positions.len() != self.vertices.len()
+        {
+            return None;
+        }
+        self.submission
+            .update_actor_bounds_from_scene(&scene.mesh.positions);
+        self.actor_bounds_current = true;
+        let aspect = viewport_size[0] as f32 / viewport_size[1] as f32;
+        let mut frusta = vec![submission::ViewFrustum::from_view_projection(
+            camera.view_projection(aspect),
+        )];
+        // The sky pass runs when the sky zone and its target exist.
+        if let (Some(sky_zone), Some(_), Some(_), Some(_), Some(_)) = (
+            self.sky_zone,
+            self.sky_camera_buffer.as_ref(),
+            self.sky_camera_bind_group.as_ref(),
+            self.sky_blended_index_buffer.as_ref(),
+            self.sky_target.as_ref(),
+        ) {
+            frusta.push(submission::ViewFrustum::from_view_projection(
+                camera.for_sky_zone(sky_zone).view_projection(aspect),
+            ));
+        }
+        let mut drawn = Vec::new();
+        self.submission.mark_drawn_actors(&frusta, &mut drawn);
+        Some(drawn)
+    }
+
     pub fn render(
         &mut self,
         queue: &wgpu::Queue,
@@ -1673,7 +1718,11 @@ impl Renderer {
                 self.auto_uv / AUTO_UV_PER_SECOND,
             );
         }
-        self.submission.update_actor_bounds(&self.vertices);
+        // `drawn_actors` already found this frame's bounds from the same
+        // positions; reuse them so lighting and culling agree.
+        if !std::mem::take(&mut self.actor_bounds_current) {
+            self.submission.update_actor_bounds(&self.vertices);
+        }
         let main_frustum =
             submission::ViewFrustum::from_view_projection(camera.view_projection(aspect));
         let main_plan = self.submission.plan(
@@ -1714,9 +1763,13 @@ impl Renderer {
                     clip_plane: Vec4::ZERO.to_array(),
                 }),
             );
-            let sky_plan = self
-                .submission
-                .plan(sky_camera.position, None, &self.material_bindings);
+            let sky_frustum =
+                submission::ViewFrustum::from_view_projection(sky_camera.view_projection(aspect));
+            let sky_plan = self.submission.plan(
+                sky_camera.position,
+                Some(&sky_frustum),
+                &self.material_bindings,
+            );
             if !sky_plan.indices.is_empty() {
                 queue.write_buffer(
                     sky_blended_index_buffer,

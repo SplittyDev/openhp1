@@ -575,7 +575,8 @@ fn step(
     if let Err(error) = scene.refresh_corona_movers() {
         errors.record(frame, "corona movers", error);
     }
-    if let Err(error) = scene.light_actors(glam::Vec3::ZERO, Default::default(), delta_time()) {
+    if let Err(error) = scene.light_actors(glam::Vec3::ZERO, Default::default(), delta_time(), None)
+    {
         errors.record(frame, "actor lighting", error);
     }
     if std::env::var_os("PROBE_AIM_MOUSE").is_some()

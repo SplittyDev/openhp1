@@ -4,6 +4,7 @@ use glam::{Mat4, Vec3, Vec4};
 
 use crate::{
     ActorSubmission, BspNode, RenderScene, SurfaceMaterial, SurfaceMode, render_to_unreal,
+    unreal_to_render,
 };
 
 use super::Vertex;
@@ -143,6 +144,46 @@ impl SubmissionGeometry {
                 )
             })
             .collect_into_vec(&mut self.actor_bounds);
+    }
+
+    /// Recomputes each actor's bounds from the scene's positions, the same
+    /// bounds `update_actor_bounds` finds in the vertices built from them.
+    pub(super) fn update_actor_bounds_from_scene(&mut self, positions: &[Vec3]) {
+        use rayon::prelude::*;
+        self.actor_vertices
+            .par_iter()
+            .map(|range| {
+                let positions = positions.get(range.clone())?;
+                let first = unreal_to_render(*positions.first()?);
+                Some(
+                    positions
+                        .iter()
+                        .fold((first, first), |(minimum, maximum), &position| {
+                            let position = unreal_to_render(position);
+                            (minimum.min(position), maximum.max(position))
+                        }),
+                )
+            })
+            .collect_into_vec(&mut self.actor_bounds);
+    }
+
+    /// Marks every scene actor that has a submission `plan` keeps for at
+    /// least one of `frusta`.
+    pub(super) fn mark_drawn_actors(&self, frusta: &[ViewFrustum], drawn: &mut Vec<bool>) {
+        for (index, actor) in self.actor_submissions.iter().enumerate() {
+            let kept = match self.actor_bounds.get(index) {
+                Some(Some((minimum, maximum))) => frusta
+                    .iter()
+                    .any(|frustum| !frustum.excludes(*minimum, *maximum)),
+                _ => true,
+            };
+            if kept {
+                if drawn.len() <= actor.actor_index {
+                    drawn.resize(actor.actor_index + 1, false);
+                }
+                drawn[actor.actor_index] = true;
+            }
+        }
     }
 
     /// Plans one pass. With a frustum, actors whose current bounds lie wholly

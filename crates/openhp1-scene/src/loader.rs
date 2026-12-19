@@ -1693,6 +1693,12 @@ impl LoadedScene {
         (positions.len() == vertices.len()).then_some((vertices, positions))
     }
 
+    /// An actor's current vertex colours, for `vertices` of
+    /// [`Self::actor_render_positions`].
+    pub fn actor_render_colors(&self, vertices: Range<usize>) -> Option<&[Vec3]> {
+        self.render.mesh.vertex_colors.get(vertices)
+    }
+
     pub fn set_actor_hidden(&mut self, actor_index: usize, hidden: bool) -> Result<bool> {
         let actor = self
             .actors

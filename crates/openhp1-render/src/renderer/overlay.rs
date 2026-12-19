@@ -13,7 +13,7 @@ use std::ops::Range;
 
 use glam::Vec3;
 
-use super::{DynamicVertex, HDR_FORMAT, Renderer, ScenePass, SubmissionPlan};
+use super::{DynamicVertex, HDR_FORMAT, Renderer, ScenePass, SubmissionPlan, pack_vertex_color};
 use crate::unreal_to_render;
 
 /// One actor a `Canvas.DrawActor` call draws.
@@ -24,6 +24,8 @@ pub struct OverlayActor<'a> {
     /// The actor's Unreal-space positions for `vertices`. A hidden actor's
     /// drawn copy is collapsed, so the scene supplies the positions it keeps.
     pub positions: &'a [Vec3],
+    /// The actor's vertex colours, lit when the canvas drew it.
+    pub colors: &'a [Vec3],
     /// Clear the depth buffer first, so the actor covers everything drawn so
     /// far; otherwise it is depth tested against the frame.
     pub clear_z: bool,
@@ -102,19 +104,21 @@ impl Renderer {
             let Some(vertices) = self.vertices.get(actor.vertices.clone()) else {
                 continue;
             };
-            if vertices.len() != actor.positions.len() {
+            if vertices.len() != actor.positions.len() || vertices.len() != actor.colors.len() {
                 continue;
             }
             upload.clear();
-            upload.extend(
-                vertices
-                    .iter()
-                    .zip(actor.positions)
-                    .map(|(vertex, position)| DynamicVertex {
+            upload.extend(vertices.iter().zip(actor.positions).zip(actor.colors).map(
+                |((vertex, position), color)| {
+                    let [red, green, blue, _] = pack_vertex_color(*color, 1.0);
+                    DynamicVertex {
                         position: unreal_to_render(*position).to_array(),
+                        // Keep the opacity the scene upload packed.
+                        vertex_color: [red, green, blue, vertex.vertex_color[3]],
                         ..vertex.dynamic_part()
-                    }),
-            );
+                    }
+                },
+            ));
             queue.write_buffer(
                 &buffers.dynamic_vertices,
                 (actor.vertices.start * size_of::<DynamicVertex>()) as wgpu::BufferAddress,

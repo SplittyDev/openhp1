@@ -1019,7 +1019,7 @@ impl Graphics {
         scene.refresh_dynamic_lights()?;
         scene.refresh_corona_movers()?;
         let light_view = player_light_view(&player_view);
-        scene.light_actors(light_view.0, light_view.1, 0.0)?;
+        scene.light_actors(light_view.0, light_view.1, 0.0, None)?;
 
         let size = nonzero_size(window.inner_size());
         let instance = wgpu::Instance::default();
@@ -1446,7 +1446,13 @@ impl Graphics {
             }
         }
         let (eye, rotation) = self.light_view;
-        match self.scene.light_actors(eye, rotation, real_delta_time) {
+        let drawn =
+            self.renderer
+                .drawn_actors(&self.scene.render, &self.camera, self.presentation.size());
+        match self
+            .scene
+            .light_actors(eye, rotation, real_delta_time, drawn.as_deref())
+        {
             Ok(true) => self.vertices_dirty = true,
             Ok(false) => {}
             Err(error) => {
@@ -1577,6 +1583,11 @@ impl Graphics {
             self.graphics_settings.visible_flash(self.screen_flash),
         );
         if !canvas_layers.is_empty() {
+            for draw in canvas_layers.iter().flat_map(|layer| &layer.draws) {
+                if let Err(error) = self.scene.light_canvas_actor(draw.actor) {
+                    self.last_error = Some(format!("canvas actor lighting failed: {error:#}"));
+                }
+            }
             let overlay_actors = canvas_layers
                 .iter()
                 .map(|layer| {
@@ -1586,10 +1597,12 @@ impl Graphics {
                         .filter_map(|draw| {
                             let (vertices, positions) =
                                 self.scene.actor_render_positions(draw.actor)?;
+                            let colors = self.scene.actor_render_colors(vertices.clone())?;
                             Some(openhp1_render::OverlayActor {
                                 actor_index: draw.actor,
                                 vertices,
                                 positions,
+                                colors,
                                 clear_z: draw.clear_z,
                             })
                         })

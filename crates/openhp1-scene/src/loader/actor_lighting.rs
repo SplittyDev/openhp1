@@ -3,7 +3,8 @@
 //! `Render.dll` gathers an actor's lights each time it draws the actor: the
 //! lights fade in and out over frames, `LightType` animation and the
 //! `AmbientGlow` pulse change with time, and specular highlights follow the
-//! viewpoint. The scene therefore relights every lit actor once a frame.
+//! viewpoint. The scene therefore relights every drawn lit actor once a
+//! frame.
 
 use openhp1_map::{ActorLightingFrame, DynamicActorLight, LightAnimation};
 use rayon::prelude::*;
@@ -75,13 +76,23 @@ impl ActorLightingView {
 
 impl LoadedScene {
     /// Starts a frame seen from `eye` looking along `rotation`,
-    /// `delta_seconds` after the last, and relights every lit actor. Returns
-    /// whether any vertex colour changed.
+    /// `delta_seconds` after the last, and relights the lit actors drawn
+    /// this frame. Returns whether any vertex colour changed.
+    ///
+    /// `drawn` marks the actors the renderer will draw, by index; `None`
+    /// relights every actor. `Render.dll` gathers an actor's lights only in
+    /// its draw functions (`DrawMesh`, `DrawLodMesh` and the other mesh
+    /// paths call `GLightManager->SetupForActor`), so an actor that is not
+    /// drawn keeps its light cache unchanged. Its fades resume from there
+    /// with one frame's step when it is drawn again, because the step comes
+    /// from the frame time, not the time since the actor was last lit.
+    /// Actors `Canvas.DrawActor` draws are lit by `light_canvas_actor`.
     pub fn light_actors(
         &mut self,
         eye: Vec3,
         rotation: Rotator,
         delta_seconds: f32,
+        drawn: Option<&[bool]>,
     ) -> Result<bool> {
         let view = self.actor_lighting_view;
         self.actor_lighting_view = ActorLightingView::new(
@@ -100,17 +111,46 @@ impl LoadedScene {
             }
         }
         let relights = (0..self.actors.len())
-            .map(|actor_index| self.prepare_actor_relight(actor_index, sprites[actor_index]))
+            .map(|actor_index| {
+                let sprite = sprites[actor_index];
+                // `SetupDynamics` skips `bHidden` actors (flag bit 1 at
+                // `+0x28`), whose collapsed copies the renderer still keeps.
+                if !sprite
+                    && drawn.is_some_and(|drawn| {
+                        !drawn.get(actor_index).copied().unwrap_or(false)
+                            || self.hidden_actor_positions.contains_key(&actor_index)
+                    })
+                {
+                    return Ok(ActorRelight::Unchanged);
+                }
+                self.prepare_actor_relight(actor_index, sprite)
+            })
             .collect::<Result<Vec<_>>>()?;
-        let colors = relights
+        let shaded = relights
+            .iter()
+            .filter(|relight| matches!(relight, ActorRelight::Shade { .. }))
+            .collect::<Vec<_>>();
+        let mut colors = shaded
             .par_iter()
             .map(|relight| self.shade_actor_relight(relight))
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()?
+            .into_iter();
         let mut changed = false;
-        for (relight, colors) in relights.into_iter().zip(colors) {
+        for relight in relights {
+            let colors = match relight {
+                ActorRelight::Shade { .. } => colors.next().unwrap_or_default(),
+                _ => Vec::new(),
+            };
             changed |= self.apply_actor_relight(relight, colors);
         }
         Ok(changed)
+    }
+
+    /// Relights an actor `Canvas.DrawActor` draws this frame. The original
+    /// reaches the same light gather through `DrawActor` and `DrawMesh`. A
+    /// gather repeated in the same frame does not fade further.
+    pub fn light_canvas_actor(&mut self, actor_index: usize) -> Result<()> {
+        self.relight_actor_vertices_at(actor_index).map(|_| ())
     }
 
     /// Gathers `actor_index`'s lights for the current frame.
@@ -205,22 +245,53 @@ mod tests {
             yaw: 32768,
             ..Default::default()
         };
-        scene.light_actors(eye, rotation, 1.0 / 60.0).unwrap();
+        scene.light_actors(eye, rotation, 1.0 / 60.0, None).unwrap();
         let base = scene.render.mesh.vertex_colors.clone();
 
         assert!(scene.refresh_dynamic_lights().unwrap());
         // A non-static bMovable light skips the line check.
         assert!(!scene.dynamic_actor_lights[0].line_check);
-        assert!(scene.light_actors(eye, rotation, 1.0 / 60.0).unwrap());
+        assert!(scene.light_actors(eye, rotation, 1.0 / 60.0, None).unwrap());
         let lit = scene.render.mesh.vertex_colors.clone();
         assert!(lit[0].x > base[0].x, "{} <= {}", lit[0], base[0]);
         // An unchanged frame relights to the same colours.
-        assert!(!scene.light_actors(eye, rotation, 1.0 / 60.0).unwrap());
+        assert!(!scene.light_actors(eye, rotation, 1.0 / 60.0, None).unwrap());
 
         scene.actor_states[0].actor.light_type = 0;
         assert!(scene.refresh_dynamic_lights().unwrap());
-        scene.light_actors(eye, rotation, 1.0 / 60.0).unwrap();
+        scene.light_actors(eye, rotation, 1.0 / 60.0, None).unwrap();
         assert_eq!(scene.render.mesh.vertex_colors, base);
+    }
+
+    #[test]
+    fn only_drawn_actors_are_relit_and_others_keep_their_cache() {
+        let mut scene = lit_actor_scene();
+        let eye = glam::Vec3::new(200.0, 0.0, 0.0);
+        let rotation = openhp1_map::Rotator {
+            yaw: 32768,
+            ..Default::default()
+        };
+        scene.light_actors(eye, rotation, 1.0 / 60.0, None).unwrap();
+        let base = scene.render.mesh.vertex_colors.clone();
+        let cache = scene.actor_light_caches.get(&1).cloned();
+        assert!(scene.refresh_dynamic_lights().unwrap());
+
+        // Not drawn: no gather, so neither colours nor the cache change.
+        assert!(
+            !scene
+                .light_actors(eye, rotation, 1.0 / 60.0, Some(&[true, false]))
+                .unwrap()
+        );
+        assert_eq!(scene.render.mesh.vertex_colors, base);
+        assert_eq!(scene.actor_light_caches.get(&1).cloned(), cache);
+
+        // Drawn again, it picks up the dynamic light.
+        assert!(
+            scene
+                .light_actors(eye, rotation, 1.0 / 60.0, Some(&[false, true]))
+                .unwrap()
+        );
+        assert!(scene.render.mesh.vertex_colors[0].x > base[0].x);
     }
 
     #[test]
@@ -232,12 +303,12 @@ mod tests {
         scene.actor_states[0].actor.location = glam::Vec3::new(40.0, 0.0, 0.0);
         let eye = glam::Vec3::new(200.0, 0.0, 0.0);
         scene
-            .light_actors(eye, Default::default(), 1.0 / 60.0)
+            .light_actors(eye, Default::default(), 1.0 / 60.0, None)
             .unwrap();
         let base = scene.render.mesh.vertex_colors.clone();
         scene.refresh_dynamic_lights().unwrap();
         scene
-            .light_actors(eye, Default::default(), 1.0 / 60.0)
+            .light_actors(eye, Default::default(), 1.0 / 60.0, None)
             .unwrap();
         assert_eq!(scene.render.mesh.vertex_colors, base);
     }
