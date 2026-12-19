@@ -173,31 +173,42 @@ impl ScriptRuntime {
         let class = self
             .resolved_object(&class)
             .map_err(|error| error.to_string())?;
-        let instance = if zone_actor == current_actor {
-            current_instance.clone()
-        } else {
-            self.instances
-                .get(&zone_actor)
-                .cloned()
-                .ok_or_else(|| format!("zone actor {zone_actor} instance is active"))?
-        };
+        if zone_actor == current_actor {
+            return self.read_zone_physics(&class, current_instance);
+        }
+        // Borrow the zone's instance rather than copying it: the readers
+        // below look up fields and defaults, never `self.instances`.
+        let instance = self
+            .instances
+            .remove(&zone_actor)
+            .ok_or_else(|| format!("zone actor {zone_actor} instance is active"))?;
+        let physics = self.read_zone_physics(&class, &instance);
+        self.instances.insert(zone_actor, instance);
+        physics
+    }
+
+    fn read_zone_physics(
+        &mut self,
+        class: &ResolvedObject,
+        instance: &InstanceState,
+    ) -> std::result::Result<Option<ZonePhysics>, String> {
         if self
-            .optional_actor_bool(&class, &instance, "bKillZone")?
+            .optional_actor_bool(class, instance, "bKillZone")?
             .unwrap_or(false)
         {
             return Ok(None);
         }
         Ok(Some(ZonePhysics {
-            gravity: Vec3::from_array(self.actor_vector(&class, &instance, "ZoneGravity")?),
-            velocity: Vec3::from_array(self.actor_vector(&class, &instance, "ZoneVelocity")?),
-            ground_friction: self.actor_float(&class, &instance, "ZoneGroundFriction")?,
-            fluid_friction: self.actor_float(&class, &instance, "ZoneFluidFriction")?,
-            terminal_velocity: self.actor_float(&class, &instance, "ZoneTerminalVelocity")?,
-            water: self.actor_bool(&class, &instance, "bWaterZone")?,
+            gravity: Vec3::from_array(self.actor_vector(class, instance, "ZoneGravity")?),
+            velocity: Vec3::from_array(self.actor_vector(class, instance, "ZoneVelocity")?),
+            ground_friction: self.actor_float(class, instance, "ZoneGroundFriction")?,
+            fluid_friction: self.actor_float(class, instance, "ZoneFluidFriction")?,
+            terminal_velocity: self.actor_float(class, instance, "ZoneTerminalVelocity")?,
+            water: self.actor_bool(class, instance, "bWaterZone")?,
             pain: self
-                .optional_actor_bool(&class, &instance, "bPainZone")?
+                .optional_actor_bool(class, instance, "bPainZone")?
                 .unwrap_or(false),
-            damage_type: self.optional_actor_name(&class, &instance, "DamageType")?,
+            damage_type: self.optional_actor_name(class, instance, "DamageType")?,
         }))
     }
 
