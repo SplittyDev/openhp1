@@ -223,7 +223,7 @@ impl ScriptRuntime {
     pub(super) fn other_actor_property(
         &mut self,
         actor: usize,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<StoredValue, String> {
         let class = self
             .actor_classes
@@ -245,7 +245,7 @@ impl ScriptRuntime {
     pub(super) fn other_actor_bool(
         &mut self,
         actor: usize,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<bool, String> {
         match self.other_actor_property(actor, name)? {
             StoredValue::Value(Value::Bool(value)) => Ok(value),
@@ -256,7 +256,7 @@ impl ScriptRuntime {
     pub(super) fn other_actor_float(
         &mut self,
         actor: usize,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<f32, String> {
         match self.other_actor_property(actor, name)? {
             StoredValue::Value(Value::Float(value)) if value.is_finite() && value >= 0.0 => {
@@ -270,7 +270,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<f32, String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Value(Value::Float(value)) if value.is_finite() => Ok(value),
@@ -281,7 +281,7 @@ impl ScriptRuntime {
     pub(in crate::world) fn other_actor_object(
         &mut self,
         actor: usize,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<Option<ObjectId>, String> {
         match self.other_actor_property(actor, name)? {
             StoredValue::Object(value) => Ok(value),
@@ -292,7 +292,7 @@ impl ScriptRuntime {
     pub(in crate::world) fn other_actor_vector(
         &mut self,
         actor: usize,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<[f32; 3], String> {
         match self.other_actor_property(actor, name)? {
             StoredValue::Value(Value::Vector(value))
@@ -307,7 +307,7 @@ impl ScriptRuntime {
     pub(super) fn other_actor_rotator(
         &mut self,
         actor: usize,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<[i32; 3], String> {
         match self.other_actor_property(actor, name)? {
             StoredValue::Value(Value::Rotator(value)) => Ok(value),
@@ -349,7 +349,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
         index: usize,
     ) -> std::result::Result<[f32; 3], String> {
         match self.required_actor_property(class, instance, name)? {
@@ -373,7 +373,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
         index: usize,
     ) -> std::result::Result<[i32; 3], String> {
         match self.required_actor_property(class, instance, name)? {

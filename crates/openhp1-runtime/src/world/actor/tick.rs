@@ -182,29 +182,44 @@ impl ScriptRuntime {
             return Ok(None);
         }
         // Every actor reads these few fields each tick; look each class's
-        // field up once.
-        let key = (class.clone(), name);
-        let field = match self.tick_dependency_fields.get(&key) {
-            Some(field) => field.clone(),
-            None => {
-                let class = self.resolved_object(&key.0)?;
-                let field = self.find_property(&class, name, 0)?;
-                self.tick_dependency_fields.insert(key, field.clone());
-                field
-            }
-        };
-        let Some(field) = field else {
+        // field up once, and its constant zero value when first needed.
+        let key = (
+            class.package.as_ptr() as usize,
+            class.export_index,
+            name.as_ptr() as usize,
+            name.len(),
+        );
+        if !self.tick_dependency_fields.contains_key(&key) {
+            let package = Arc::clone(&class.package);
+            let class = self.resolved_object(&class.clone())?;
+            let field = self.find_property(&class, name, 0)?;
+            self.tick_dependency_fields.insert(
+                key,
+                TickDependencyField {
+                    _package: package,
+                    field,
+                    default: None,
+                },
+            );
+        }
+        let dependency = &self.tick_dependency_fields[&key];
+        let Some(field) = &dependency.field else {
             return Ok(None);
         };
         let stored = self
             .instances
             .get(&actor)
-            .and_then(|instance| instance.get(&field));
+            .and_then(|instance| instance.get(field));
         let default;
-        let value = match stored {
-            Some(value) => Some(value),
-            None => {
+        let value = match (stored, &dependency.default) {
+            (Some(value), _) => Some(value),
+            (None, Some(default)) => default.as_ref(),
+            (None, None) => {
+                let field = field.clone();
                 default = self.default_field_value(&field)?;
+                if let Some(dependency) = self.tick_dependency_fields.get_mut(&key) {
+                    dependency.default = Some(default.clone());
+                }
                 default.as_ref()
             }
         };
@@ -322,7 +337,7 @@ impl ScriptRuntime {
         actor: usize,
         class: &ResolvedObject,
         instance: &mut InstanceState,
-        callback: (&str, &str),
+        callback: (&'static str, &str),
         location: Vec3,
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<bool, String> {
@@ -999,7 +1014,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<f32, String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Value(Value::Float(value)) if value.is_finite() => Ok(value),

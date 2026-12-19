@@ -282,7 +282,13 @@ pub struct ScriptRuntime {
     /// are confirmed against the stored package path and name.
     field_lookups: HashMap<(usize, usize, usize, usize), FieldLookup>,
     /// `tick_dependency` fields by actor class and property name.
-    tick_dependency_fields: HashMap<(ObjectId, &'static str), Option<ObjectId>>,
+    /// Keyed by the class's package path address, export index and the
+    /// property name's address and length; each entry keeps that path alive.
+    tick_dependency_fields: HashMap<(usize, usize, usize, usize), TickDependencyField>,
+    /// Properties the native code reads by a fixed name, keyed by the
+    /// class's package address, export index and the name's address and
+    /// length; each entry keeps that package alive.
+    actor_property_fields: HashMap<(usize, usize, usize, usize), ActorPropertyField>,
     resolved_references: HashMap<(Arc<str>, i32), Option<ObjectId>>,
     /// Loaded packages by `ObjectId` source path, so resolving an object
     /// skips the package store's file-stem lookup.
@@ -414,6 +420,25 @@ impl std::hash::Hash for ObjectId {
         state.write(&bytes[bytes.len().saturating_sub(24)..]);
         state.write_usize(self.export_index);
     }
+}
+
+/// A property `AActor::Tick` follows, looked up once per actor class.
+struct TickDependencyField {
+    /// Holds the class's package path so the address in the key stays
+    /// unique.
+    _package: Arc<str>,
+    field: Option<ObjectId>,
+    /// The field's constant zero value, filled when first needed.
+    default: Option<Option<StoredValue>>,
+}
+
+/// A property native code reads by a fixed name, looked up once per class.
+struct ActorPropertyField {
+    /// Holds the class's package so the address in the key stays unique.
+    _package: Arc<Package>,
+    field: Option<ObjectId>,
+    /// The field's constant zero value, filled when first needed.
+    default: Option<Option<StoredValue>>,
 }
 
 struct FieldLookup {

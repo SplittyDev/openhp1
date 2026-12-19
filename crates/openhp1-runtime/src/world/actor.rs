@@ -54,6 +54,7 @@ impl ScriptRuntime {
             field_key_scratch: String::new(),
             field_lookups: HashMap::default(),
             tick_dependency_fields: HashMap::default(),
+            actor_property_fields: HashMap::default(),
             resolved_references: HashMap::default(),
             packages_by_source: HashMap::default(),
             zero_values: HashMap::default(),

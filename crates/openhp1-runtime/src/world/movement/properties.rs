@@ -182,18 +182,55 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<StoredValue, String> {
-        self.instance_property(class, instance, name)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| format!("actor property {name} is missing"))
+        // Native code reads the same few names for every actor; look each
+        // class's field up once, as `instance_property` would.
+        let key = (
+            Arc::as_ptr(&class.package) as *const () as usize,
+            class.export_index,
+            name.as_ptr() as usize,
+            name.len(),
+        );
+        if !self.actor_property_fields.contains_key(&key) {
+            let field = self
+                .find_property(class, name, 0)
+                .map_err(|error| error.to_string())?;
+            self.actor_property_fields.insert(
+                key,
+                ActorPropertyField {
+                    _package: Arc::clone(&class.package),
+                    field,
+                    default: None,
+                },
+            );
+        }
+        let entry = &self.actor_property_fields[&key];
+        let missing = || format!("actor property {name} is missing");
+        let Some(field) = &entry.field else {
+            return Err(missing());
+        };
+        if let Some(value) = instance.get(field) {
+            return Ok(value.clone());
+        }
+        if let Some(default) = &entry.default {
+            return default.clone().ok_or_else(missing);
+        }
+        let field = field.clone();
+        let default = self
+            .default_field_value(&field)
+            .map_err(|error| error.to_string())?;
+        if let Some(entry) = self.actor_property_fields.get_mut(&key) {
+            entry.default = Some(default.clone());
+        }
+        default.ok_or_else(missing)
     }
 
     pub(in crate::world) fn actor_bool(
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<bool, String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Value(Value::Bool(value)) => Ok(value),
@@ -205,7 +242,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<f32, String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Value(Value::Float(value)) if value.is_finite() && value >= 0.0 => {
@@ -219,7 +256,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<[f32; 3], String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Value(Value::Vector(value))
@@ -235,7 +272,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<Option<ObjectId>, String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Object(value) => Ok(value),
@@ -247,7 +284,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<u8, String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Value(Value::Byte(value)) => Ok(value),
@@ -259,7 +296,7 @@ impl ScriptRuntime {
         &mut self,
         class: &ResolvedObject,
         instance: &InstanceState,
-        name: &str,
+        name: &'static str,
     ) -> std::result::Result<[i32; 3], String> {
         match self.required_actor_property(class, instance, name)? {
             StoredValue::Value(Value::Rotator(value)) => Ok(value),
