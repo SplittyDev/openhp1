@@ -34,6 +34,10 @@ var detail_texture: texture_2d<f32>;
 var detail_sampler: sampler;
 
 override texture_lod_bias: f32 = -0.5;
+// Normalized depth a coplanar-chain polygon is pushed back by: eight steps of
+// a 32-bit float depth near the far plane, enough to lose every tie to the
+// world surface it shares a plane with.
+const COPLANAR_YIELD_DEPTH: f32 = 4.76837158203125e-7;
 
 fn sample_color(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleBias(color_texture, color_sampler, uv, texture_lod_bias);
@@ -112,9 +116,16 @@ fn vertex_main(
     @location(12) macro_texture_coordinates: vec2<f32>,
     @location(13) detail_texture_coordinates: vec2<f32>,
     @location(14) attachment_flags: vec2<u32>,
+    @location(15) coplanar_yield: f32,
 ) -> VertexOutput {
     var output: VertexOutput;
     output.clip_position = camera.view_projection * vec4(position, 1.0);
+    // A moving-brush polygon on a same-facing world surface comes after that
+    // surface in Render.dll's coplanar chain, which its span buffer draws in
+    // order, so the world surface wins where both cover a pixel.
+    if coplanar_yield > 0.5 {
+        output.clip_position.z += COPLANAR_YIELD_DEPTH * output.clip_position.w;
+    }
     output.environment_color = vec4(-1.0);
     if environment_map > 0.5 {
         let incident_offset = position - camera.camera_position.xyz;

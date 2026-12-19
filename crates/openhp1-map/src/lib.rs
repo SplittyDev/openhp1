@@ -8,6 +8,7 @@ mod level;
 mod lighting;
 mod mesh;
 mod model;
+mod moving_brush;
 mod polys;
 mod sky;
 
@@ -29,5 +30,6 @@ pub use lighting::{
 };
 pub use mesh::TriangleMesh;
 pub use model::Model;
+pub use moving_brush::{BrushFragment, filter_brush_polygon};
 pub use polys::{BrushPolygon, BrushPolys};
 pub use sky::{Rotator, SkyZone};

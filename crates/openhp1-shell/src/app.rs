@@ -1013,6 +1013,7 @@ impl Graphics {
             runtime.set_particle_counts(actor, emitted)?;
         }
         scene.sync_weapon_attachments(runtime.weapon_attachments()?)?;
+        scene.refresh_moving_brushes()?;
         scene.refresh_mover_lightmaps()?;
         scene.animate_lights(runtime.level_time_seconds()?)?;
         scene.refresh_dynamic_lights()?;
@@ -1403,6 +1404,13 @@ impl Graphics {
         }
         if let Ok(player) = self.runtime.player_ui_state() {
             self.game_ui.set_player_state(player);
+        }
+        match self.scene.refresh_moving_brushes() {
+            Ok(true) => self.vertices_dirty = true,
+            Ok(false) => {}
+            Err(error) => {
+                self.last_error = Some(format!("moving brush placement failed: {error:#}"));
+            }
         }
         match self.scene.refresh_mover_lightmaps() {
             Ok(true) => self.vertices_dirty = true,

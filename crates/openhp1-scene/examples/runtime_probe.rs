@@ -555,6 +555,9 @@ fn step(
         errors.record(frame, "pose sync", error);
     }
     // The game shell's per-frame lighting, seen from the origin.
+    if let Err(error) = scene.refresh_moving_brushes() {
+        errors.record(frame, "moving brushes", error);
+    }
     if let Err(error) = scene.refresh_mover_lightmaps() {
         errors.record(frame, "mover lighting", error);
     }

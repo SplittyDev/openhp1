@@ -64,6 +64,7 @@ struct Vertex {
     vertex_color: [u8; 4],
     normal: [f32; 3],
     environment_map: f32,
+    coplanar_yield: f32,
     lighting_coordinates: [f32; 2],
     lighting_index: u32,
     uv_effect_scale: [f32; 2],
@@ -100,6 +101,7 @@ struct DynamicVertex {
     vertex_color: [u8; 4],
     normal: [f32; 3],
     environment_map: f32,
+    coplanar_yield: f32,
 }
 
 impl Vertex {
@@ -125,6 +127,7 @@ impl Vertex {
             vertex_color: self.vertex_color,
             normal: self.normal,
             environment_map: self.environment_map,
+            coplanar_yield: self.coplanar_yield,
         }
     }
 }
@@ -143,11 +146,12 @@ const STATIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_
     14 => Uint32x2
 ];
 
-const DYNAMIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+const DYNAMIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     0 => Float32x3,
     5 => Unorm8x4,
     6 => Float32x3,
-    7 => Float32
+    7 => Float32,
+    15 => Float32
 ];
 
 /// The scene shader's vertex buffers: static fields in slot 0 and per-frame
@@ -618,6 +622,7 @@ impl Renderer {
                     .normalize_or_zero()
                     .to_array(),
                     environment_map: f32::from(material.environment_map),
+                    coplanar_yield: f32::from(material.behind_coplanar_world),
                     lighting_coordinates,
                     lighting_index: lightmap_index
                         .filter(|&index| index < scene.realtime_lightmaps.len())
@@ -2520,6 +2525,7 @@ fn refresh_vertex_chunk(
             .normalize_or_zero()
             .to_array();
         updated.environment_map = f32::from(material.environment_map);
+        updated.coplanar_yield = f32::from(material.behind_coplanar_world);
         if bytemuck::bytes_of(&updated) != bytemuck::bytes_of(vertex) {
             *vertex = updated;
             dirty.mark(index);
@@ -2776,7 +2782,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         locations.sort_unstable();
-        assert_eq!(locations, (0..15).collect::<Vec<_>>());
+        assert_eq!(locations, (0..16).collect::<Vec<_>>());
         for layout in &layouts {
             let end = layout
                 .attributes
@@ -2906,6 +2912,7 @@ mod tests {
                 vertex_color: [255; 4],
                 normal: [0.0, 1.0, 0.0],
                 environment_map: 0.0,
+                coplanar_yield: 0.0,
                 lighting_coordinates: [0.0; 2],
                 lighting_index: u32::MAX,
                 uv_effect_scale: [0.0; 2],
@@ -2923,6 +2930,7 @@ mod tests {
                 vertex_color: [255; 4],
                 normal: [0.0, 1.0, 0.0],
                 environment_map: 0.0,
+                coplanar_yield: 0.0,
                 lighting_coordinates: [0.0; 2],
                 lighting_index: u32::MAX,
                 uv_effect_scale: [0.0; 2],
@@ -3590,6 +3598,7 @@ mod tests {
             vertex_color: [255; 4],
             normal: [0.0, 1.0, 0.0],
             environment_map: 0.0,
+            coplanar_yield: 0.0,
             lighting_coordinates: [0.0; 2],
             lighting_index: u32::MAX,
             uv_effect_scale: [0.0; 2],

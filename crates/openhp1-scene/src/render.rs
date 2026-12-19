@@ -340,6 +340,11 @@ pub struct SurfaceMaterial {
     pub opacity: f32,
     /// Apply UE1's small sinusoidal BSP texture-coordinate motion.
     pub small_wavy: bool,
+    /// A moving-brush polygon that `Engine.dll`'s tracker appends to a
+    /// same-facing world node's coplanar chain. `Render.dll` draws it after
+    /// that world surface through its span buffer, so the world surface
+    /// shows wherever both cover the screen.
+    pub behind_coplanar_world: bool,
 }
 
 impl Default for SurfaceMaterial {
@@ -364,6 +369,7 @@ impl Default for SurfaceMaterial {
             texture_draw_scale: 1.0,
             opacity: 1.0,
             small_wavy: false,
+            behind_coplanar_world: false,
         }
     }
 }

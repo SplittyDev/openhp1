@@ -715,6 +715,28 @@ reason, such as an animated or changed light, lights the static image at the
 current frame. Modern lights mover texels at their current world positions
 every frame, which differs from the cached static image once a mover has
 moved.
+
+`Engine.dll`'s moving-brush tracker (HP1 `UnDynBsp.cpp`) inserts the polygons
+of every non-static brush actor into the level BSP and does so again whenever
+the brush's `Location` or `Rotation` differs from the placement it saved
+(`0x1038c260`). `FilterPoly` (`0x1038dd10`) walks each polygon from node 0
+with `FPoly::SplitWithPlaneFast`'s 0.25-unit tolerance, drops the parts that
+end in solid space, and remembers the last same-facing coplanar node it
+passed. `AddPolyFragment` (`0x1038d750`) appends such a fragment to the end of
+that node's `iPlane` chain. `Render.dll` draws a chain in order through its
+span buffer (`LAB_10b24d1b`), so a fully covered fragment is marked
+`NF_PolyOccluded` and skipped, and the world surface shows. The scene runs the
+same filter (`openhp1_map::filter_brush_polygon`) at load and whenever a
+tracked brush moves, and marks such a polygon's surface
+`behind_coplanar_world`. The scene shader pushes those polygons back by eight
+steps of normalized depth, so they lose every depth tie to the world surface
+on their plane. This removes the depth fighting of, for example, the floor
+patch of `Adv7SlythComRoom`'s turning room on the doorway floor, whose baked
+light map is black. Polygon parts in solid space are still drawn, but world
+surfaces hide them. Nodes added by other movers and the tracker's
+`PrecomputeSphereFilter` pruning are not modelled, and a fragment drawn
+before later coplanar world nodes in BSP order would show in retail where
+only those nodes cover it.
 Mesh actors instead pivot around
 their `Location + PrePivot` origin. Sprite actors use texture-sized quads
 aligned to the active UE1 view axes. `DT_Sprite` (1) draws as a sprite;

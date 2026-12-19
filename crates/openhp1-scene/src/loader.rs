@@ -42,6 +42,8 @@ mod geometry_reuse;
 mod light_animation;
 mod lumos;
 mod mover_lightmaps;
+mod moving_brushes;
+use moving_brushes::{TrackedBrush, place_brush_polygons};
 mod runtime_display;
 mod runtime_light;
 mod scripted_texture;
@@ -138,6 +140,8 @@ struct ActorRenderContext {
     /// Light maps of mover brush polygons, appended after the level model's
     /// light maps in scene order.
     brush_lightmaps: Vec<SceneBrushLightmap>,
+    /// Brushes `Engine.dll`'s moving-brush tracker places in the world BSP.
+    tracked_brushes: Vec<TrackedBrush>,
 }
 
 /// One mover brush polygon lit from its brush model's own light map, as
@@ -344,6 +348,7 @@ impl LoadedScene {
             decoded_textures: HashMap::new(),
             images: HashMap::new(),
             brush_lightmaps: Vec::new(),
+            tracked_brushes: Vec::new(),
         };
         let (actors, actor_states) = load_actors(
             &mut actor_render,
@@ -4452,6 +4457,7 @@ fn append_scene_actor_brush(
         decoded_textures,
         images,
         brush_lightmaps,
+        tracked_brushes,
         ..
     } = actor_render;
     let brush_model = match Model::decode(&brush_object.package, brush_object.export_index) {
@@ -4524,7 +4530,22 @@ fn append_scene_actor_brush(
         images,
         water_animations,
     ) {
-        Ok(Some(render)) => scene_actor.render = Some(render),
+        Ok(Some(render)) => {
+            // `Engine.dll`'s tracker follows every non-static brush
+            // (HP1 `0x1038cb80`).
+            if !state.static_actor {
+                place_brush_polygons(
+                    &world_model.nodes,
+                    &render_mesh.positions[render.vertices.clone()],
+                    &render_mesh.normals[render.vertices.clone()],
+                    &render_mesh.vertex_surfaces[render.vertices.clone()],
+                    materials,
+                );
+                tracked_brushes.retain(|tracked: &TrackedBrush| tracked.actor_index != actor_index);
+                tracked_brushes.push(TrackedBrush::new(actor_index, state));
+            }
+            scene_actor.render = Some(render);
+        }
         // A brush whose Polys hold no polygon, such as an empty CSG brush,
         // has nothing to draw.
         Ok(None) if polys.polygons.is_empty() => {}
@@ -6556,6 +6577,7 @@ fn surface_material(
         texture_draw_scale: 1.0,
         opacity: 1.0,
         small_wavy: false,
+        behind_coplanar_world: false,
     }
 }
 
@@ -8523,6 +8545,7 @@ mod tests {
                 decoded_textures: Default::default(),
                 images: Default::default(),
                 brush_lightmaps: Vec::new(),
+                tracked_brushes: Vec::new(),
             },
         }
     }
