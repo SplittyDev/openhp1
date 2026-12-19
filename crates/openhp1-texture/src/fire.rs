@@ -206,7 +206,7 @@ impl FireTexture {
             indices: vec![0; width as usize * height as usize],
             render_table: fire_render_table(self.render_heat),
             accumulator: 0.0,
-            prime_count: prime_count.max(48),
+            prime_count,
             prime_current: 0,
             min_frame_rate,
             max_frame_rate,
@@ -239,6 +239,9 @@ impl FireAnimation {
         rgba(&self.indices, palette, masked)
     }
 
+    /// `UTexture::Prime` (HP2 `Engine.dll` `0x10430370`), which
+    /// `UFractalTexture::Prime` defers to while `UClient::NoFractalAnim` is
+    /// false: one `ConstantTimeTick` per remaining `PrimeCount`.
     fn prime(&mut self, rng: &mut FireRng) {
         while self.prime_current < self.prime_count {
             self.prime_current += 1;
@@ -1544,7 +1547,7 @@ mod tests {
     }
 
     #[test]
-    fn prime_is_at_least_48_and_scheduler_ticks_once_per_update() {
+    fn prime_runs_prime_count_steps_and_scheduler_ticks_once_per_update() {
         let config = FireTexture {
             spark_type: 0,
             render_heat: 255,
@@ -1562,7 +1565,7 @@ mod tests {
             num_sparks: 0,
             sparks: vec![],
         };
-        for (requested, expected) in [(0, 48), (1, 48), (47, 48), (48, 48), (49, 49)] {
+        for (requested, expected) in [(0, 0), (1, 1), (47, 47), (48, 48), (49, 49)] {
             let mut rng = FireRng::new([0; 512], 0);
             let mut a = config
                 .animate_with_rng(8, 8, requested, 0.0, 0.0, &mut rng)
@@ -1584,9 +1587,9 @@ mod tests {
         for (width, height) in [(1, 8), (8, 4)] {
             let mut rng = FireRng::new([0; 512], 0);
             let mut animation = config
-                .animate_with_rng(width, height, 0, 0.0, 0.0, &mut rng)
+                .animate_with_rng(width, height, 3, 0.0, 0.0, &mut rng)
                 .unwrap();
-            assert_eq!(animation.prime_current, 48);
+            assert_eq!(animation.prime_current, 3);
             assert_eq!((animation.frame, animation.global_phase), (0, 0));
             assert_eq!(rng, FireRng::new([0; 512], 0));
             assert_eq!(animation.indices, vec![0; (width * height) as usize]);

@@ -6124,6 +6124,7 @@ fn decode_texture(
                 mip.width,
                 mip.height,
                 &mip.indices,
+                texture.prime_count,
                 texture.min_frame_rate,
                 texture.max_frame_rate,
             )
@@ -6848,10 +6849,10 @@ mod tests {
         let mut first_prime_rng = FireRng::new([0; 512], 0);
         let mut second_prime_rng = FireRng::new([0; 512], 0);
         let first = config
-            .animate_with_rng(8, 8, 0, 0.0, 0.0, &mut first_prime_rng)
+            .animate_with_rng(8, 8, 48, 0.0, 0.0, &mut first_prime_rng)
             .unwrap();
         let second = config
-            .animate_with_rng(8, 8, 0, 0.0, 0.0, &mut second_prime_rng)
+            .animate_with_rng(8, 8, 48, 0.0, 0.0, &mut second_prime_rng)
             .unwrap();
         let first_id = crate::SceneObjectId {
             package: "first".to_owned(),

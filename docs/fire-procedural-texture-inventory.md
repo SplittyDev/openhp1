@@ -101,21 +101,27 @@ checklists preserve the direct state transition without inventing a name.
 
 ## Shared fractal scheduling and priming
 
-`UFractalTexture::Prime` directly raises `PrimeCount` to at least 48. An
-already-primed object returns. A null client or zero `Client+0x54` takes the
-base/delegated Prime path; only a nonzero field is temporarily written to zero
-for the virtual constant-time tick loop and then restored as literal `1`
-([F:4864-5088](../res/Ghidra_Fire.c#L4864)). This is the source-backed behavior;
-no semantic field name or arbitrary-old-value restoration is inferred.
+`UFractalTexture::Prime` (`0x105077d0`) returns if the object is already
+primed. With a null client or a zero `Client+0x54` it defers to
+`UTexture::Prime` (HP2 `Engine.dll` `0x10430370`). That runs one virtual
+`ConstantTimeTick` per remaining `PrimeCount`, with no minimum. Only with a
+nonzero field does it raise `PrimeCount` to at least 48, write the field to
+zero for the tick loop, and then write `1`
+([F:4864-5088](../res/Ghidra_Fire.c#L4864)).
 
-- [x] Fire construction/first identity registration performs the exact
-      minimum-48 pre-visible Prime loop; the old 32-step static snapshot was
+`Engine.dll`'s `UClient::StaticConstructor` registers the config property
+`NoFractalAnim` at that offset. Every procedural `ConstantTimeTick` steps only
+while it is zero. No shipped HP1 or HP2 INI sets it, so the minimum-48 branch
+is never taken and textures prime their authored `PrimeCount`.
+
+- [x] Fire construction/first identity registration runs the `UTexture::Prime`
+      loop for the authored `PrimeCount`; the old 32-step static snapshot was
       removed ([fire.rs](../crates/openhp1-texture/src/fire.rs),
       [loader.rs](../crates/openhp1-scene/src/loader.rs)). Synthetic counts
       `0, 1, 47, 48, 49` cover the Fire loop.
-- [ ] Shared UWater, Wave, and Wet still need the same scheduler contract. Their
-      open work must preserve the direct null/zero/nonzero client branches
-      above rather than inventing a named field abstraction.
+- [x] Wave primes `PrimeCount` steps before its first cadence step
+      ([wave.rs](../crates/openhp1-texture/src/wave.rs)).
+- [ ] Wet still uses its own approximate scheduler.
 
 ## FireTexture behavior closure
 
@@ -133,7 +139,7 @@ implementation bodies at [F:11843](../res/Ghidra_Fire.c#L11843).
 - [x] Decode persistent Fire fields, exact eight-byte spark records, clamped
       active prefix/backing storage, the process-global 512-byte RNG transition,
       all `0x00..0x2b` redraw implementations, one exact wrapped scalar filter,
-      `PostDrawSparks`, minimum-48 priming, and the 1,024 initialized render
+      `PostDrawSparks`, `PrimeCount` priming, and the 1,024 initialized render
       entries. The object reserves 1,028 bytes at `+0x104..+0x507`, but native
       PostLoad initializes only the first `0x400` bytes; four trailing bytes are
       not additional sum-table entries ([fire.rs](../crates/openhp1-texture/src/fire.rs),
@@ -199,7 +205,7 @@ similar output is not sufficient to claim byte parity.
 - [ ] Preserve the single in-place `width*height/2` SourceFields byte buffer,
       alternating parity-0/parity-1 kernels, 1,536-byte table, 256 eight-byte
       drops, process-global Fire RNG, exact 22 redraw cases
-      (`0x00..0x13`, internal `0x40/0x41`), minimum-48 priming, and
+      (`0x00..0x13`, internal `0x40/0x41`), `PrimeCount` priming, and
       once-per-nonzero-update behavior when `MaxFrameRate==0`.
 - [ ] For `BASE-009B`, recover both optimized parity kernels with a mechanical
       instruction-order scalar port or native-harness synthetic goldens.

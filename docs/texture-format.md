@@ -152,12 +152,13 @@ repository.
   `WaterTexture` or `WaveTexture`, so an absent Wave property is zero.
 - **Priming.** Every procedural `ConstantTimeTick` (Fire, Wet, Wave, Ice)
   steps only while `UClient::NoFractalAnim` (`Client+0x54`) is false.
-  `UFractalTexture::Prime` (`0x105077d0`, the same in HP1) primes only while
-  it is true. It runs at least 48 `ConstantTimeTick` calls with the flag
-  cleared, sets the flag back to 1, and otherwise defers to `UTexture::Prime`.
-  Neither game's shipped INI sets `NoFractalAnim`, so animated fractal
-  textures start unprimed. Wave follows this. Fire's port still primes
-  unconditionally, which does not match.
+  While it is true, `UFractalTexture::Prime` (`0x105077d0`, the same in HP1)
+  runs at least 48 `ConstantTimeTick` calls with the flag cleared, then sets
+  the flag to 1. Otherwise it defers to `UTexture::Prime` (HP2 `Engine.dll` `0x10430370`),
+  which runs one `ConstantTimeTick` per remaining `PrimeCount` with no
+  minimum. Neither game's shipped INI sets `NoFractalAnim`, so Fire and Wave
+  prime exactly their authored `PrimeCount`. Wave does so before its first
+  cadence step.
 - **Random movers.** `DROP_RandomMover` (4, `0x1050658a`) writes `0xb9` into
   field A and `0x47` into field B at its cell. It then moves X and Y by
   `(second & 3) - (first & 3)` of two random draws each, masked by

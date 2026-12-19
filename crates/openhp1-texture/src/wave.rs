@@ -44,6 +44,8 @@ pub struct WaveAnimation {
     indices: Vec<u8>,
     drops: Vec<WaterDrop>,
     counter: u8,
+    prime_count: u8,
+    prime_current: u8,
     accumulator: f32,
     min_frame_rate: f32,
     max_frame_rate: f32,
@@ -57,6 +59,7 @@ impl WaveTexture {
         width: u32,
         height: u32,
         indices: &[u8],
+        prime_count: u8,
         min_frame_rate: f32,
         max_frame_rate: f32,
     ) -> Result<WaveAnimation> {
@@ -98,6 +101,8 @@ impl WaveTexture {
             indices: indices.to_vec(),
             drops: self.drops.clone(),
             counter: 0,
+            prime_count,
+            prime_current: 0,
             accumulator: 0.0,
             min_frame_rate,
             max_frame_rate,
@@ -113,12 +118,22 @@ impl WaveAnimation {
     }
 
     pub fn tick_with_rng(&mut self, delta_time: f32, rng: &mut FireRng) -> bool {
-        texture_tick_due(
+        // UTexture::Prime (HP2 Engine.dll 0x10430370), which
+        // UFractalTexture::Prime defers to while UClient::NoFractalAnim is
+        // false, runs one ConstantTimeTick per remaining PrimeCount before
+        // the texture is first used.
+        let mut primed = false;
+        while self.prime_current < self.prime_count {
+            self.prime_current += 1;
+            primed |= self.step(rng);
+        }
+        let due = texture_tick_due(
             &mut self.accumulator,
             delta_time,
             self.min_frame_rate,
             self.max_frame_rate,
-        ) && self.step(rng)
+        );
+        (due && self.step(rng)) || primed
     }
 
     pub fn indices(&self) -> &[u8] {
@@ -348,7 +363,7 @@ mod tests {
         for (width, height, seed, steps) in VECTORS {
             let size = (width * height) as usize;
             let mut animation = wave(Vec::new())
-                .animate(width, height, &vec![0; size], 0.0, 0.0)
+                .animate(width, height, &vec![0; size], 0, 0.0, 0.0)
                 .unwrap();
             animation.field = lcg(seed, size / 2);
             animation.light.copy_from_slice(&lcg(seed + 100, 1024));
@@ -379,6 +394,18 @@ mod tests {
     }
 
     #[test]
+    fn first_tick_primes_prime_count_steps_before_the_cadence_step() {
+        let mut animation = wave(Vec::new())
+            .animate(16, 16, &[0; 256], 3, 0.0, 0.0)
+            .unwrap();
+        let mut rng = FireRng::new([0; 512], 0);
+        assert!(animation.tick_with_rng(1.0, &mut rng));
+        assert_eq!((animation.prime_current, animation.counter), (3, 4));
+        assert!(animation.tick_with_rng(1.0, &mut rng));
+        assert_eq!(animation.counter, 5);
+    }
+
+    #[test]
     fn water_table_matches_the_native_constructor() {
         assert_eq!(water_table(0), 0);
         assert_eq!(water_table(0x200), 1);
@@ -397,7 +424,7 @@ mod tests {
             bytes: [0; 4],
         };
         let mut animation = wave(vec![drop])
-            .animate(16, 16, &[0; 256], 0.0, 0.0)
+            .animate(16, 16, &[0; 256], 0, 0.0, 0.0)
             .unwrap();
         let mut table = [0; 512];
         // Draws come from table[(index + 0x80) & 0xfc] for index 0, 4, 8, 12.
@@ -427,7 +454,7 @@ mod tests {
                 bytes: [0; 4],
             })
             .to_vec();
-        let mut animation = wave(drops).animate(16, 16, &[0; 256], 0.0, 0.0).unwrap();
+        let mut animation = wave(drops).animate(16, 16, &[0; 256], 0, 0.0, 0.0).unwrap();
         let mut rng = FireRng::new(lcg(7, 512).try_into().unwrap(), 0);
         for _ in 0..3 {
             animation.redraw_drops(&mut rng);
@@ -473,7 +500,7 @@ mod tests {
         };
         assert!(
             wave(vec![drop])
-                .animate(16, 16, &[0; 256], 0.0, 0.0)
+                .animate(16, 16, &[0; 256], 0, 0.0, 0.0)
                 .is_err()
         );
     }

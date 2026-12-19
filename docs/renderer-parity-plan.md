@@ -982,7 +982,7 @@ commit, and live-verification fields for each item.
         clamped `SparksLimit`/active `NumSparks`, native constructor defaults,
         and all 29 public plus internal spawned types in the complete 44-case
         `RedrawSparks` switch. The old divergent 32-step static snapshot is
-        removed; Fire first registration performs minimum-48 pre-visible Prime
+        removed; Fire first registration primes its authored `PrimeCount`
         ([fire.rs](../crates/openhp1-texture/src/fire.rs),
         [texture.rs](../crates/openhp1-texture/src/texture.rs)).
   - [x] Rebuild the 1,024 initialized render-table entries as
