@@ -1805,7 +1805,7 @@ impl LoadedScene {
     }
 
     pub fn tick_animations(&mut self, delta_time: f32) -> Result<bool> {
-        Ok(self.tick_animations_with_completions(delta_time)?.0)
+        Ok(self.tick_animations_with_completions(delta_time, true)?.0)
     }
 
     pub fn actor_animation_sequences(
@@ -1952,9 +1952,14 @@ impl LoadedScene {
             .map(|(minimum, maximum)| (minimum.to_array(), maximum.to_array()))
     }
 
+    /// Advances and poses the animated actors. `shade` also lights the
+    /// posed vertices with each actor's last gathered lighting; a caller
+    /// that relights the drawn actors after posing (`light_actors`) passes
+    /// `false`, and the posed vertices keep their colours until then.
     pub fn tick_animations_with_completions(
         &mut self,
         delta_time: f32,
+        shade: bool,
     ) -> Result<(bool, Vec<usize>)> {
         if delta_time <= 0.0 || !delta_time.is_finite() {
             return Ok((false, Vec::new()));
@@ -2054,7 +2059,7 @@ impl LoadedScene {
             let animations = &self.animations;
             let render = &self.render;
             work.par_iter()
-                .map(|work| pose_animation(&animations[work.animation], work.tween, render))
+                .map(|work| pose_animation(&animations[work.animation], work.tween, render, shade))
                 .collect::<Vec<_>>()
         };
         for (work, posed) in work.iter().zip(posed) {
@@ -2080,7 +2085,9 @@ impl LoadedScene {
                     self.render.mesh.positions[destination] = vertex.position;
                 }
                 self.render.mesh.normals[destination] = vertex.normal;
-                self.render.mesh.vertex_colors[destination] = vertex.color;
+                if let Some(color) = vertex.color {
+                    self.render.mesh.vertex_colors[destination] = color;
+                }
             }
             if work.tween == Some(1.0) {
                 animation.tween_from = None;
@@ -2817,7 +2824,8 @@ struct PoseWork {
 struct PosedVertex {
     position: Vec3,
     normal: Vec3,
-    color: Vec3,
+    /// `None` when posing does not shade.
+    color: Option<Vec3>,
 }
 
 struct PosedAnimation {
@@ -2826,12 +2834,13 @@ struct PosedAnimation {
     vertices: Vec<PosedVertex>,
 }
 
-/// Samples one animated actor's pose and lights its render vertices without
-/// touching shared scene state.
+/// Samples one animated actor's pose and, with `shade`, lights its render
+/// vertices, without touching shared scene state.
 fn pose_animation(
     animation: &AnimatedActorMesh,
     tween: Option<f32>,
     render: &RenderScene,
+    shade: bool,
 ) -> Result<PosedAnimation> {
     let sample = animation.sample()?;
     let positions = sample
@@ -2871,6 +2880,14 @@ fn pose_animation(
         .zip(&normals)
     {
         let position = corner + animation.fatness_offset * *normal;
+        if !shade {
+            vertices.push(PosedVertex {
+                position,
+                normal: *normal,
+                color: None,
+            });
+            continue;
+        }
         let surface = render.mesh.vertex_surfaces[destination];
         let unlit = animation.unlit
             || render
@@ -2894,7 +2911,7 @@ fn pose_animation(
         vertices.push(PosedVertex {
             position,
             normal: *normal,
-            color,
+            color: Some(color),
         });
     }
     Ok(PosedAnimation {

@@ -192,7 +192,7 @@ fn main() -> Result<()> {
         let timer_callbacks = runtime.timer_callbacks();
         let mut timer_actions = 0;
         for _ in 0..ticks {
-            let (_, completed) = scene.tick_animations_with_completions(1.0 / 60.0)?;
+            let (_, completed) = scene.tick_animations_with_completions(1.0 / 60.0, true)?;
             for (actor, delta) in scene.take_root_motions() {
                 let actions = runtime.apply_root_motion(actor, delta.to_array())?;
                 apply_actions(&mut scene, &mut runtime, actions, &mut stats, &mut deferred)?;

@@ -531,7 +531,7 @@ fn step(
         }
     };
 
-    match scene.tick_animations_with_completions(delta_time()) {
+    match scene.tick_animations_with_completions(delta_time(), true) {
         Ok((_, completed)) => {
             for (actor, delta) in scene.take_root_motions() {
                 match runtime.apply_root_motion(actor, delta.to_array()) {

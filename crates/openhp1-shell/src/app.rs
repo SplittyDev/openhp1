@@ -2031,7 +2031,10 @@ impl Graphics {
     }
 
     fn update_animations(&mut self, delta_time: f32) {
-        match self.scene.tick_animations_with_completions(delta_time) {
+        match self
+            .scene
+            .tick_animations_with_completions(delta_time, false)
+        {
             Ok((changed, completed)) => {
                 for (actor, delta) in self.scene.take_root_motions() {
                     match self.runtime.apply_root_motion(actor, delta.to_array()) {

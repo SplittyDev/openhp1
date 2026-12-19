@@ -869,7 +869,10 @@ impl ViewerApp {
         if !self.animations_playing {
             return;
         }
-        let completed = match self.scene.tick_animations_with_completions(delta_time) {
+        let completed = match self
+            .scene
+            .tick_animations_with_completions(delta_time, true)
+        {
             Ok((true, completed)) => {
                 self.vertices_dirty = true;
                 completed
