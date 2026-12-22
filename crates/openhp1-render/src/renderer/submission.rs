@@ -8,7 +8,7 @@ use crate::{
 };
 
 use super::Vertex;
-use super::batch::{DrawBatch, MaterialBinding, pipeline_index};
+use super::batch::{DrawBatch, MaterialBinding, material_binding, pipeline_index};
 
 /// World units an actor's bounds may lie outside a frustum plane and still
 /// be submitted, so culling never removes a sliver the GPU would draw.
@@ -290,10 +290,25 @@ impl SubmissionGeometry {
         plan
     }
 
-    /// The surface bindings of the last refresh, when its surface materials
-    /// equal `materials`.
-    pub(super) fn surface_bindings_for(&self, materials: &[SurfaceMaterial]) -> Option<&[usize]> {
-        (self.materials == materials).then_some(&self.surface_bindings)
+    /// The surface bindings of the last refresh, when `materials` bind the
+    /// same way. Fields that do not reach a binding, such as the opacity of
+    /// a fading actor, may differ.
+    pub(super) fn surface_bindings_for(
+        &self,
+        materials: &[SurfaceMaterial],
+        fallback_texture: usize,
+        detail_textures: bool,
+    ) -> Option<&[usize]> {
+        let binding = |material: &SurfaceMaterial| {
+            material_binding(*material, fallback_texture, detail_textures)
+        };
+        (self.materials.len() == materials.len()
+            && self
+                .materials
+                .iter()
+                .zip(materials)
+                .all(|(old, new)| old == new || binding(old) == binding(new)))
+        .then_some(&self.surface_bindings)
     }
 
     pub(super) fn refresh(&mut self, scene: &RenderScene, surface_bindings: Vec<usize>) -> bool {
@@ -317,11 +332,11 @@ impl SubmissionGeometry {
                     ));
         if geometry_changed {
             self.node_geometry = node_geometry(scene);
+            self.indices.clone_from(&scene.mesh.indices);
+            self.triangle_surfaces
+                .clone_from(&scene.mesh.triangle_surfaces);
+            self.triangle_nodes.clone_from(&scene.mesh.triangle_nodes);
         }
-        self.indices.clone_from(&scene.mesh.indices);
-        self.triangle_surfaces
-            .clone_from(&scene.mesh.triangle_surfaces);
-        self.triangle_nodes.clone_from(&scene.mesh.triangle_nodes);
         self.bsp_nodes.clone_from(&scene.mesh.bsp_nodes);
         if self.actor_submissions != scene.actor_submissions || geometry_changed {
             self.actor_submissions.clone_from(&scene.actor_submissions);
@@ -391,35 +406,40 @@ impl SubmissionGeometry {
         bindings: &[MaterialBinding],
     ) {
         let start_triangle = actor.indices.start / 3;
-        let triangles = self
-            .indices
-            .get(actor.indices.clone())
-            .unwrap_or_default()
-            .chunks_exact(3);
-        for (offset, triangle) in triangles.enumerate() {
-            let Some(&surface) = self.triangle_surfaces.get(start_triangle + offset) else {
-                continue;
-            };
-            if let Some(material) = self
+        let indices = self.indices.get(actor.indices.clone()).unwrap_or_default();
+        let surfaces = self
+            .triangle_surfaces
+            .get(start_triangle..)
+            .unwrap_or_default();
+        let surfaces = &surfaces[..surfaces.len().min(indices.len() / 3)];
+        let mut start = 0;
+        for run in surfaces.chunk_by(|left, right| left == right) {
+            let triangles = &indices[start * 3..(start + run.len()) * 3];
+            start += run.len();
+            let surface = run[0];
+            let Some(material) = self
                 .materials
                 .get(surface)
                 .filter(|material| material.mode != SurfaceMode::Hidden)
-            {
-                if material.mirror {
+            else {
+                continue;
+            };
+            if material.mirror {
+                for triangle in triangles.chunks_exact(3) {
                     plan.push_special(surface, triangle, SpecialKind::Mirror, &self.materials);
-                    continue;
                 }
-                plan.push_geometry(
-                    surface,
-                    triangle,
-                    GeometrySource::Actor {
-                        actor_index: actor.actor_index,
-                    },
-                    &self.materials,
-                    &self.surface_bindings,
-                    bindings,
-                );
+                continue;
             }
+            plan.push_geometry(
+                surface,
+                triangles,
+                GeometrySource::Actor {
+                    actor_index: actor.actor_index,
+                },
+                &self.materials,
+                &self.surface_bindings,
+                bindings,
+            );
         }
     }
 }
@@ -1093,5 +1113,105 @@ mod tests {
                 }
             ] if indices == &(0..6)
         ));
+    }
+
+    #[test]
+    fn surface_bindings_survive_a_fade_but_not_a_binding_change() {
+        let materials = vec![SurfaceMaterial::default(); 2];
+        let geometry = geometry(
+            scene(
+                0..6,
+                vec![0, 1],
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                materials.clone(),
+            ),
+            vec![0, 0],
+        );
+        let mut faded = materials.clone();
+        faded[1].opacity = 0.5;
+        assert_eq!(
+            geometry.surface_bindings_for(&faded, 1, true),
+            Some(&[0, 0][..])
+        );
+        let changes: [fn(&mut SurfaceMaterial); 5] = [
+            |material| material.texture = Some(0),
+            |material| material.mode = SurfaceMode::Translucent,
+            |material| material.two_sided = !material.two_sided,
+            |material| material.no_smooth = !material.no_smooth,
+            |material| material.unlit = !material.unlit,
+        ];
+        for change in changes {
+            let mut changed = materials.clone();
+            change(&mut changed[1]);
+            assert_eq!(geometry.surface_bindings_for(&changed, 1, true), None);
+        }
+        assert_eq!(
+            geometry.surface_bindings_for(&materials[..1], 1, true),
+            None
+        );
+    }
+
+    #[test]
+    fn actor_triangles_batch_by_surface_run_and_skip_hidden_ones() {
+        let materials = vec![
+            SurfaceMaterial::default(),
+            SurfaceMaterial {
+                mode: SurfaceMode::Hidden,
+                ..Default::default()
+            },
+            SurfaceMaterial {
+                mirror: true,
+                ..Default::default()
+            },
+        ];
+        // The last surface has no material.
+        let geometry = geometry(
+            scene(
+                0..24,
+                vec![0, 0, 1, 0, 2, 2, 9, 0],
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                materials.clone(),
+            ),
+            vec![0, 0, 0],
+        );
+        let mut plan = SubmissionPlan {
+            indices: Vec::new(),
+            commands: Vec::new(),
+        };
+        geometry.push_actor(
+            &ActorSubmission {
+                actor_index: 4,
+                indices: 0..24,
+                translucent_pass: false,
+            },
+            &mut plan,
+            &[material_binding(materials[0], 0, false)],
+        );
+        assert_eq!(
+            plan.indices,
+            (0..6).chain(9..18).chain(21..24).collect::<Vec<u32>>()
+        );
+        let commands = plan
+            .commands
+            .iter()
+            .map(|command| match command {
+                SubmissionCommand::Geometry { batch, .. } => ("geometry", batch.indices.clone()),
+                SubmissionCommand::Mirror { indices, .. } => ("mirror", indices.clone()),
+                _ => panic!("unexpected command"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [
+                ("geometry", 0..9),
+                ("mirror", 9..12),
+                ("mirror", 12..15),
+                ("geometry", 15..18),
+            ]
+        );
     }
 }

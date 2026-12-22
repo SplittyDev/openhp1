@@ -46,32 +46,39 @@ pub(super) fn attachment_enabled(material: SurfaceMaterial, detail_textures: boo
     ]
 }
 
-pub(super) fn material_bindings(
-    scene: &RenderScene,
+/// The bind group and pipeline a surface material draws with.
+pub(super) fn material_binding(
+    material: SurfaceMaterial,
     fallback_texture: usize,
     detail_textures: bool,
-) -> (Vec<MaterialBinding>, Vec<usize>) {
+) -> MaterialBinding {
     let texture = |index: Option<usize>| {
         index
             .filter(|index| *index < fallback_texture)
             .unwrap_or(fallback_texture)
     };
+    let [macro_enabled, detail_enabled] = attachment_enabled(material, detail_textures);
+    MaterialBinding {
+        texture: texture(material.texture),
+        macro_texture: texture(material.macro_texture),
+        detail_texture: texture(material.detail_texture),
+        no_smooth: material.no_smooth,
+        pipeline: pipeline_index(material),
+        macro_enabled,
+        detail_enabled,
+        lit: !material.unlit,
+    }
+}
+
+pub(super) fn material_bindings(
+    scene: &RenderScene,
+    fallback_texture: usize,
+    detail_textures: bool,
+) -> (Vec<MaterialBinding>, Vec<usize>) {
     let keys = scene
         .surface_materials
         .iter()
-        .map(|material| {
-            let [macro_enabled, detail_enabled] = attachment_enabled(*material, detail_textures);
-            MaterialBinding {
-                texture: texture(material.texture),
-                macro_texture: texture(material.macro_texture),
-                detail_texture: texture(material.detail_texture),
-                no_smooth: material.no_smooth,
-                pipeline: pipeline_index(*material),
-                macro_enabled,
-                detail_enabled,
-                lit: !material.unlit,
-            }
-        })
+        .map(|material| material_binding(*material, fallback_texture, detail_textures))
         .collect::<Vec<_>>();
     let mut unique = keys.clone();
     unique.sort_unstable();

@@ -1334,13 +1334,13 @@ impl Renderer {
         {
             return false;
         }
-        // Material bindings depend only on the surface materials and these
-        // inputs, which rarely change between frames.
+        // Material bindings depend only on parts of the surface materials and
+        // these inputs, which rarely change between frames.
         let inputs = (self.textures.len() - 1, self.settings.detail_textures);
         let unchanged = (self.material_binding_inputs == Some(inputs))
             .then(|| {
                 self.submission
-                    .surface_bindings_for(&scene.surface_materials)
+                    .surface_bindings_for(&scene.surface_materials, inputs.0, inputs.1)
             })
             .flatten();
         let (bindings, surface_bindings) = match unchanged {
@@ -1385,7 +1385,7 @@ impl Renderer {
             coronas.update_scene(scene);
         }
         self.lighting
-            .as_ref()
+            .as_mut()
             .is_none_or(|lighting| lighting.update(queue, scene))
             && self
                 .modern
