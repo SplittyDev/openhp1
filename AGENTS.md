@@ -103,7 +103,9 @@ committed copies.
 - Use `rayon` for data-parallel per-frame work whose items read shared state
   but write only their own output, such as scene vertex refresh and actor
   posing. Apply results in a fixed order. Never run UnrealScript, actor ticks,
-  or other order-dependent runtime logic in parallel.
+  or other order-dependent runtime logic in parallel. `openhp1-shell`
+  sizes the global pool to the performance cores at startup; do not size it
+  elsewhere.
 
 ## Package and object invariants
 
