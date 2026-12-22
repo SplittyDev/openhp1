@@ -398,6 +398,143 @@ In alternating visible runs, these took the runtime stage from about
 because it re-reads a file that changed on disk. It is about 2.5% of event
 time.
 
-Larger gains would need structural changes to the interpreter, such as
-struct values that do not allocate a `HashMap<String, Value>` per copy,
-and slot-indexed locals in place of maps.
+The next section measures the structural changes suggested here.
+
+## Interpreter cost breakdown (2026-12-22)
+
+Options A to C below are implemented; see "Implemented: A to C". The rest
+is not. The figures up to that section come from prototypes built outside
+the repository.
+
+### Method
+
+A headless harness restored the Grandstaircase_hub save, stepped it at a
+fixed 1/60 s with no player input, and timed only `ScriptRuntime::tick`.
+It is deterministic: repeated runs emit the same actions and write
+byte-identical saves, so it also checks behaviour. Timings are medians of
+five alternating rounds of 400 frames. The harness tick is faster than the
+game's (about 5.9 ms against 8.5 ms with an occluded window). Savings
+carried over in milliseconds, not as a percentage: A to C below saved
+1.32 ms in the harness and 1.24 ms in the game.
+
+### Where script time goes
+
+Script execution, including the natives it calls, is about 44% of the
+tick in the game and 47% in the harness. Shares of script time in the
+harness, by the innermost interpreter function:
+
+| Part | Share |
+| --- | --- |
+| Expression evaluation in `Frame` | 38% |
+| Call dispatch | 14% |
+| Argument copying and output comparison | 10% |
+| Binding locals and struct members | 8% |
+| Field reads | 7% |
+| Field writes | 7% |
+| Native bodies | 7% |
+| Probe-event check | 5% |
+| Everything else | 5% |
+
+About 17% of script time is allocation, spread over these parts.
+
+Per tick there are about 4,200 function frames, but only about 21,000
+expressions: five per frame. The cost is in starting functions, not in
+running them.
+
+- 2,713 of the 4,200 frames run `Actor.Tick`, whose body is empty
+  (`Return Nothing`). 1,913 are the actor's own `Tick` event, and 800 are
+  `Super.Tick` calls.
+- `HPawn.Tick`, mostly on the candles, runs 682 times. It is the most
+  expensive function, at about 1.1 ms with timers on. Most calls only call
+  `Super.Tick`, add to `fCurrTime` and return.
+- Functions average 1.2 zero-filled locals. Only two calls per tick have
+  `out` parameters, but every call copies its arguments and compares them.
+- About 143 struct values are read per tick.
+
+### Measured options
+
+A to C were stacked in this order, and D on top of them.
+
+| Option | Harness tick | Change |
+| --- | --- | --- |
+| Current code | 5.95 ms | |
+| A: leaner calls | 5.06 ms | -0.89 ms |
+| B: cached field access | 4.84 ms | -0.22 ms |
+| C: shared frame templates, compact locals | 4.63 ms | -0.21 ms |
+| D: cheaper `ObjectId` hash | 4.42 ms | -0.21 ms |
+
+- A skips functions with an empty body, copies arguments only when one
+  needs converting, compares outputs only for functions with `out`
+  parameters, and caches which functions are probe events.
+- B caches each field reference's target and whether its name needs special
+  handling. Before, every write copied the field's name and compared it with
+  the scene property names.
+- C keeps one template per function with its zeroed locals, struct members
+  and parameter bindings, and stores locals in a small vector.
+- D hashes the export index and path length instead of 24 path bytes.
+
+In the game with an occluded window, A to C took the runtime stage from
+8.52 ms to 7.28 ms (two alternating pairs). The visible frame time was not
+measured. On a Grounds_Night save the harness tick went from 1.52 ms to
+1.23 ms.
+
+The table timed B and C with a zero value read eagerly, which fails six
+tests. Reading it only when the instance lacks the field fixes those and
+costs the same (4.34 ms against 4.33 ms over three pairs). The game,
+Grounds_Night and scripted-input figures use the fixed version.
+
+D is one line, but it is blocked by the restore order below.
+
+### Implemented: A to C
+
+In five alternating harness rounds on the stairwell save, the tick went from
+5.53 ms to 4.31 ms, and from 64.5 to 51.2 million instructions. The game
+itself was only timed with the prototypes.
+
+- `is_empty_function` recognises a body that is only `return;`, decoded
+  through `Opcode::decode`. Such functions are not run, and an actor whose
+  `Tick` is empty is not registered for ticking.
+- `ScriptRuntime::function_infos` holds each function's script, flags,
+  `FrameTemplate` and parameter bindings. It assumes that a function's script
+  never changes once it has run, which holds because `ScriptRuntime::script`
+  only adds missing entries. A test that replaces a script must clear it.
+- `ScriptRuntime::field_infos` holds each field reference's target.
+  `is_scene_property` must list every name that `set_context_field` and
+  `scene_property_action` handle. A debug assertion on the write path catches
+  names that `scene_property_action` handles and the list lacks.
+
+The old and new code emitted the same actions and wrote byte-identical saves
+in seven runs: Grandstaircase_hub idle, and 900 frames of scripted walking,
+turning and jumping in Grandstaircase_hub, Grounds_Night and HP1's Lev_Tut1,
+Lev_Tut1b, Lev_Tut2 and Lev_Tut3. Four of the walking runs were repeated with
+debug assertions on. Combat and level travel were not covered.
+
+After A to C, script execution is about 1.5 ms of the harness tick. That is
+the most any further interpreter work could save.
+
+### Ideas that measured small
+
+- Struct values: copying every struct and array value read four extra times
+  added about 0.19 ms, so removing today's copy would save about 0.05 ms.
+- Slot-indexed locals: functions have so few locals that C's small vector
+  already covers them.
+- `other_actor_property`'s map clone is 0.6% of the tick in this scene.
+
+### Larger rewrites, not prototyped
+
+- Slot-indexed actor properties: doing the main property lookups twice added
+  0.30 ms. That is a lower bound, because the repeated lookups hit a warm
+  cache. The functions containing them are about 20% of the tick that is
+  left after C, which bounds the gain at about 0.9 ms. `InstanceState` is
+  named about 300 times in the runtime crate.
+- Compiling bytecode to a decoded form: expression evaluation is about
+  0.86 ms after C, which bounds the gain. Saved state frames store bytecode
+  offsets, so a compiled form must map back to them.
+
+### Restore order depends on hashing
+
+`saved_scene_actions` in `world/save.rs` walks an actor's property map in
+hash order and emits scene actions in that order. Changing the `ObjectId`
+hash therefore moved two actors after a restore. With the loop sorted, the
+harness gave identical results with either hash. Which order matches retail
+is not established. D must not land before this is fixed.
