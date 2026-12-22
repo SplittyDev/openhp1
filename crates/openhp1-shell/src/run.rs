@@ -24,12 +24,58 @@ use crate::{
     frontend::frontend_loader,
 };
 
+/// Gives the per-frame parallel work one thread per performance core. Each
+/// parallel step ends when its slowest thread does, so threads that land on
+/// efficiency cores make every step longer. Keeps rayon's own size when
+/// `RAYON_NUM_THREADS` is set or the core kinds are unknown.
+fn size_worker_pool() {
+    if env::var_os("RAYON_NUM_THREADS").is_some() {
+        return;
+    }
+    let Some(threads) = performance_cores() else {
+        return;
+    };
+    match rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+    {
+        Ok(()) => info!(threads, "sized the worker pool to the performance cores"),
+        Err(error) => warn!(%error, "could not size the worker pool"),
+    }
+}
+
+/// The performance cores of an Apple silicon Mac.
+#[cfg(target_os = "macos")]
+fn performance_cores() -> Option<usize> {
+    let output = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.perflevel0.logicalcpu"])
+        .output()
+        .ok()?;
+    parse_core_count(&output.stdout)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn performance_cores() -> Option<usize> {
+    None
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_core_count(output: &[u8]) -> Option<usize> {
+    std::str::from_utf8(output)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|&count| count > 0)
+}
+
 /// Runs `game` with the frontend `F` until the player exits. Executables call
 /// this from `main` with the profile of the original game they run.
 pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
     let settings = game.settings();
     let log_path = init_logging(&settings)?;
     info!(path = %log_path.display(), "logging game diagnostics");
+    size_worker_pool();
 
     let options = options()?;
     let installation = || match &options.game_dir {
@@ -350,5 +396,12 @@ mod tests {
         );
         assert!(saved_map_path(Path::new("/games/HP2"), "../escape.unr").is_err());
         assert!(saved_map_path(Path::new("/games/HP2"), "Maps/readme.txt").is_err());
+    }
+
+    #[test]
+    fn core_counts_parse_from_sysctl_output() {
+        assert_eq!(super::parse_core_count(b"16\n"), Some(16));
+        assert_eq!(super::parse_core_count(b"0\n"), None);
+        assert_eq!(super::parse_core_count(b""), None);
     }
 }

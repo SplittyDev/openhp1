@@ -17,6 +17,7 @@ openhp1-render = { path = "../openhp1-render" }
 openhp1-runtime = { path = "../openhp1-runtime" }
 openhp1-scene = { path = "../openhp1-scene" }
 pollster.workspace = true
+rayon.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wgpu.workspace = true

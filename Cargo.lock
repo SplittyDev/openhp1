@@ -2063,6 +2063,7 @@ dependencies = [
  "openhp1-runtime",
  "openhp1-scene",
  "pollster",
+ "rayon",
  "tracing",
  "tracing-subscriber",
  "wgpu",
