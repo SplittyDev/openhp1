@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use glam::Vec3;
 use openhp1_package::{ObjectReference, Package};
+use rayon::prelude::*;
 
 use crate::{Error, Model, Result, decode::index};
 
@@ -429,8 +430,7 @@ impl Model {
     ) -> Result<Vec<(usize, LightmapImage)>> {
         let context = self.lightmap_context(package)?;
         let mut ambient_cache = HashMap::new();
-        let mut light_cache = LightLookup::new(lights);
-        let mut images = Vec::with_capacity(self.light_maps.len());
+        let mut selection = Vec::new();
         for lightmap_index in 0..self.light_maps.len() {
             if let Some(selected) = selected
                 && !selected(lightmap_index)?
@@ -443,20 +443,30 @@ impl Model {
                 context.level_ambient,
                 &mut ambient_cache,
             )?;
-            images.push((
-                lightmap_index,
-                self.build_lightmap(
-                    package,
-                    lightmap_index,
-                    context.surfaces[lightmap_index],
-                    ambient,
-                    brightnesses,
-                    &mut light_cache,
-                    animation,
-                )?,
-            ));
+            selection.push((lightmap_index, ambient));
         }
-        Ok(images)
+        // Each image reads only shared state, so they build in parallel and
+        // keep their order; the first error in that order is reported.
+        selection
+            .par_iter()
+            .map_init(
+                || LightLookup::new(lights),
+                |light_cache, &(lightmap_index, ambient)| {
+                    let image = self.build_lightmap(
+                        package,
+                        lightmap_index,
+                        context.surfaces[lightmap_index],
+                        ambient,
+                        brightnesses,
+                        light_cache,
+                        animation,
+                    )?;
+                    Ok((lightmap_index, image))
+                },
+            )
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect()
     }
 
     /// The first surface of each light map, in BSP node order.
