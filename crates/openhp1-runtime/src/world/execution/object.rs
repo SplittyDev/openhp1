@@ -343,6 +343,35 @@ impl ScriptRuntime {
         Err(DispatchError::CallDepth)
     }
 
+    /// The field a frame's bytecode names, with what reading or writing it on
+    /// the executing actor needs.
+    fn field_info(
+        &mut self,
+        source: &Arc<Package>,
+        reference: i32,
+    ) -> DispatchResult<Option<Arc<FieldInfo>>> {
+        let key = (Arc::as_ptr(source) as *const () as usize, reference);
+        if let Some(info) = self.field_infos.get(&key) {
+            return Ok(Some(Arc::clone(info)));
+        }
+        let Some(field) = self.resolve_reference(source, reference)? else {
+            return Ok(None);
+        };
+        let object = self.resolved_object(&field)?;
+        let summary = object.package.summary();
+        let name = summary.name(summary.exports[object.export_index].object_name);
+        let is = |names: &[&str]| names.iter().any(|other| name.eq_ignore_ascii_case(other));
+        let info = Arc::new(FieldInfo {
+            _package: Arc::clone(source),
+            zero: OnceLock::new(),
+            field,
+            special_read: is(&["Player", "Class", "Name"]),
+            special_write: is_scene_property(name),
+        });
+        self.field_infos.insert(key, Arc::clone(&info));
+        Ok(Some(info))
+    }
+
     pub(in crate::world) fn context_field_value(
         &mut self,
         current_actor: usize,
@@ -351,6 +380,24 @@ impl ScriptRuntime {
         field: i32,
         current_instance: &InstanceState,
     ) -> DispatchResult<Value> {
+        // Most reads are ordinary fields of the executing actor.
+        if receiver == -1 {
+            let Some(info) = self.field_info(source, field)? else {
+                return Ok(Value::None);
+            };
+            if !info.special_read {
+                return match current_instance.get(&info.field) {
+                    Some(value) => self.frame_value(value),
+                    None => {
+                        if info.zero.get().is_none() {
+                            let object = self.resolved_object(&info.field)?;
+                            let _ = info.zero.set(self.zero_field_value(&object)?);
+                        }
+                        Ok(info.zero.get().cloned().flatten().unwrap_or(Value::None))
+                    }
+                };
+            }
+        }
         let (actor, context_object) = if receiver == -1 {
             (Some(current_actor), None)
         } else {
@@ -604,6 +651,50 @@ impl ScriptRuntime {
         current_instance: &mut InstanceState,
         actions: &mut Vec<ActorAction>,
     ) -> DispatchResult<()> {
+        // Most writes are fields of the executing actor that the scene does not
+        // track.
+        if receiver == -1 {
+            let Some(info) = self.field_info(source, field)? else {
+                return Ok(());
+            };
+            if !info.special_write {
+                let value = if super::plain(&value) {
+                    self.stored_value(source, &value)?
+                } else {
+                    let self_handle = self.object_handle(
+                        self.actor_objects.get(&current_actor).cloned().ok_or(
+                            DispatchError::UnregisteredActor {
+                                actor: current_actor,
+                            },
+                        )?,
+                    )?;
+                    self.stored_value(source, &concrete_self_value(&value, self_handle))?
+                };
+                debug_assert!(
+                    self.resolved_object(&info.field).is_ok_and(|field| {
+                        let summary = field.package.summary();
+                        let name = summary.name(summary.exports[field.export_index].object_name);
+                        scene_property_action(current_actor, name, &value).is_none()
+                    }),
+                    "is_scene_property misses a property the scene tracks"
+                );
+                if let Some(slot) = current_instance.get_mut(&info.field) {
+                    *slot = value;
+                } else {
+                    current_instance.insert(info.field.clone(), value);
+                }
+                if self.is_script_object(current_actor) {
+                    return Ok(());
+                }
+                return self
+                    .update_cached_collision_property(
+                        current_actor,
+                        &info.field,
+                        Some(current_instance),
+                    )
+                    .map_err(|message| DispatchError::UnresolvedObject { message });
+            }
+        }
         let Some(field) = self.resolve_reference(source, field)? else {
             return Ok(());
         };
@@ -844,6 +935,38 @@ pub(super) fn effective_assignment(
         .then(|| scene_property_action(actor, field_name, value))
         .flatten();
     (changed, action)
+}
+
+/// Whether writing a field of this name can project onto the scene. It must
+/// cover every name `set_context_field` and `scene_property_action` handle.
+fn is_scene_property(name: &str) -> bool {
+    const NAMES: [&str; 21] = [
+        "Base",
+        "bHidden",
+        "PrePivot",
+        "DrawType",
+        "Mesh",
+        "Physics",
+        "CollisionHeight",
+        "DrawScale",
+        "Style",
+        "ScaleGlow",
+        "Skin",
+        "MultiSkins",
+        "Texture",
+        "SkelAnim",
+        "AmbientGlow",
+        "LightBrightness",
+        "LightType",
+        "Fatness",
+        "Opacity",
+        "OtherSideActor",
+        "AnimFrame",
+    ];
+    NAMES.iter().any(|other| name.eq_ignore_ascii_case(other))
+        || is_unsupported_scene_property(name)
+        || DisplayFlag::from_field_name(name).is_some()
+        || LightProperty::from_field_name(name).is_some()
 }
 
 fn scene_property_action(

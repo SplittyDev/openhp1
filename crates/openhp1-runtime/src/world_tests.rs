@@ -2378,6 +2378,7 @@ fn final_function_calls_run_prebound_natives_and_propagate_failures() {
     bytes.extend([0x1f]);
     bytes.extend(b"Lev_Tut1\0");
     bytes.extend([0x24, 0x00, 0x28, 0x16]);
+    runtime.function_infos.clear();
     runtime.scripts.insert(
         object_id(&package, caller.export_index),
         caller_script(bytes),
@@ -4396,6 +4397,7 @@ fn looping_timer_catches_up_through_bytecode_and_honors_callback_mutation() {
     let mut reset_timer = vec![0x0e, 0x61, 0x18, 0x1e];
     reset_timer.extend(0.5_f32.to_le_bytes());
     reset_timer.extend([0x28, 0x16, 0x04, 0x0b]);
+    runtime.function_infos.clear();
     runtime
         .scripts
         .insert(timer_function.clone(), function(reset_timer));
@@ -4410,6 +4412,7 @@ fn looping_timer_catches_up_through_bytecode_and_honors_callback_mutation() {
         }) if (*remaining - 0.5).abs() < 1.0e-6 && (*rate - 0.5).abs() < 1.0e-6
     ));
 
+    runtime.function_infos.clear();
     runtime
         .scripts
         .insert(timer_function.clone(), function(vec![0x04, 0x0b]));
@@ -4417,6 +4420,7 @@ fn looping_timer_catches_up_through_bytecode_and_honors_callback_mutation() {
     assert_eq!(runtime.timer_callbacks(), 5);
     assert!(!runtime.timers.contains_key(&actor));
 
+    runtime.function_infos.clear();
     runtime.scripts.insert(
         timer_function,
         Arc::new(ScriptExport {
@@ -13595,6 +13599,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         [100.0, 0.0, 0.0],
         "a blocking moving brush must make ME_ReturnWhenEncroach restore the mover"
     );
+    runtime.function_infos.clear();
     runtime.scripts.insert(
         encroaching_on.clone(),
         function_script(encroaching_on.export_index, vec![0x04, 0x28]),
@@ -13632,6 +13637,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         rotation,
         "rotation-only MoveActor must leave overlap policy to EncroachingOn"
     );
+    runtime.function_infos.clear();
     runtime.scripts.insert(
         encroaching_on.clone(),
         function_script(encroaching_on.export_index, vec![0x04, 0x27]),
@@ -13789,6 +13795,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
     // HP2's ME_Really* encroach types skip MoveActor's line check, so the
     // same mover travels through the blocker and leaves the final overlap to
     // EncroachingOn, which accepts it here.
+    runtime.function_infos.clear();
     runtime.scripts.insert(
         encroaching_on.clone(),
         function_script(encroaching_on.export_index, vec![0x04, 0x28]),
@@ -13823,6 +13830,7 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
             Value::Byte(0),
         )
         .unwrap();
+    runtime.function_infos.clear();
     runtime.scripts.insert(
         encroaching_on.clone(),
         function_script(encroaching_on.export_index, vec![0x04, 0x27]),

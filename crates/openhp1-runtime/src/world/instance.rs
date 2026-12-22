@@ -1409,12 +1409,12 @@ impl ScriptRuntime {
         Ok(())
     }
 
-    pub(super) fn bind_frame_arguments(
+    /// The locals a function's parameters occupy: each one's field reference,
+    /// argument index, and whether it is an `out` parameter.
+    pub(super) fn argument_bindings(
         &mut self,
         source: &Arc<Package>,
         function: &ScriptExport,
-        arguments: &[Value],
-        frame: &mut Frame<'_>,
     ) -> DispatchResult<ArgumentBindings> {
         let key = ObjectId {
             package: Arc::clone(&source.summary().source),
@@ -1441,17 +1441,6 @@ impl ScriptRuntime {
             self.frame_arguments.insert(key, Arc::clone(&bindings));
             bindings
         };
-        // Core.dll's UObject::CallFunction zero-fills the new frame before it
-        // evaluates the arguments, so an omitted optional parameter keeps the
-        // zero value of its declared type.
-        for &(field, argument, _) in bindings.iter() {
-            if let Some(value) = arguments.get(argument)
-                && !matches!(value, Value::None)
-            {
-                frame.set_local(field, value.clone());
-            }
-        }
-        self.bind_frame_zero_values(source, function.export_index, &function.bytecode, frame)?;
         Ok(bindings)
     }
 

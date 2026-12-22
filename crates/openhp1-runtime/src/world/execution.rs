@@ -336,11 +336,39 @@ impl ScriptRuntime {
         if depth >= MAX_CALL_DEPTH {
             return Err(DispatchError::CallDepth);
         }
-        let script = self.script(function)?;
-        let singular = matches!(
-            &script.metadata,
-            ScriptMetadata::Function(metadata) if metadata.flags & FUNCTION_SINGULAR != 0
+        let key = (
+            Arc::as_ptr(&function.package) as *const () as usize,
+            function.export_index,
         );
+        let info = match self.function_infos.get(&key) {
+            Some(info) => Arc::clone(info),
+            None => {
+                let script = self.script(function)?;
+                let info = Arc::new(FunctionInfo {
+                    _package: Arc::clone(&function.package),
+                    empty: is_empty_function(&script),
+                    singular: matches!(
+                        &script.metadata,
+                        ScriptMetadata::Function(metadata) if metadata.flags & FUNCTION_SINGULAR != 0
+                    ),
+                    script,
+                    template: OnceLock::new(),
+                });
+                self.function_infos.insert(key, Arc::clone(&info));
+                info
+            }
+        };
+        if info.empty {
+            // Native hosts call at depth 0 and read back every argument.
+            if depth == 0
+                && let Some(output) = output_arguments
+            {
+                output.clear();
+                output.extend_from_slice(arguments);
+            }
+            return Ok(Value::None);
+        }
+        let singular = info.singular;
         if singular && !self.singular_actors.insert(actor) {
             return Ok(Value::None);
         }
@@ -353,7 +381,7 @@ impl ScriptRuntime {
             actions,
             depth,
             output_arguments,
-            &script,
+            &info,
         );
         if singular {
             self.singular_actors.remove(&actor);
@@ -372,8 +400,9 @@ impl ScriptRuntime {
         actions: &mut Vec<ActorAction>,
         depth: usize,
         output_arguments: Option<&mut Vec<Value>>,
-        script: &ScriptExport,
+        info: &FunctionInfo,
     ) -> DispatchResult<Value> {
+        let script = &*info.script;
         if let ScriptMetadata::Function(metadata) = &script.metadata {
             if metadata.native_index != 0 {
                 let output = self.dispatch_native_call(
@@ -386,7 +415,10 @@ impl ScriptRuntime {
                     actions,
                     depth,
                 )?;
-                if let Some(output_arguments) = output_arguments {
+                // Script callers only look at arguments that changed.
+                if let Some(output_arguments) = output_arguments
+                    && (depth == 0 || !output.outputs.is_empty())
+                {
                     output_arguments.clear();
                     output_arguments.extend_from_slice(arguments);
                     for (index, value) in &output.outputs {
@@ -515,10 +547,33 @@ impl ScriptRuntime {
             }
         }
 
-        let mut frame = Frame::new(&script.bytecode);
-        self.bind_struct_members(function, &script.bytecode, &mut frame)?;
-        let argument_bindings =
-            self.bind_frame_arguments(&function.package, &script, arguments, &mut frame)?;
+        let (template, argument_bindings) = match info.template.get() {
+            Some(template) => template,
+            None => {
+                let mut frame = Frame::new(&script.bytecode);
+                self.bind_struct_members(function, &script.bytecode, &mut frame)?;
+                // Core.dll's UObject::CallFunction zero-fills the new frame
+                // before it evaluates the arguments, so an omitted optional
+                // parameter keeps the zero value of its declared type.
+                self.bind_frame_zero_values(
+                    &function.package,
+                    script.export_index,
+                    &script.bytecode,
+                    &mut frame,
+                )?;
+                let bindings = self.argument_bindings(&function.package, script)?;
+                info.template
+                    .get_or_init(|| (frame.into_template(), bindings))
+            }
+        };
+        let mut frame = Frame::from_template(&script.bytecode, template);
+        for &(field, argument, _) in argument_bindings.iter() {
+            if let Some(value) = arguments.get(argument)
+                && !matches!(value, Value::None)
+            {
+                frame.set_local(field, value.clone());
+            }
+        }
         let result = frame
             .execute_hosted(|request| {
                 let result = match request {
@@ -616,8 +671,11 @@ impl ScriptRuntime {
                 result.map_err(|error| error.to_string())
             })
             .map_err(DispatchError::from);
-        if let Some(output_arguments) = output_arguments {
-            copy_output_arguments(arguments, &argument_bindings, &frame, output_arguments);
+        // Script callers only look at arguments that changed.
+        if let Some(output_arguments) = output_arguments
+            && (depth == 0 || argument_bindings.iter().any(|binding| binding.2))
+        {
+            copy_output_arguments(arguments, argument_bindings, &frame, output_arguments);
         }
         result
     }
@@ -1133,6 +1191,34 @@ fn skin_package_is_compatible(skin_package: &str, mesh_name: &str) -> bool {
     skin_package.contains(&format!("{mesh_name}skins"))
 }
 
+/// Whether a function is script whose whole body is `return;`, which the
+/// compiler emits for an empty one. Version 61 encodes `Return` without the
+/// value expression, so its functions never match.
+pub(super) fn is_empty_function(script: &ScriptExport) -> bool {
+    let ScriptMetadata::Function(metadata) = &script.metadata else {
+        return false;
+    };
+    let version = script.bytecode.version;
+    metadata.native_index == 0
+        && metadata.flags & FUNCTION_NATIVE == 0
+        && version > 61
+        && matches!(
+            script.bytecode.bytes[..],
+            [first, second]
+                if Opcode::decode(first, version) == Opcode::Return
+                    && Opcode::decode(second, version) == Opcode::Nothing
+        )
+}
+
+/// Whether a value means the same in every package and on every receiver, so
+/// that `concrete_self_value` and `portable_call_value` leave it unchanged.
+fn plain(value: &Value) -> bool {
+    !matches!(
+        value,
+        Value::Object(-1) | Value::Name(_) | Value::Array(_) | Value::Struct(_)
+    )
+}
+
 fn concrete_self_value(value: &Value, self_handle: i32) -> Value {
     match value {
         Value::Object(-1) => Value::Object(self_handle),
@@ -1177,11 +1263,14 @@ pub(super) fn portable_call_value(
 }
 
 fn portable_call_arguments<'a>(
-    source: &Package,
-    target: &Package,
+    source: &Arc<Package>,
+    target: &Arc<Package>,
     arguments: &'a [Value],
 ) -> std::result::Result<std::borrow::Cow<'a, [Value]>, String> {
-    if source.summary().source == target.summary().source {
+    if Arc::ptr_eq(source, target)
+        || arguments.iter().all(plain)
+        || source.summary().source == target.summary().source
+    {
         return Ok(std::borrow::Cow::Borrowed(arguments));
     }
     arguments
@@ -1218,9 +1307,6 @@ fn copy_native_output_arguments(
 ) -> std::result::Result<(), String> {
     output_arguments.clear();
     output_arguments.extend_from_slice(arguments);
-    if !matches!(index, 0xe5 | 0xe6) {
-        return Ok(());
-    }
     let [Value::Rotator(rotation), _, _, _] = arguments else {
         return Err(format!(
             "GetAxes expects a rotator and three vectors, found {}",
@@ -1379,6 +1465,7 @@ fn mpeg_duration(data: &[u8]) -> std::result::Result<f32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openhp1_script::FunctionMetadata;
 
     #[test]
     fn self_is_concrete_for_call_arguments_and_object_comparisons() {
@@ -1527,6 +1614,51 @@ mod tests {
                 }),
             ),
         );
+    }
+
+    #[test]
+    fn only_script_that_just_returns_is_an_empty_function() {
+        let function = |version, bytes: &[u8], native_index, flags| ScriptExport {
+            export_index: 0,
+            class_name: "Function".to_owned(),
+            base_field: ObjectReference::None,
+            next_field: ObjectReference::None,
+            script_text: ObjectReference::None,
+            children: ObjectReference::None,
+            friendly_name: 0,
+            line: 0,
+            text_position: 0,
+            bytecode: Bytecode {
+                version,
+                raw_len: bytes.len(),
+                bytes: bytes.to_vec(),
+                tokens: Vec::new(),
+            },
+            metadata: ScriptMetadata::Function(FunctionMetadata {
+                parameter_size: None,
+                native_index,
+                parameter_count: None,
+                operator_precedence: 0,
+                return_value_offset: None,
+                flags,
+                replication_offset: None,
+            }),
+        };
+        let empty = [0x04, 0x0b];
+        assert!(is_empty_function(&function(76, &empty, 0, 0)));
+        assert!(is_empty_function(&function(79, &empty, 0, 0)));
+        // Version 61 returns without reading a value.
+        assert!(!is_empty_function(&function(61, &empty, 0, 0)));
+        assert!(!is_empty_function(&function(79, &empty, 130, 0)));
+        assert!(!is_empty_function(&function(
+            79,
+            &empty,
+            0,
+            FUNCTION_NATIVE
+        )));
+        // `return true;`
+        assert!(!is_empty_function(&function(79, &[0x04, 0x27], 0, 0)));
+        assert!(!is_empty_function(&function(79, &[0x0b, 0x04, 0x0b], 0, 0)));
     }
 
     #[test]

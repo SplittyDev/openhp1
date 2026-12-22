@@ -3,6 +3,28 @@ use openhp1_script::Bytecode;
 use super::*;
 
 #[test]
+fn frames_from_one_template_do_not_share_locals() {
+    let bytecode = Bytecode {
+        version: 79,
+        raw_len: 0,
+        bytes: Vec::new(),
+        tokens: Vec::new(),
+    };
+    let mut prepared = Frame::new(&bytecode);
+    prepared.set_local(7, Value::Int(0));
+    let template = prepared.into_template();
+
+    let mut first = Frame::from_template(&bytecode, &template);
+    first.set_local(7, Value::Int(5));
+    first.set_local(8, Value::Int(6));
+    assert_eq!(first.local(7), Some(&Value::Int(5)));
+
+    let second = Frame::from_template(&bytecode, &template);
+    assert_eq!(second.local(7), Some(&Value::Int(0)));
+    assert_eq!(second.local(8), None);
+}
+
+#[test]
 fn executes_assignment_native_call_and_return() {
     let mut bytes = vec![0x0f, 0x00];
     bytes.extend(7_i32.to_le_bytes());

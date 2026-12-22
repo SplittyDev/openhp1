@@ -428,9 +428,22 @@ impl ScriptRuntime {
         actor_class: &ResolvedObject,
         function: &ResolvedObject,
     ) -> DispatchResult<bool> {
+        let key = (
+            Arc::as_ptr(&function.package) as *const () as usize,
+            function.export_index,
+        );
         let summary = function.package.summary();
         let name = summary.name(summary.exports[function.export_index].object_name);
-        if probe_event_index(name).is_none()
+        let probe = match self.probe_functions.get(&key) {
+            Some(probe) => probe.1,
+            None => {
+                let probe = probe_event_index(name).is_some();
+                self.probe_functions
+                    .insert(key, (Arc::clone(&function.package), probe));
+                probe
+            }
+        };
+        if !probe
             || self.execution_class_id(actor)
                 != Some(object_id(&actor_class.package, actor_class.export_index))
         {
@@ -470,7 +483,10 @@ impl ScriptRuntime {
                 0,
             )?
         };
-        if let Some(function) = function {
+        // Most actors inherit the empty `Actor.Tick`; running it does nothing.
+        if let Some(function) = function
+            && !execution::is_empty_function(&*self.script(&function)?)
+        {
             self.tick_functions.insert(actor, function);
         } else {
             self.tick_functions.remove(&actor);

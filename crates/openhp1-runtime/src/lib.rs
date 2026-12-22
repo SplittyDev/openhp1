@@ -23,7 +23,8 @@ pub use world::{
 };
 
 pub(crate) use frame::{
-    FrameRequest, FrameResponse, FrameRun, FrameSnapshot, IteratorValue, StructMember, rotator_axes,
+    FrameRequest, FrameResponse, FrameRun, FrameSnapshot, FrameTemplate, IteratorValue,
+    StructMember, rotator_axes,
 };
 
 const MAX_EXPRESSION_DEPTH: usize = 64;

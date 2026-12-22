@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap as HashMap;
 
 use openhp1_script::Bytecode;
@@ -203,6 +205,35 @@ pub(crate) enum FrameRun {
     GotoLabel(Value),
 }
 
+/// A frame's locals by field reference. Functions have few, so scanning a
+/// list costs less than hashing.
+#[derive(Clone, Default)]
+struct Locals(Vec<(i32, Value)>);
+
+impl Locals {
+    fn get(&self, field: &i32) -> Option<&Value> {
+        self.0
+            .iter()
+            .find(|(id, _)| id == field)
+            .map(|(_, value)| value)
+    }
+
+    fn insert(&mut self, field: i32, value: Value) {
+        match self.0.iter_mut().find(|(id, _)| *id == field) {
+            Some((_, slot)) => *slot = value,
+            None => self.0.push((field, value)),
+        }
+    }
+}
+
+/// What every frame of one function starts from: its zeroed locals and the
+/// property metadata its bytecode refers to.
+pub(crate) struct FrameTemplate {
+    locals: Locals,
+    array_element_defaults: Arc<HashMap<i32, Value>>,
+    struct_members: Arc<HashMap<i32, StructMember>>,
+}
+
 /// Mutable state for one UnrealScript frame.
 pub struct Frame<'a> {
     bytecode: &'a Bytecode,
@@ -212,11 +243,11 @@ pub struct Frame<'a> {
     expression_depth: usize,
     current_context: i32,
     context_parents: Vec<i32>,
-    locals: HashMap<i32, Value>,
+    locals: Locals,
     instance: HashMap<i32, Value>,
     defaults: HashMap<i32, Value>,
-    array_element_defaults: HashMap<i32, Value>,
-    struct_members: HashMap<i32, StructMember>,
+    array_element_defaults: Arc<HashMap<i32, Value>>,
+    struct_members: Arc<HashMap<i32, StructMember>>,
     hosted_instance: bool,
     creating_iterator: bool,
     suspend_requested: bool,
@@ -229,7 +260,39 @@ pub struct Frame<'a> {
 mod tests;
 
 impl<'a> Frame<'a> {
+    /// Captures a prepared, not yet executed frame as a template.
+    pub(crate) fn into_template(self) -> FrameTemplate {
+        FrameTemplate {
+            locals: self.locals,
+            array_element_defaults: self.array_element_defaults,
+            struct_members: self.struct_members,
+        }
+    }
+
+    pub(crate) fn from_template(bytecode: &'a Bytecode, template: &FrameTemplate) -> Self {
+        Self::with(
+            bytecode,
+            template.locals.clone(),
+            Arc::clone(&template.array_element_defaults),
+            Arc::clone(&template.struct_members),
+        )
+    }
+
     pub fn new(bytecode: &'a Bytecode) -> Self {
+        Self::with(
+            bytecode,
+            Locals::default(),
+            Default::default(),
+            Default::default(),
+        )
+    }
+
+    fn with(
+        bytecode: &'a Bytecode,
+        locals: Locals,
+        array_element_defaults: Arc<HashMap<i32, Value>>,
+        struct_members: Arc<HashMap<i32, StructMember>>,
+    ) -> Self {
         Self {
             bytecode,
             instruction_pointer: 0,
@@ -238,11 +301,11 @@ impl<'a> Frame<'a> {
             expression_depth: 0,
             current_context: -1,
             context_parents: Vec::new(),
-            locals: HashMap::default(),
+            locals,
             instance: HashMap::default(),
             defaults: HashMap::default(),
-            array_element_defaults: HashMap::default(),
-            struct_members: HashMap::default(),
+            array_element_defaults,
+            struct_members,
             hosted_instance: false,
             creating_iterator: false,
             suspend_requested: false,
@@ -254,7 +317,7 @@ impl<'a> Frame<'a> {
     pub(crate) fn from_snapshot(bytecode: &'a Bytecode, snapshot: FrameSnapshot) -> Self {
         let mut frame = Self::new(bytecode);
         frame.instruction_pointer = snapshot.instruction_pointer;
-        frame.locals = snapshot.locals;
+        frame.locals = Locals(snapshot.locals.into_iter().collect());
         frame.iterators = snapshot.iterators;
         frame
     }
@@ -262,7 +325,7 @@ impl<'a> Frame<'a> {
     pub(crate) fn into_snapshot(self) -> FrameSnapshot {
         FrameSnapshot {
             instruction_pointer: self.instruction_pointer,
-            locals: self.locals,
+            locals: self.locals.0.into_iter().collect(),
             iterators: self.iterators,
         }
     }
@@ -289,7 +352,7 @@ impl<'a> Frame<'a> {
     }
 
     pub(crate) fn set_array_element_default(&mut self, field: i32, value: Value) {
-        self.array_element_defaults.insert(field, value);
+        Arc::make_mut(&mut self.array_element_defaults).insert(field, value);
     }
 
     pub fn instance(&self, field: i32) -> Option<&Value> {
@@ -297,6 +360,6 @@ impl<'a> Frame<'a> {
     }
 
     pub(crate) fn set_struct_member(&mut self, field: i32, member: StructMember) {
-        self.struct_members.insert(field, member);
+        Arc::make_mut(&mut self.struct_members).insert(field, member);
     }
 }

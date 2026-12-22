@@ -1,4 +1,8 @@
-use std::{collections::VecDeque, path::Path, sync::Arc};
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use glam::Vec3;
 use openhp1_audio::AudioClip;
@@ -14,8 +18,8 @@ use openhp1_script::{
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::{
-    Frame, FrameRequest, FrameResponse, FrameRun, FrameSnapshot, FunctionCall, PlayerInput,
-    PlayerView, StructMember, Value,
+    Frame, FrameRequest, FrameResponse, FrameRun, FrameSnapshot, FrameTemplate, FunctionCall,
+    PlayerInput, PlayerView, StructMember, Value, opcode::Opcode,
 };
 
 mod action;
@@ -245,6 +249,16 @@ pub struct ScriptRuntime {
     /// Each class's resolved `SuperField`; class hierarchies never change
     /// once packages load.
     base_classes: HashMap<ObjectId, Option<ObjectId>>,
+    /// Fields that bytecode names, by the source package's address and the
+    /// reference; each entry keeps that package alive.
+    field_infos: HashMap<(usize, i32), Arc<FieldInfo>>,
+    /// What each call of a function needs, by its package's address and
+    /// export index; each entry keeps that package alive. A function's
+    /// script never changes once it has run.
+    function_infos: HashMap<(usize, usize), Arc<FunctionInfo>>,
+    /// Whether each function is named after a probe event, keyed like
+    /// `function_infos`.
+    probe_functions: HashMap<(usize, usize), (Arc<Package>, bool)>,
     /// Names of each class and its ancestors, nearest first.
     class_names: HashMap<ObjectId, Arc<[Box<str>]>>,
     instances: HashMap<usize, InstanceState>,
@@ -580,6 +594,31 @@ enum LatentAction {
     MoveToward(usize),
     TurnTo(usize),
     TurnToward(usize),
+}
+
+/// See `ScriptRuntime::function_infos`.
+struct FunctionInfo {
+    /// Keeps the address in the cache key from being reused.
+    _package: Arc<Package>,
+    script: Arc<ScriptExport>,
+    /// The body only returns nothing, so running it has no effect.
+    empty: bool,
+    singular: bool,
+    /// Built by the first call that runs the bytecode.
+    template: OnceLock<(FrameTemplate, ArgumentBindings)>,
+}
+
+/// See `ScriptRuntime::field_infos`.
+struct FieldInfo {
+    /// Keeps the address in the cache key from being reused.
+    _package: Arc<Package>,
+    field: ObjectId,
+    /// Decoded only when an instance lacks the field.
+    zero: OnceLock<Option<Value>>,
+    /// Reading it on the executing actor may not come from its instance.
+    special_read: bool,
+    /// Writing it may project onto the scene.
+    special_write: bool,
 }
 
 type InstanceState = HashMap<ObjectId, StoredValue>;

@@ -2921,10 +2921,10 @@ impl ScriptRuntime {
         let Some(Some(cached)) = self.collision_actors.get(actor) else {
             return Ok(());
         };
-        let fields = cached.fields.clone();
-        if !fields.contains(field) {
+        if !cached.fields.contains(field) {
             return Ok(());
         }
+        let fields = cached.fields.clone();
         let cached = match current_instance {
             Some(instance) => self.collision_actor_from_fields(actor, instance, &fields)?,
             None => {
