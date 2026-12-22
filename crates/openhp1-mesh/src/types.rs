@@ -222,6 +222,14 @@ impl Mesh {
     }
 
     pub fn skeletal_pose_vertices(&self, pose: &SkeletalPose) -> Result<MeshSample> {
+        let mut sample = self.skeletal_pose_positions(pose)?;
+        sample.normals = self.vertex_normals(&sample.positions);
+        Ok(sample)
+    }
+
+    /// Like [`Self::skeletal_pose_vertices`], but leaves `normals` empty, for
+    /// callers that compute them from the drawn positions.
+    pub fn skeletal_pose_positions(&self, pose: &SkeletalPose) -> Result<MeshSample> {
         let skeletal = self.skeletal.as_ref().ok_or(Error::NoSkeletalMesh)?;
         if pose.bones.len() != skeletal.bones.len() {
             return Err(Error::InvalidIndex {
@@ -231,10 +239,9 @@ impl Mesh {
             });
         }
         let (positions, root_motion, bone_transforms) = skin_pose(skeletal, pose);
-        let normals = self.vertex_normals(&positions);
         Ok(MeshSample {
             positions,
-            normals,
+            normals: Vec::new(),
             root_motion,
             bone_transforms,
         })

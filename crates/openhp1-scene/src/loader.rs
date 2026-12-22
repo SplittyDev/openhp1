@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -1924,17 +1924,31 @@ impl LoadedScene {
 
     pub fn runtime_weapon_poses(&self) -> Result<Vec<(usize, [f32; 3], [i32; 3])>> {
         use rayon::prelude::*;
-        // Sampling each attachment pose reads only its own animation, so
-        // sample them in parallel; the poses keep the animations' order.
-        let frames = self
+        let frame = |animation: &AnimatedActorMesh| {
+            Ok(animation
+                .weapon_rotation_frame()?
+                .map(|transform| (animation.actor_index, transform)))
+        };
+        // Most poses are still the ones `pose_animation` sampled, which leaves
+        // too little work to share out. Sampling the others reads only their
+        // own animation, so it runs in parallel; the poses keep the
+        // animations' order.
+        let stale = self
             .animations
-            .par_iter()
-            .map(|animation| {
-                Ok(animation
-                    .weapon_rotation_frame()?
-                    .map(|transform| (animation.actor_index, transform)))
-            })
-            .collect::<openhp1_mesh::Result<Vec<_>>>()?;
+            .iter()
+            .filter(|animation| !animation.attachment_is_current())
+            .count();
+        let frames = if stale > 1 {
+            self.animations
+                .par_iter()
+                .map(frame)
+                .collect::<openhp1_mesh::Result<Vec<_>>>()?
+        } else {
+            self.animations
+                .iter()
+                .map(frame)
+                .collect::<openhp1_mesh::Result<Vec<_>>>()?
+        };
         Ok(frames
             .into_iter()
             .flatten()
@@ -2718,6 +2732,31 @@ struct AnimatedActorMesh {
     /// [`fatness_offset`] for the actor's `Fatness`.
     fatness_offset: f32,
     channels: Vec<AnimationChannelState>,
+    /// The last sampled attachment frame and the pose it belongs to.
+    attachment: Mutex<Option<(PoseKey, Option<(Mat4, bool)>)>>,
+}
+
+/// Every input of an untweened skeletal pose. Phases compare by their bits,
+/// so equal keys sample the same bones exactly.
+struct PoseKey {
+    mesh: Arc<Mesh>,
+    animation: Arc<SkeletalAnimation>,
+    sequence: usize,
+    phase: u32,
+    root_motion: bool,
+    /// Each playing channel's sequence, phase and root bone.
+    channels: Vec<(usize, u32, usize)>,
+}
+
+impl PartialEq for PoseKey {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.mesh, &other.mesh)
+            && Arc::ptr_eq(&self.animation, &other.animation)
+            && self.sequence == other.sequence
+            && self.phase == other.phase
+            && self.root_motion == other.root_motion
+            && self.channels == other.channels
+    }
 }
 
 /// An animation channel layered over its owner's skeletal pose: its own
@@ -2842,7 +2881,15 @@ fn pose_animation(
     render: &RenderScene,
     shade: bool,
 ) -> Result<PosedAnimation> {
-    let sample = animation.sample()?;
+    let sample = match animation.skeletal_pose()? {
+        Some(pose) => {
+            if animation.mesh.has_attachment_pose() {
+                animation.remember_attachment(&pose)?;
+            }
+            animation.mesh.skeletal_pose_positions(&pose)?
+        }
+        None => animation.sample()?,
+    };
     let positions = sample
         .positions
         .iter()
@@ -3491,15 +3538,79 @@ impl AnimatedActorMesh {
         if !self.mesh.has_attachment_pose() {
             return Ok(None);
         }
+        if let Some(attachment) = self.current_attachment() {
+            debug_assert_eq!(
+                attachment,
+                match self.skeletal_pose()? {
+                    Some(pose) => self.pose_attachment(&pose)?,
+                    None => None,
+                },
+                "the kept attachment frame no longer matches the displayed pose"
+            );
+            return Ok(attachment);
+        }
         let Some(pose) = self.skeletal_pose()? else {
             return Ok(None);
         };
-        if let Some(points) = self.mesh.skeletal_pose_attachment(&pose)? {
+        self.remember_attachment(&pose)
+    }
+
+    /// The kept attachment frame, if it still belongs to the displayed pose.
+    fn current_attachment(&self) -> Option<Option<(Mat4, bool)>> {
+        let kept = self.attachment.lock().unwrap();
+        let (key, attachment) = kept.as_ref()?;
+        (Some(key) == self.pose_key().as_ref()).then_some(*attachment)
+    }
+
+    /// Whether `local_attachment` needs no sampling.
+    fn attachment_is_current(&self) -> bool {
+        !self.mesh.has_attachment_pose() || self.current_attachment().is_some()
+    }
+
+    /// Finds the attachment frame of the displayed `pose` and keeps it until
+    /// the pose changes.
+    fn remember_attachment(
+        &self,
+        pose: &openhp1_mesh::SkeletalPose,
+    ) -> openhp1_mesh::Result<Option<(Mat4, bool)>> {
+        let attachment = self.pose_attachment(pose)?;
+        *self.attachment.lock().unwrap() = self.pose_key().map(|key| (key, attachment));
+        Ok(attachment)
+    }
+
+    /// Identifies the displayed pose, or `None` while it tweens.
+    fn pose_key(&self) -> Option<PoseKey> {
+        let animation = self.skeletal_animation.as_ref()?;
+        self.tween_pose_from.is_none().then(|| PoseKey {
+            mesh: Arc::clone(&self.mesh),
+            animation: Arc::clone(animation),
+            sequence: self.sequence,
+            phase: self.phase.to_bits(),
+            root_motion: self.root_motion,
+            channels: self
+                .channels
+                .iter()
+                .filter_map(|channel| {
+                    Some((
+                        channel.sequence?,
+                        channel.phase.to_bits(),
+                        channel.root_bone,
+                    ))
+                })
+                .collect(),
+        })
+    }
+
+    fn pose_attachment(
+        &self,
+        pose: &openhp1_mesh::SkeletalPose,
+    ) -> openhp1_mesh::Result<Option<(Mat4, bool)>> {
+        if let Some(points) = self.mesh.skeletal_pose_attachment(pose)? {
             return Ok(triangle_attachment_transform(points).map(|frame| (frame, false)));
         }
         Ok(self
             .mesh
-            .skeletal_pose_weapon_transform(&pose)?
+            .skeletal_pose_weapon_transform(pose)?
             .map(|frame| (frame, true)))
     }
 }
@@ -5217,6 +5328,7 @@ fn append_actor_mesh(
             unlit,
             fatness_offset,
             channels: Vec::new(),
+            attachment: Mutex::new(None),
         });
     }
     Ok(
