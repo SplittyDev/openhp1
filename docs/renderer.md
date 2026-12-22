@@ -77,6 +77,9 @@ on world BSP geometry.
    when its type is not steady or its effect is one of these. Classic rebuilds
    the world and mover light maps whose light lists name an animated light;
    Modern evaluates the same functions per pixel from the uploaded tables.
+   Rebuilt light maps are independent images, so they build in parallel.
+   Modern uploads only the static light records that changed, and `T` is
+   written only for the three wave effects that read it.
    Flicker's random entry uses the light's export or actor index where
    `Render.dll` uses the low byte of the actor's address. Light colour is `Render.dll`'s linear
    `FGetHSV(Hue, Saturation, 255) * LightBrightness / 255` (HP1
@@ -302,7 +305,8 @@ produces the light-manager FogMap.
 The attachment references are selected from the base texture's current
 `AnimCurrent` frame on every generic-animation advance. The referenced macro
 or detail object is locked directly: its own `AnimNext` chain is not followed.
-An identity or size change rebuilds the affected material bindings and derives
+A change to a field that forms a binding rebuilds the material bindings; an
+opacity change alone does not. An identity or size change also derives
 normalization from the newly bound texture dimensions. Macro coordinates add
 the native half-texel center offset after `DrawScale`; detail coordinates do
 not.

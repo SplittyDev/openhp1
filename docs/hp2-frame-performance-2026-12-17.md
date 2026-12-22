@@ -488,8 +488,8 @@ D is one line, but it is blocked by the restore order below.
 ### Implemented: A to C
 
 In five alternating harness rounds on the stairwell save, the tick went from
-5.53 ms to 4.31 ms, and from 64.5 to 51.2 million instructions. The game
-itself was only timed with the prototypes.
+5.53 ms to 4.31 ms, and from 64.5 to 51.2 million instructions. In the game
+itself, with its window occluded, the runtime stage went from 8.5 to 7.3 ms.
 
 - `is_empty_function` recognises a body that is only `return;`, decoded
   through `Opcode::decode`. Such functions are not run, and an actor whose
@@ -538,3 +538,76 @@ hash order and emits scene actions in that order. Changing the `ObjectId`
 hash therefore moved two actors after a restore. With the loop sorted, the
 harness gave identical results with either hash. Which order matches retail
 is not established. D must not land before this is fixed.
+
+## Whole-frame round (2026-12-22)
+
+### Method
+
+The display was asleep, so the game window was occluded and the shell could
+not time `verts`, `encode` or whole visible frames. A temporary headless
+benchmark (not in the repository) ran the shell's frame stages in the shell's
+order into a 1600x1200 offscreen target, with detail textures, XeGTAO and SMAA
+on. It hashes the runtime actions and the rendered pictures, and writes a save
+at the end. Times are median milliseconds over 160 frames on a Mac with 16
+performance and 8 efficiency cores. "CPU" is the whole frame without the wait for the GPU.
+
+| Map | CPU before | CPU after |
+| --- | ---: | ---: |
+| HP2 Grandstaircase_hub | 18.3 | 14.9 |
+| HP2 Grounds_Night | 9.7 | 5.9 |
+| HP1 Lev_Tut3 | 9.8 | 7.8 |
+
+The game itself, with its window occluded, agrees on the stages it can still
+time in Grandstaircase_hub: animations 2.4 to 1.7, runtime 7.2 to 6.7, actor
+lighting 1.9 to 1.3. That game build lacked the parallel light maps, which
+Grandstaircase_hub hardly uses.
+
+### What changed
+
+- **Animated light maps build in parallel.** `animate_lights` rebuilds every
+  world light map that an animated light reaches, each frame. Grounds_Night
+  spent 2.8 ms there on one thread, now 0.7. Each image reads only shared
+  state, and the images keep their order.
+- **The worker pool has one thread per performance core.** Every parallel step
+  waits for its slowest thread. From 8 to 16 threads the stairwell frame cost
+  the same; beyond 16 it grew steadily, by 1.3 ms at 24. `openhp1-shell` reads
+  `hw.perflevel0.logicalcpu` on macOS. Other systems, and runs with
+  `RAYON_NUM_THREADS` set, keep rayon's default. Map loading takes equally
+  long either way. Only this one core layout was measured.
+- **Weapon attachments reuse the posed skeleton.** `runtime_weapon_poses`
+  sampled every skeleton again after posing. The attachment frame found while
+  posing is now kept with the pose's inputs (mesh, animation, sequence, phase,
+  root motion, channels) and reused while they are equal. A tweening pose is
+  never kept. Debug builds assert that the kept frame equals a fresh one.
+- **Posing skips mesh-space normals.** The drawn normals come from
+  `drawn_corner_normals`, so the ones `sample` computed were thrown away.
+- **Material bindings survive fades.** One fading actor's opacity changed one
+  of 8,816 surface materials and rebuilt every binding each frame. Only the
+  fields that form a binding are compared now.
+- **Static light records upload only when they change.** The time term of
+  `LE_SlowWave`, `LE_FastWave` and `LE_Interference` was written into every
+  light, so all 28,117 records (2.7 MB) differed every frame, although the
+  shader reads it only for those effects.
+- **Submissions copy indices in runs** of one surface instead of triangle by
+  triangle, and unchanged index lists are no longer copied each frame.
+
+### Checks
+
+Old and new builds gave identical action hashes, picture hashes and saves on
+Grandstaircase_hub, Grounds_Night, Lev_Tut1, Lev_Tut1b, Lev_Tut2 and Lev_Tut3,
+across Modern and Classic, mostly with scripted walking. Not every map ran
+every combination. Combat, cutscenes and level travel were not covered.
+
+### Measured, not implemented
+
+Leaving the vertices of culled actors stale until they are drawn again saves
+another 0.7 ms in the stairwell. It needs care: a camera move alone must then
+trigger a vertex update, and `Canvas.DrawActor` reads normals, environment
+mapping and opacity from the same vertex copy.
+
+### What remains in the stairwell
+
+The runtime tick is the largest part at 5.9 ms: about a third is actor
+physics, a third script events and a seventh pawn zone checks, without one
+dominant function. Vertex updates take 2.8, actor lighting and culling 1.4,
+encoding 1.0 and animation 0.8.
