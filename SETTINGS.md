@@ -18,9 +18,9 @@ mainly useful for portable installations and troubleshooting.
 The experimental OpenHP2 executables keep their settings separately, in
 `OpenHP2.ini` inside an `OpenHP2` folder (`openhp2` on Linux) at the same
 locations, overridden by `OPENHP2_SETTINGS_DIR`. Its sections use the
-`OpenHP2.` prefix instead of `OpenHP1.`, with the same keys. OpenHP2 does not
-look for the game files automatically; choose the folder under **Options** in
-`openhp2-launcher`. That page also edits the `[OpenHP2.Renderer]`,
+`OpenHP2.` prefix instead of `OpenHP1.`, with the same keys. Choose the
+installed game or the game disc under **Options** in `openhp2-launcher`; on
+Windows, an installed game is also looked up automatically. That page also edits the `[OpenHP2.Renderer]`,
 `[OpenHP2.Renderer.Classic]`, `[OpenHP2.Renderer.Modern]`, and
 `[WinDrv.WindowsClient]` values described below, and writes them when you
 select **OK**.
@@ -88,6 +88,12 @@ values before writing them. When `Root` is absent, OpenHP1 checks for a local
 root is no longer valid, OpenHP1 tries those locations again and remembers the
 first valid replacement. It reports the saved-root error only when auto-detection
 also fails.
+
+OpenHP2 has no local directory. On Windows it looks up the folder that the
+original installer recorded in the registry. When `openhp2-launcher` imports the
+game from its disc, it unpacks the game into a `Game` folder next to
+`OpenHP2.ini` and sets `Root` to it. This takes about 700 MB; importing again
+replaces that folder, but never one that an import did not create.
 
 ## `[OpenHP1.Gameplay]`
 

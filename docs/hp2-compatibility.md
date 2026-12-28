@@ -19,13 +19,35 @@ and its own shipped binaries, under the same evidence rules as HP1 in
 
 The retail disc stores the game in an InstallShield 6 cabinet
 (`setup/data1.hdr`, `data1.cab`, `data2.cab`, with the `ISc(` magic). The only
-game package outside the cabinet is `setup/hgame.u`. Once unpacked, for example
-with `unshield`, the installed game uses a conventional UE1 layout with
+game package outside the cabinet is `setup/hgame.u`, which the setup script
+(`setup.inx`) copies into `System`; unpacking the cabinet alone gives an
+incomplete game. The installed game uses a conventional UE1 layout with
 `System/`, `Maps/`, `Textures/`, `Sounds/`, and `Music/` directories. Its
 `Default.ini` lists the standard `[Core.System] Paths` entries
 (`../System/*.u`, `../Maps/*.unr`, `../Textures/*.utx`, `../Sounds/*.uax`,
-`../Music/*.umx`, `../save/*.usa`). Game-root discovery should therefore work
-on an installed copy. OpenHP1 does not need to read the cabinet format.
+`../Music/*.umx`, `../save/*.usa`). The cabinet names the folder `system`, so
+these paths must be followed case-insensitively on Linux.
+
+`openhp2-launcher` accepts either of two sources:
+
+- **An installed game** is used where it is. On Windows it is also found
+  through `Install Dir` below `HKEY_LOCAL_MACHINE\SOFTWARE`, in the 32-bit view.
+  `setup.inx` names the key `EA Games\Harry Potter and the Chamber of Secrets`,
+  and `autorun.cfg` names `EA Games\Harry Potter II`; both are tried. This has
+  not been tested with a real installation. The default install folder is not
+  evidenced: HP1's known folder, `Harry Potter TM`, differs from its installer's
+  product name, so HP2's cannot be derived from its own.
+- **The disc**, or a copy of it, is imported by `openhp1-installer` without
+  running the Windows installer. See
+  [`installshield-cabinet.md`](installshield-cabinet.md) for the format.
+
+The retail installer installs one language, whose `default.ini` replaces the
+shared one. The import installs every language on the disc. English, or else the
+first language, replaces the shared files as in retail. Files of another
+language that would replace something go into a subfolder named after its
+language ID, such as `System/040c/default.ini`. This matches the numbered
+language folders on HP1's disc, so the launcher's language menu can switch
+between them.
 
 Notable differences in the file inventory:
 

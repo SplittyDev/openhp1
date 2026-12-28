@@ -63,7 +63,7 @@ fn game_executable(name: &str) -> Result<PathBuf> {
 
 pub(crate) fn language_label(language: &str) -> String {
     let name = match language.to_ascii_lowercase().as_str() {
-        "int" | "eng" => Some("English"),
+        "int" | "eng" | "usa" => Some("English"),
         "fre" => Some("French"),
         "ger" => Some("German"),
         "spa" => Some("Spanish"),

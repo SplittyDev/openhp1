@@ -187,6 +187,8 @@ impl MenuApp {
         }
         let help = if playable {
             self.menu.help
+        } else if self.files.imports_discs() {
+            "Choose the installed game or the game disc in Options to play."
         } else {
             "Choose the original game folder in Options to play."
         };
@@ -356,6 +358,11 @@ impl MenuApp {
 impl eframe::App for MenuApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let context = ui.ctx().clone();
+        if self.files.poll_import()
+            && let Page::Options(options) = &mut self.page
+        {
+            options.reload(&self.files);
+        }
         let window = ui.max_rect();
         let canvas = Canvas::fit(window);
         self.paint_backdrop(ui.painter(), window, canvas);

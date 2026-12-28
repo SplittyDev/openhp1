@@ -9,6 +9,7 @@ rust-version.workspace = true
 anyhow.workspace = true
 eframe.workspace = true
 image = { workspace = true, features = ["png"] }
+openhp1-installer = { path = "../openhp1-installer" }
 openhp1-package = { path = "../openhp1-package" }
 openhp1-render = { path = "../openhp1-render" }
 openhp1-runtime = { path = "../openhp1-runtime" }

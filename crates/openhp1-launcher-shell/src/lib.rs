@@ -4,6 +4,7 @@
 
 mod art;
 mod game;
+mod import;
 mod menu;
 mod options;
 mod saves;

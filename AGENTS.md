@@ -74,6 +74,11 @@ committed copies.
   `--new-game 0` or `--save 0`, as retail HP2 does, and
   edits graphics settings through `openhp1-shell`'s `GraphicsSettings`, so
   INI keys and validation stay in one place.
+- `openhp1-installer` imports a game from its original InstallShield disc into
+  a new folder below the settings folder. It only reads the disc, never writes
+  to the chosen folder, and knows no game by name: files outside the cabinet and
+  registry keys are `GameProfile` data. It stays independent of package
+  decoding; the launcher shell validates and configures the result.
 - Each executable states which original game it runs with a
   `GameProfile` (HP1 or HP2) and passes the resulting `GameSettings`
   explicitly to package, runtime, and scene construction. Each game has its own

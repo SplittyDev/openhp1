@@ -153,8 +153,16 @@ launcher. **New Game** and **Load Game** each open six save slots, Slot 1 to
 game's save 0. New Game starts the game with `--save-slot <n> --new-game 0`
 and asks first when the slot already holds a save. Load Game starts it with
 `--save-slot <n> --save 0`. Both pass the configured folder with
-`--game-dir`. **Options** chooses the game folder and language and
+`--game-dir`. **Options** chooses the game files and language and
 edits the graphics settings in `OpenHP2.ini`.
+
+To set up the game files, select **Choose…** in **Options** and pick one of:
+
+- the folder of an installed game, which is used where it is. On Windows, the
+  launcher also looks for an installed game by itself.
+- the game disc: a disc drive, a mounted `.iso`, or a folder copied from either.
+  The launcher unpacks the game itself, so this works on macOS and Linux too. It
+  needs about 700 MB of free space.
 
 ```sh
 cargo build -p openhp2-game && cargo run -p openhp2-launcher
