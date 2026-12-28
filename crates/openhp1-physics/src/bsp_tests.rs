@@ -600,3 +600,73 @@ fn transformed_hit_node_uses_brush_local_space() {
         None
     );
 }
+
+#[test]
+fn turned_brush_keeps_the_other_box_on_world_axes() {
+    let mut model = empty_model();
+    model.nodes = [
+        [1.0, 0.0, 0.0, 10.0],
+        [-1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 10.0],
+        [0.0, -1.0, 0.0, 10.0],
+        [0.0, 0.0, 1.0, 10.0],
+        [0.0, 0.0, -1.0, 10.0],
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, plane)| BspNode {
+        plane,
+        collision_bound: if index == 0 { 0 } else { -1 },
+        ..empty_node()
+    })
+    .collect();
+    model.leaf_hulls = vec![0, 1, 2, 3, 4, 5, -1];
+    model
+        .leaf_hulls
+        .extend([-10.0_f32, -10.0, -10.0, 10.0, 10.0, 10.0].map(|value| value.to_bits() as i32));
+    let collision = BspCollision::from_model(&model).unwrap();
+    let extents = Vec3::new(8.0, 1.0, 1.0);
+    let overlaps = |center, rotation| {
+        collision.overlaps_transformed_aabb(
+            center,
+            extents,
+            Vec3::ZERO,
+            rotation,
+            Vec3::ZERO,
+            Vec3::ONE,
+        )
+    };
+
+    // A quarter turn leaves the cube alone, so the long box still reaches 8
+    // along world X and only 1 along world Y.
+    let quarter = Mat3::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    assert!(overlaps(Vec3::new(17.0, 0.0, 0.0), quarter));
+    assert!(!overlaps(Vec3::new(0.0, 12.0, 0.0), quarter));
+    let sweep = |start: Vec3| {
+        collision.sweep_transformed_aabb(
+            start,
+            Vec3::ZERO,
+            extents,
+            Vec3::ZERO,
+            quarter,
+            Vec3::ZERO,
+            Vec3::ONE,
+        )
+    };
+    let along_x = sweep(Vec3::new(100.0, 0.0, 0.0)).unwrap();
+    assert!((along_x.fraction - 0.815).abs() < 1.0e-4);
+    let along_y = sweep(Vec3::new(0.0, 100.0, 0.0)).unwrap();
+    assert!((along_y.fraction - 0.885).abs() < 1.0e-4);
+
+    // Tilted a little, the cube's top corner stays short of the box, which a
+    // box turned with the brush would touch.
+    let tilted = Mat3::from_rotation_y(-0.1);
+    let corner = tilted * Vec3::new(10.0, 0.0, 10.0);
+    let beyond = Vec3::new(corner.x + 8.1, 0.0, corner.z + 0.9);
+    assert!(!overlaps(beyond, tilted));
+    assert!(overlaps(beyond - Vec3::X * 0.2, tilted));
+
+    // Flush contact is no overlap.
+    assert!(!overlaps(Vec3::new(0.0, 11.0, 0.0), Mat3::IDENTITY));
+    assert!(overlaps(Vec3::new(0.0, 10.99, 0.0), Mat3::IDENTITY));
+}

@@ -64,18 +64,14 @@ impl CoronaVisibility {
     pub fn corona_line_clear(&self, start: Vec3, end: Vec3) -> bool {
         self.line_clear(start, end)
             && self.movers.iter().all(|mover| {
-                mover
-                    .collision
-                    .sweep_transformed_aabb(
-                        start,
-                        end,
-                        Vec3::ZERO,
-                        mover.location,
-                        mover.rotation,
-                        mover.pre_pivot,
-                        mover.main_scale,
-                    )
-                    .is_none()
+                mover.collision.transformed_single_line_clear(
+                    start,
+                    end,
+                    mover.location,
+                    mover.rotation,
+                    mover.pre_pivot,
+                    mover.main_scale,
+                )
             })
     }
 

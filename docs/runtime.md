@@ -924,6 +924,15 @@ blocking actor overlaps run the mover's synchronous `EncroachingOn` event and
 restore its previous transform when the event returns true; matching retail
 `ActorEncroachmentCheck`, this later overlap pass skips non-static actor-owned
 brushes. Accepted remaining overlaps receive `EncroachedBy`.
+The overlap itself is `UModel::PointCheck` (HP2 `0x10435af0`, hull test
+`0x10435f20`), and the sweep is `UModel::LineCheck` (`0x10438320`). Both carry
+the brush's hull planes into world space with
+`FPlane::TransformPlaneByOrtho` and test the other actor's box there, so that
+box keeps its world axes however the brush is turned. The point check needs the
+box center nearer to every plane than the box's support, so a flush contact is
+no overlap. A model with an owner skips the serialized hull bounds that a level
+model is also clipped to. The box is `GetCylinderExtent`, which gives a
+`CT_Box` actor's sizes without its rotation.
 Pawn mounting follows HP1's native `APawn::Mount` path: the surface must have
 the authored `bHighLedge` flag, whether it belongs to the level BSP or an
 actor-owned brush such as a mover. HP1 and HP2 share the `Mount` body (HP2

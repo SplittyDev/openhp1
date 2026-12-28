@@ -138,6 +138,16 @@ pub(super) fn collision_actor_center(actor: &CollisionActor) -> Vec3 {
     }
 }
 
+/// The extent `AActor::GetCylinderExtent` gives the primitive checks: a
+/// `CT_Box` actor's own sizes, without its rotation.
+pub(super) fn collision_actor_check_extents(actor: &CollisionActor) -> Vec3 {
+    if actor.collide_type == COLLIDE_BOX {
+        collision_actor_local_extents(actor)
+    } else {
+        collision_actor_world_extents(actor)
+    }
+}
+
 pub(super) fn collision_actor_world_extents(actor: &CollisionActor) -> Vec3 {
     if actor.collide_type == COLLIDE_BOX
         || actor.collide_type == COLLIDE_SHAPE && actor.shape_bounds.is_some()

@@ -829,7 +829,10 @@ center trace uses `ULevel::SingleLineCheck` flags 6 in retail
 (HP1 `Render.dll` `0x10b26f10`): flag 4 is the level BSP and flag 2 selects
 `AMover` (HP1 `Engine.dll` `0x103ac0cc`). The scene therefore also traces the
 brush of every `bCollideActors` mover at its current placement, so a moving
-staircase hides the coronas behind it. Runtime `SetCollision` changes are not
+staircase hides the coronas behind it. The check has no extent, so a
+mover's brush is walked through its BSP nodes in the mover's own coordinates,
+as `UModel::LineCheck` does (HP2 `Engine.dll` `0x10438392`), not through its
+collision hulls. Runtime `SetCollision` changes are not
 yet reflected in that mover set.
 Water-backed `WetTexture` exports animate independently of actor scripts.
 Automatically panned BSP surfaces select `Node.Zone0` or `Node.Zone1` from the

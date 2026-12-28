@@ -95,6 +95,56 @@ struct HullPlane {
     plane: Plane,
 }
 
+/// An owning actor's `ToWorld` placement of a brush model.
+#[derive(Clone, Copy)]
+struct ModelPlacement {
+    location: Vec3,
+    rotation: Mat3,
+    pre_pivot: Vec3,
+    scale: Vec3,
+}
+
+impl ModelPlacement {
+    fn is_valid(self) -> bool {
+        self.location.is_finite()
+            && self.rotation.is_finite()
+            && self.pre_pivot.is_finite()
+            && self.scale.is_finite()
+            && !self.scale.abs().cmple(Vec3::splat(f32::EPSILON)).any()
+    }
+
+    fn point_to_local(self, point: Vec3) -> Vec3 {
+        self.rotation.transpose() * (point - self.location) / self.scale + self.pre_pivot
+    }
+
+    /// Half-size, on the model's axes, of a box enclosing the world-aligned
+    /// box `extents`.
+    fn extents_to_local(self, extents: Vec3) -> Vec3 {
+        self.rotation.transpose().abs() * extents / self.scale.abs()
+    }
+
+    /// `FPlane::TransformPlaneByOrtho` through the owner's coordinates.
+    fn plane_to_world(self, plane: Plane) -> Plane {
+        let point = plane.normal * plane.distance;
+        let point = self.location + self.rotation * ((point - self.pre_pivot) * self.scale);
+        let normal = (self.rotation * (plane.normal / self.scale)).normalize();
+        Plane {
+            normal,
+            distance: normal.dot(point),
+        }
+    }
+
+    fn hull_to_world(self, hull: &ConvexHull) -> Vec<HullPlane> {
+        hull.planes
+            .iter()
+            .map(|plane| HullPlane {
+                node: plane.node,
+                plane: self.plane_to_world(plane.plane),
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum SweepShape {
     Aabb(Vec3),
@@ -396,6 +446,12 @@ impl BspCollision {
             )
     }
 
+    /// Sweeps a world-aligned box against the model placed by its owner.
+    ///
+    /// `UModel::LineCheck` (HP2 `Engine.dll` `0x10438320`) carries each hull
+    /// plane into world space and clips the box there, so the box keeps its
+    /// world axes however the owner is turned. A model with an owner skips the
+    /// serialized hull bounds, which only bound it on its own axes.
     #[allow(clippy::too_many_arguments)]
     pub fn sweep_transformed_aabb(
         &self,
@@ -407,25 +463,53 @@ impl BspCollision {
         pre_pivot: Vec3,
         scale: Vec3,
     ) -> Option<CollisionHit> {
+        let placement = ModelPlacement {
+            location,
+            rotation,
+            pre_pivot,
+            scale,
+        };
+        let distance = start.distance(end);
         if !start.is_finite()
             || !end.is_finite()
             || !extents.is_finite()
-            || !location.is_finite()
-            || !rotation.is_finite()
-            || !pre_pivot.is_finite()
-            || !scale.is_finite()
             || extents.cmplt(Vec3::ZERO).any()
-            || scale.abs().cmple(Vec3::splat(f32::EPSILON)).any()
+            || !placement.is_valid()
+            || distance <= f32::EPSILON
         {
             return None;
         }
-        let world_to_local = rotation.transpose();
-        let to_local = |point| world_to_local * (point - location) / scale + pre_pivot;
-        self.sweep_aabb(to_local(start), to_local(end), extents / scale.abs())
-            .map(|mut hit| {
-                hit.normal = (rotation * (hit.normal / scale)).normalize();
-                hit
-            })
+        let mut nearest: Option<CollisionHit> = None;
+        visit_reached_hulls(
+            &self.zone_nodes,
+            &self.hull_by_node,
+            self.root_outside,
+            placement.point_to_local(start),
+            placement.point_to_local(end),
+            placement.extents_to_local(extents),
+            &mut |hull_index| {
+                let hull = &self.hulls[hull_index];
+                let planes = placement.hull_to_world(hull);
+                let mut cursor = SweepCursor::new(start, end, SweepShape::Aabb(extents));
+                if !planes
+                    .iter()
+                    .all(|plane| cursor.clip_plane(plane.plane, Some(plane.node)))
+                {
+                    return;
+                }
+                visit_bevels(&planes, &mut |bevel| {
+                    cursor.clip_plane(bevel, None);
+                    true
+                });
+                let Some(hit) = cursor.collision_hit(&planes, hull.node, distance) else {
+                    return;
+                };
+                if nearest.is_none_or(|current| hit.fraction < current.fraction) {
+                    nearest = Some(hit);
+                }
+            },
+        );
+        nearest
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -471,6 +555,14 @@ impl BspCollision {
         })
     }
 
+    /// Whether a world-aligned box overlaps the model placed by its owner.
+    ///
+    /// `UModel::PointCheck` (HP2 `Engine.dll` `0x10435af0`, hull test
+    /// `0x10435f20`; the same in HP1) carries each hull plane into world space
+    /// and requires the box center to be nearer to it than the box's support,
+    /// so a flush contact is no overlap. The box keeps its world axes however
+    /// the owner is turned, and a model with an owner skips the serialized
+    /// hull bounds.
     pub fn overlaps_transformed_aabb(
         &self,
         center: Vec3,
@@ -480,19 +572,41 @@ impl BspCollision {
         pre_pivot: Vec3,
         scale: Vec3,
     ) -> bool {
+        let placement = ModelPlacement {
+            location,
+            rotation,
+            pre_pivot,
+            scale,
+        };
         if !center.is_finite()
             || !extents.is_finite()
-            || !location.is_finite()
-            || !rotation.is_finite()
-            || !pre_pivot.is_finite()
-            || !scale.is_finite()
             || extents.cmplt(Vec3::ZERO).any()
-            || scale.abs().cmple(Vec3::splat(f32::EPSILON)).any()
+            || !placement.is_valid()
         {
             return false;
         }
-        let local_center = rotation.transpose() * (center - location) / scale + pre_pivot;
-        self.overlaps_aabb(local_center, extents / scale.abs())
+        let local_center = placement.point_to_local(center);
+        let reaches = |plane: Plane| {
+            plane.normal.dot(center) - plane.distance < plane.normal.abs().dot(extents)
+        };
+        let mut overlaps = false;
+        visit_reached_hulls(
+            &self.zone_nodes,
+            &self.hull_by_node,
+            self.root_outside,
+            local_center,
+            local_center,
+            placement.extents_to_local(extents),
+            &mut |hull_index| {
+                if overlaps {
+                    return;
+                }
+                let planes = placement.hull_to_world(&self.hulls[hull_index]);
+                overlaps = planes.iter().all(|plane| reaches(plane.plane))
+                    && visit_bevels(&planes, &mut |bevel| reaches(bevel));
+            },
+        );
+        overlaps
     }
 
     /// The world-space center and half-size of the model's serialized
@@ -621,30 +735,12 @@ impl BspCollision {
                 {
                     return;
                 }
-                for (index, plane) in hull.planes.iter().copied().enumerate() {
-                    for other in hull.planes[..index].iter().copied() {
-                        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                            if opposite_axis_signs(plane.plane.normal, other.plane.normal, axis) {
-                                cursor.clip_bevel(plane.plane, other.plane, axis);
-                            }
-                        }
-                    }
-                }
-                let Some(hit_distance) = cursor.hit_distance(distance) else {
+                visit_bevels(&hull.planes, &mut |bevel| {
+                    cursor.clip_plane(bevel, None);
+                    true
+                });
+                let Some(hit) = cursor.collision_hit(&hull.planes, hull.node, distance) else {
                     return;
-                };
-                let fraction = ((hit_distance - TRACE_PULLBACK).max(0.0) / distance).min(1.0);
-                let hit = CollisionHit {
-                    fraction,
-                    normal: cursor.hit_normal,
-                    node: cursor.hit_node.unwrap_or_else(|| {
-                        hull.planes
-                            .iter()
-                            .find(|plane| {
-                                plane.plane.normal.abs_diff_eq(cursor.hit_normal, 0.00001)
-                            })
-                            .map_or(hull.node, |plane| plane.node)
-                    }),
                 };
                 if nearest.is_none_or(|(_, current): (usize, CollisionHit)| {
                     hit.fraction < current.fraction
@@ -695,15 +791,10 @@ impl BspCollision {
                 {
                     return;
                 }
-                for (index, plane) in hull.planes.iter().copied().enumerate() {
-                    for other in hull.planes[..index].iter().copied() {
-                        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                            if opposite_axis_signs(plane.plane.normal, other.plane.normal, axis) {
-                                cursor.clip_bevel(plane.plane, other.plane, axis);
-                            }
-                        }
-                    }
-                }
+                visit_bevels(&hull.planes, &mut |bevel| {
+                    cursor.clip_plane(bevel, None);
+                    true
+                });
                 if !cursor.no_hit {
                     overlaps = true;
                 }
@@ -736,6 +827,33 @@ impl BspCollision {
             return true;
         }
         self.single_line_clear_node(0, start, end, self.root_outside)
+    }
+
+    /// [`Self::single_line_clear`] for a model placed by its owner.
+    ///
+    /// Given no extent, `UModel::LineCheck` walks the nodes with the segment
+    /// in the owner's coordinates instead of clipping hulls (HP2 `Engine.dll`
+    /// `0x10438392..0x10438430`).
+    pub fn transformed_single_line_clear(
+        &self,
+        start: Vec3,
+        end: Vec3,
+        location: Vec3,
+        rotation: Mat3,
+        pre_pivot: Vec3,
+        scale: Vec3,
+    ) -> bool {
+        let placement = ModelPlacement {
+            location,
+            rotation,
+            pre_pivot,
+            scale,
+        };
+        !placement.is_valid()
+            || self.single_line_clear(
+                placement.point_to_local(start),
+                placement.point_to_local(end),
+            )
     }
 
     fn single_line_clear_node(
@@ -1253,34 +1371,6 @@ impl SweepCursor {
         }
     }
 
-    fn clip_bevel(&mut self, first: Plane, second: Plane, axis: Vec3) {
-        let first_cross = axis.cross(first.normal);
-        let second_cross = axis.cross(second.normal);
-        if first_cross.dot(second_cross) <= 0.00001 {
-            return;
-        }
-        let line = first.normal.cross(second.normal);
-        let length_squared = line.length_squared();
-        if length_squared < 0.000001 {
-            return;
-        }
-        let point = (first.distance * second.normal.cross(line)
-            + second.distance * line.cross(first.normal))
-            / length_squared;
-        let line = line.normalize();
-        let mut normal = axis.cross(line).normalize();
-        if first.normal.dot(normal) < 0.0 {
-            normal = -normal;
-        }
-        self.clip_plane(
-            Plane {
-                normal,
-                distance: point.dot(normal),
-            },
-            None,
-        );
-    }
-
     fn clip_box(&mut self, bounds: Aabb) -> bool {
         [
             Plane {
@@ -1319,6 +1409,67 @@ impl SweepCursor {
             && self.end_fraction > 0.0)
             .then(|| (self.start_fraction * trace_distance).max(0.0))
     }
+
+    fn collision_hit(
+        &self,
+        planes: &[HullPlane],
+        hull_node: usize,
+        distance: f32,
+    ) -> Option<CollisionHit> {
+        let hit_distance = self.hit_distance(distance)?;
+        Some(CollisionHit {
+            fraction: ((hit_distance - TRACE_PULLBACK).max(0.0) / distance).min(1.0),
+            normal: self.hit_normal,
+            node: self.hit_node.unwrap_or_else(|| {
+                planes
+                    .iter()
+                    .find(|plane| plane.plane.normal.abs_diff_eq(self.hit_normal, 0.00001))
+                    .map_or(hull_node, |plane| plane.node)
+            }),
+        })
+    }
+}
+
+/// Visits the axis bevels between a hull's planes until `visit` returns false,
+/// and returns whether it reached the end.
+fn visit_bevels(planes: &[HullPlane], visit: &mut impl FnMut(Plane) -> bool) -> bool {
+    for (index, plane) in planes.iter().enumerate() {
+        for other in &planes[..index] {
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                if opposite_axis_signs(plane.plane.normal, other.plane.normal, axis)
+                    && let Some(bevel) = bevel_plane(plane.plane, other.plane, axis)
+                    && !visit(bevel)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn bevel_plane(first: Plane, second: Plane, axis: Vec3) -> Option<Plane> {
+    let first_cross = axis.cross(first.normal);
+    let second_cross = axis.cross(second.normal);
+    if first_cross.dot(second_cross) <= 0.00001 {
+        return None;
+    }
+    let line = first.normal.cross(second.normal);
+    let length_squared = line.length_squared();
+    if length_squared < 0.000001 {
+        return None;
+    }
+    let point = (first.distance * second.normal.cross(line)
+        + second.distance * line.cross(first.normal))
+        / length_squared;
+    let mut normal = axis.cross(line.normalize()).normalize();
+    if first.normal.dot(normal) < 0.0 {
+        normal = -normal;
+    }
+    Some(Plane {
+        normal,
+        distance: point.dot(normal),
+    })
 }
 
 fn opposite_axis_signs(first: Vec3, second: Vec3, axis: Vec3) -> bool {

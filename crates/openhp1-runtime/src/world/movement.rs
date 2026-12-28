@@ -1557,7 +1557,7 @@ impl ScriptRuntime {
                 continue;
             }
             let other_center = collision_actor_center(other);
-            let other_extents = collision_actor_world_extents(other);
+            let other_extents = collision_actor_check_extents(other);
             if other_center.x + other_extents.x < minimum.x
                 || other_center.y + other_extents.y < minimum.y
                 || other_center.y - other_extents.y > maximum.y
