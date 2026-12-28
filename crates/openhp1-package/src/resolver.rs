@@ -3,7 +3,7 @@ use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -1454,14 +1454,36 @@ fn scan_pattern(
     localized_paths: &mut HashMap<String, PathBuf>,
 ) -> ResolveResult<()> {
     let pattern_path = Path::new(pattern);
-    let directory = pattern_path
-        .parent()
-        .map_or_else(|| system_dir.to_path_buf(), |path| system_dir.join(path));
+    let Some(directory) = find_relative_directory(
+        system_dir,
+        pattern_path.parent().unwrap_or_else(|| Path::new("")),
+    ) else {
+        return Ok(());
+    };
     scan_package_directory(&directory, Some(language), paths)?;
-    if let Some(language_directory) = language_directory {
-        scan_package_directory(&directory.join(language_directory), None, localized_paths)?;
+    if let Some(language_directory) = language_directory
+        && let Some(directory) = find_relative_directory(&directory, language_directory.as_ref())
+    {
+        scan_package_directory(&directory, None, localized_paths)?;
     }
     Ok(())
+}
+
+/// Follows `relative` from `directory`, matching names case-insensitively
+/// where the file system does not: HP2's installer creates `system`, while its
+/// `Paths` name `../System`.
+fn find_relative_directory(directory: &Path, relative: &Path) -> Option<PathBuf> {
+    let mut current = directory.to_path_buf();
+    for component in relative.components() {
+        let next = current.join(component);
+        current = match component {
+            Component::Normal(name) if !next.is_dir() => {
+                find_child_directory(&current, name.to_str()?)?
+            }
+            _ => next,
+        };
+    }
+    Some(current)
 }
 
 /// Registers the packages of one `Paths` directory the way `appFindPackageFile`
@@ -2220,6 +2242,32 @@ mod tests {
         assert_eq!(index(&mut store, "Dialog.Only", "Texture"), None);
         assert_eq!(index(&mut store, "Missing.Only", "Sound"), None);
         assert!(store.find_object("Dialog.Only", "Sound").unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Only a case-sensitive file system, as on Linux, can fail this.
+    #[test]
+    fn finds_package_folders_spelled_differently_from_the_paths() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("openhp1-resolver-case-{unique}"));
+        for folder in ["system", "MAPS"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        fs::write(
+            root.join("system/default.ini"),
+            "[Core.System]\nPaths=../System/*.u\nPaths=../Maps/*.unr\nPaths=../Absent/*.utx\n",
+        )
+        .unwrap();
+        for file in ["system/Engine.u", "MAPS/Start.unr"] {
+            fs::write(root.join(file), crate::PACKAGE_MAGIC.to_le_bytes()).unwrap();
+        }
+        let store = super::PackageStore::scan_game_root(&root, &crate::GameProfile::HP2.settings())
+            .unwrap();
+        assert!(store.package_path("Engine").is_some());
+        assert!(store.package_path("Start").is_some());
         fs::remove_dir_all(root).unwrap();
     }
 
