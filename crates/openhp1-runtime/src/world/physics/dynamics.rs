@@ -529,8 +529,8 @@ impl ScriptRuntime {
             return Ok(false);
         }
         let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
-        let radius = self.actor_float(class, instance, "CollisionRadius")?;
-        let height = self.actor_float(class, instance, "CollisionHeight")?;
+        let radius = self.actor_float_any(class, instance, "CollisionRadius")?;
+        let height = self.actor_float_any(class, instance, "CollisionHeight")?;
         if !self.movement_hit_has_poly_flag(
             actor,
             instance,
@@ -914,7 +914,7 @@ impl ScriptRuntime {
         }
 
         let gravity_direction = if zone.gravity.z > 0.0 { 1.0 } else { -1.0 };
-        let height = self.actor_float(class, instance, "CollisionHeight")?;
+        let height = self.actor_float_any(class, instance, "CollisionHeight")?;
         let step_down = Vec3::new(
             0.0,
             0.0,

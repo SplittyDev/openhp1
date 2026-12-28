@@ -1123,7 +1123,7 @@ impl ScriptRuntime {
         let radius = match rest.first() {
             Some(Value::Float(radius)) => *radius,
             Some(Value::None) | None => self
-                .actor_float(&current_class, current_instance, "CollisionRadius")
+                .actor_float_any(&current_class, current_instance, "CollisionRadius")
                 .map_err(|message| DispatchError::UnresolvedObject { message })?,
             Some(value) => {
                 return Err(DispatchError::UnresolvedObject {

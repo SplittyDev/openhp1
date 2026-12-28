@@ -1085,14 +1085,14 @@ impl ScriptRuntime {
                     ));
                 }
             };
+            // `AActor::SetCollisionSize` (HP2 `Engine.dll` `0x103808b0`)
+            // stores negative sizes too. HP2's small fire crabs shrink their
+            // radius below zero as they fall over a ledge.
             if !radius.is_finite()
                 || !height.is_finite()
                 || width.is_some_and(|width| !width.is_finite())
-                || *radius < 0.0
-                || *height < 0.0
-                || width.is_some_and(|width| width < 0.0)
             {
-                return Err("SetCollisionSize dimensions are invalid".to_owned());
+                return Err("SetCollisionSize dimensions are not finite".to_owned());
             }
             self.set_actor_value(
                 actor_class,
@@ -1459,8 +1459,8 @@ impl ScriptRuntime {
             let location =
                 Vec3::from_array(self.actor_vector(actor_class, instance, "Location")?);
             let base_eye_height = self.actor_float(actor_class, instance, "BaseEyeHeight")?;
-            let radius = self.actor_float(actor_class, instance, "CollisionRadius")?;
-            let height = self.actor_float(actor_class, instance, "CollisionHeight")?;
+            let radius = self.actor_float_any(actor_class, instance, "CollisionRadius")?;
+            let height = self.actor_float_any(actor_class, instance, "CollisionHeight")?;
             let is_player = self
                 .optional_actor_bool(actor_class, instance, "bIsPlayer")?
                 .unwrap_or(
@@ -2098,8 +2098,8 @@ impl ScriptRuntime {
         }
 
         let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
-        let radius = self.actor_float(class, instance, "CollisionRadius")?;
-        let height = self.actor_float(class, instance, "CollisionHeight")?;
+        let radius = self.actor_float_any(class, instance, "CollisionRadius")?;
+        let height = self.actor_float_any(class, instance, "CollisionHeight")?;
         let eye_height = self.actor_float(class, instance, "EyeHeight")?;
         let distance = height + eye_height;
         if distance <= f32::EPSILON {

@@ -12210,6 +12210,25 @@ fn set_rotation_matches_retail_fast_path_and_moves_based_actors() {
         .collect::<Vec<_>>();
     assert!(failures.is_empty(), "{failures:?}");
 
+    // `AActor::SetCollisionSize` stores negative sizes unchecked.
+    assert_eq!(
+        runtime
+            .native(
+                1,
+                &class,
+                &package,
+                SET_COLLISION_SIZE,
+                &[Value::Float(-4.0), Value::Float(2.0)],
+                &mut current_instance.clone(),
+                &mut Vec::new(),
+                0,
+            )
+            .unwrap(),
+        Value::Bool(true)
+    );
+    runtime.collision_actors.clear();
+    runtime.collision_actors_by_min_x.clear();
+
     actions.clear();
     assert_eq!(
         execute(&mut runtime, &mut current_instance, [0; 3], &mut actions,).unwrap(),

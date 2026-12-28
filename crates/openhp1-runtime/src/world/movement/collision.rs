@@ -44,10 +44,10 @@ pub(super) fn collision_actor_from_fields(
     // collide. Shipped HP2 maps author unusable sizes on such actors.
     let collide_actors = boolean(&fields.collide_actors, "bCollideActors")?;
     let float = |field: &ObjectId, name| match instance.get(field) {
-        Some(StoredValue::Value(Value::Float(value))) if value.is_finite() && *value >= 0.0 => {
+        // `SetCollisionSize` stores negative sizes unchecked.
+        Some(StoredValue::Value(Value::Float(value))) if value.is_finite() || !collide_actors => {
             Ok(*value)
         }
-        Some(StoredValue::Value(Value::Float(value))) if !collide_actors => Ok(*value),
         Some(value) => Err(format!("actor property {name} is {value:?}")),
         None => Ok(0.0),
     };
@@ -615,6 +615,12 @@ mod tests {
         instance.insert(
             fields.collide_actors.clone(),
             StoredValue::Value(Value::Bool(true)),
+        );
+        // `AActor::SetCollisionSize` stores negative sizes unchecked.
+        assert!(collision_actor_from_fields(1, &instance, &fields, None, None, false).is_ok());
+        instance.insert(
+            fields.width.clone(),
+            StoredValue::Value(Value::Float(f32::NAN)),
         );
         assert!(collision_actor_from_fields(1, &instance, &fields, None, None, false).is_err());
     }

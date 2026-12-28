@@ -631,8 +631,8 @@ impl ScriptRuntime {
                 self.class_has_name(actor_class, "PlayerPawn")
                     .map_err(|error| error.to_string())?,
             );
-        let radius = self.actor_float(actor_class, instance, "CollisionRadius")?;
-        let height = self.actor_float(actor_class, instance, "CollisionHeight")?;
+        let radius = self.actor_float_any(actor_class, instance, "CollisionRadius")?;
+        let height = self.actor_float_any(actor_class, instance, "CollisionHeight")?;
         if let Some(navpoint) = navpoint {
             let player_only =
                 self.object_actors
@@ -677,7 +677,11 @@ impl ScriptRuntime {
             let foot = if target_is_pawn {
                 target_location
                     - Vec3::Z
-                        * self.actor_float(&target_class, &target_instance, "CollisionHeight")?
+                        * self.actor_float_any(
+                            &target_class,
+                            &target_instance,
+                            "CollisionHeight",
+                        )?
             } else {
                 target_location
             };

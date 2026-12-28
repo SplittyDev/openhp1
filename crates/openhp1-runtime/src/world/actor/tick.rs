@@ -283,7 +283,7 @@ impl ScriptRuntime {
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
         let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
-        let collision_height = self.actor_float(class, instance, "CollisionHeight")?;
+        let collision_height = self.actor_float_any(class, instance, "CollisionHeight")?;
         let eye_height = self.actor_float_any(class, instance, "EyeHeight")?;
         self.update_point_region(
             actor,

@@ -411,6 +411,9 @@ timer, switch it to a one-shot rate, or destroy its actor without stale firings.
   before script ticks and preserve the displayed tween interpolation.
 - HP2's `BoneRot` native (328, `Engine.dll` `0x10418350`) returns the
   `OrthoRotation` of the same bone's axes after the mesh and actor transforms.
+- `SetCollisionSize` stores negative sizes unchecked (HP2 `Engine.dll`
+  `0x103808b0`). HP2's small fire crabs shrink their radius below zero as they
+  fall over a ledge, so collision reads accept negative sizes too.
 - HP1's native `FindPath` follows the level's serialized reach specifications
   while respecting pruned links. Unlike Pawn `FindPathTo`, this HP1-specific
   native does not reject authored links based on the pawn's collision size.
