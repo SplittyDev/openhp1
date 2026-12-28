@@ -13,9 +13,7 @@ use openhp1_map::{
     hue_saturation_color, light_inner_falloff_scale, light_world_radius,
 };
 use openhp1_mesh::{Mesh, MeshAnimationSequence, SkeletalAnimation};
-use openhp1_package::{
-    GameSettings, ObjectReference, Package, PackageStore, ResolveError, ResolvedObject,
-};
+use openhp1_package::{GameSettings, ObjectReference, Package, PackageStore, ResolvedObject};
 use openhp1_physics::BspCollision;
 use openhp1_runtime::{
     ParticleColor, ParticleEmitter, ParticleFloat, ParticleWind, RuntimeObject, WeaponAttachment,
@@ -705,7 +703,6 @@ impl LoadedScene {
             &mut self.actor_render,
             &mut actor,
             &state,
-            is_light,
             actor_index,
             &mut self.render.mesh,
             &mut self.render.textures,
@@ -1708,8 +1705,10 @@ impl LoadedScene {
             return Ok(false);
         }
         actor.hidden = hidden;
+        let unbuilt_sprite = actor.draw_type == 1 && actor.render.is_none();
         self.actor_states[actor_index].actor.hidden = hidden;
-        self.sync_actor_render_visibility(actor_index)
+        let built = !hidden && unbuilt_sprite && self.rebuild_current_actor_render(actor_index)?;
+        Ok(self.sync_actor_render_visibility(actor_index)? || built)
     }
 
     fn sync_actor_render_visibility(&mut self, actor_index: usize) -> Result<bool> {
@@ -1726,6 +1725,15 @@ impl LoadedScene {
             "actor render range is outside the scene mesh"
         );
         let visible = !actor.hidden && actor.draw_type != 0;
+        if self.actor_states[actor_index].is_light {
+            // Only a light whose sprite is on screen takes its color.
+            let texture = self
+                .sprites
+                .iter()
+                .find(|sprite| visible && sprite.actor_index == actor_index)
+                .map(|sprite| sprite.texture);
+            self.render.set_light_source_texture(actor_index, texture);
+        }
         let collapsed = self.hidden_actor_positions.contains_key(&actor_index);
         if visible == !collapsed {
             return Ok(false);
@@ -3676,7 +3684,6 @@ struct ActorState {
     texture: Option<SceneObject>,
     default_texture: Option<SceneObject>,
     environment_map: Option<SceneObject>,
-    editor_sprite: bool,
     multi_skins: Vec<Option<SceneObject>>,
     style: u8,
     ambient_glow: u8,
@@ -3748,7 +3755,6 @@ impl Default for ActorState {
             texture: None,
             default_texture: None,
             environment_map: None,
-            editor_sprite: false,
             multi_skins: Vec::new(),
             style: 1,
             ambient_glow: 0,
@@ -3850,24 +3856,7 @@ impl ActorState {
             self.skin = packages.resolve(source, reference)?.map(Into::into);
         }
         if let Some(reference) = properties.texture {
-            self.editor_sprite = false;
-            self.texture = match packages.resolve(source, reference) {
-                Ok(texture) => texture.map(Into::into),
-                Err(ResolveError::MissingObject { package, class, .. })
-                    if package.eq_ignore_ascii_case("HPEdit")
-                        && class.eq_ignore_ascii_case("Texture") =>
-                {
-                    self.editor_sprite = true;
-                    None
-                }
-                Err(error) => return Err(error.into()),
-            };
-            self.editor_sprite |= self.texture.as_ref().is_some_and(|texture| {
-                texture.name().starts_with("S_")
-                    || Path::new(texture.package.summary().source.as_ref())
-                        .file_stem()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("HPEdit"))
-            });
+            self.texture = packages.resolve(source, reference)?.map(Into::into);
         }
         if let Some(reference) = properties.default_texture {
             self.default_texture = packages.resolve(source, reference)?.map(Into::into);
@@ -4121,7 +4110,6 @@ fn load_actors(
             actor_render,
             &mut scene_actor,
             &state,
-            is_light,
             actors.len(),
             render_mesh,
             textures,
@@ -4245,7 +4233,6 @@ fn append_scene_actor_render(
     actor_render: &mut ActorRenderContext,
     scene_actor: &mut SceneActor,
     state: &ActorState,
-    is_light: bool,
     actor_index: usize,
     render_mesh: &mut openhp1_map::TriangleMesh,
     textures: &mut Vec<TextureImage>,
@@ -4254,24 +4241,7 @@ fn append_scene_actor_render(
     sprites: &mut Vec<SpriteActor>,
     water_animations: &mut TextureAnimations,
 ) {
-    if is_light && !state.editor_sprite && state.texture.is_some() {
-        append_scene_actor_sprite(
-            actor_render,
-            scene_actor,
-            state,
-            actor_index,
-            render_mesh,
-            textures,
-            materials,
-            sprites,
-            water_animations,
-        );
-        return;
-    }
     if state.draw_type == 0 {
-        return;
-    }
-    if state.draw_type == 1 && is_light {
         return;
     }
     // `DT_SpriteAnimOnce` (7) also draws as a sprite in retail, with a frame
@@ -4464,7 +4434,11 @@ fn append_scene_actor_sprite(
     sprites: &mut Vec<SpriteActor>,
     water_animations: &mut TextureAnimations,
 ) {
-    if state.editor_sprite {
+    // Retail has no notion of an editor icon: `SetupDynamics` skips `bHidden`
+    // actors and the sprite setup (HP1 `0x10b30c70`, HP2 `0x10b31320`) draws
+    // every other `DT_Sprite` that has a texture. `TriggerLight.BeginPlay`
+    // clears its own `DrawType`. Hidden sprites get their quad when shown.
+    if state.hidden {
         return;
     }
     let Some(texture) = state.texture.as_ref() else {
@@ -7685,7 +7659,6 @@ mod tests {
             actor_render,
             &mut actors[0],
             &state,
-            false,
             0,
             &mut render.mesh,
             &mut render.textures,
@@ -7730,7 +7703,6 @@ mod tests {
             actor_render,
             &mut actors[0],
             &state,
-            false,
             0,
             &mut render.mesh,
             &mut render.textures,
@@ -7769,7 +7741,6 @@ mod tests {
             actor_render,
             &mut actors[0],
             &state,
-            false,
             0,
             &mut render.mesh,
             &mut render.textures,
@@ -7812,7 +7783,6 @@ mod tests {
             actor_render,
             &mut actors[0],
             &state,
-            false,
             0,
             &mut render.mesh,
             &mut render.textures,
@@ -9316,6 +9286,66 @@ mod tests {
         let collapsed = scene.render.mesh.positions.clone();
         assert!(!scene.update_sprite_billboards(glam::Vec3::ZERO, super::Rotator::default(), 1.0));
         assert_eq!(scene.render.mesh.positions, collapsed);
+    }
+
+    #[test]
+    fn only_a_shown_light_sprite_colors_its_light() {
+        let mut scene = particle_test_scene();
+        scene.actors[0].draw_type = 1;
+        scene.actor_states[0].is_light = true;
+        scene.actors[0].render = Some(crate::SceneActorRenderRange {
+            vertices: 0..4,
+            indices: 0..6,
+        });
+        scene.render.mesh.positions = vec![glam::Vec3::ZERO; 4];
+        scene.sprites.push(super::SpriteActor {
+            actor_index: 0,
+            half_size: glam::Vec2::splat(8.0),
+            proj_forward: 0.0,
+            texture: 3,
+        });
+        let light = crate::RenderLight {
+            special_lit: false,
+            actor_index: 0,
+            source_texture: Some(3),
+            location: glam::Vec3::ZERO,
+            direction: glam::Vec3::X,
+            light_type: 1,
+            effect: 0,
+            brightness: 64,
+            hue: 0,
+            saturation: 255,
+            radius: 64,
+            world_radius: 1625.0,
+            inner_falloff_scale: 1.0,
+            cone: 128,
+            period: 0,
+            phase: 0,
+            dark: false,
+            volume_brightness: 64,
+            volume_fog: 0,
+            volume_radius: 0,
+            visibility: openhp1_map::LightVisibility {
+                width: 1,
+                height: 1,
+                values: vec![255],
+            },
+        };
+        scene.render.realtime_lightmaps = vec![crate::RenderLightmap {
+            ambient: glam::Vec3::ZERO,
+            lights: vec![light],
+            special_lit: false,
+        }];
+        let source = |scene: &crate::LoadedScene| {
+            scene.render.realtime_lightmaps[0].lights[0].source_texture
+        };
+
+        scene.set_actor_hidden(0, true).unwrap();
+        assert_eq!(source(&scene), None);
+        scene.set_actor_hidden(0, false).unwrap();
+        assert_eq!(source(&scene), Some(3));
+        scene.set_actor_draw_type(0, 0).unwrap();
+        assert_eq!(source(&scene), None);
     }
 
     #[test]

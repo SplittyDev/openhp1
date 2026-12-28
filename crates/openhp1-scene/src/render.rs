@@ -436,6 +436,17 @@ impl RenderScene {
         changed
     }
 
+    pub(crate) fn set_light_source_texture(&mut self, actor_index: usize, texture: Option<usize>) {
+        for light in self
+            .realtime_lightmaps
+            .iter_mut()
+            .flat_map(|lightmap| &mut lightmap.lights)
+            .filter(|light| light.actor_index == actor_index)
+        {
+            light.source_texture = texture;
+        }
+    }
+
     pub(crate) fn set_light_type(&mut self, actor_index: usize, light_type: u8) -> bool {
         let mut changed = false;
         for light in self

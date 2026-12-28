@@ -796,10 +796,14 @@ but depth-tests it at its view distance minus `SpriteProjForward`. That is actor
 `+0x190` in HP1 and `+0x1b4` in HP2, and it defaults to 32 in both games' `Actor`.
 The scene scales each quad toward the eye by that amount. Its screen footprint
 stays the same, and sprites such as HP2's spell gesture glyphs draw in front
-of the target mesh they overlap. Engine `S_*` textures and textures from
-the `HPEdit`
-package are editor viewport icons, not runtime sprites, and are excluded from
-that path. Particle actors use their live `ParticleFX` emitter state. In modern
+of the target mesh they overlap. Retail has no rule for editor
+viewport icons such as `S_Trigger`: `SetupDynamics` skips `bHidden` actors, and
+every other `DT_Sprite` with a texture is drawn, lights included. Icons stay out
+of the game because their actors are `bHidden`, or because a script clears
+`DrawType`, as `TriggerLight.BeginPlay` does. A static viewer that runs no
+scripts therefore shows `TriggerLight` icons. The scene builds a hidden sprite's
+quad when the actor is first shown, and only a shown light sprite gives its
+light a source texture. Particle actors use their live `ParticleFX` emitter state. In modern
 Both modes use one 32-entry corona cache populated from the camera leaf's
 serialized static chain and eligible dynamic light links. Actor-to-camera BSP
 line traces admit the center point; visible entries ramp up and occluded entries
