@@ -620,7 +620,7 @@ The renderer supports opaque, masked, translucent, modulated, and HP1
 actor-opacity base textures. Translucent and modulated BSP surfaces use the original blend
 equations, depth-test without writing depth, and are sorted by surface center
 for each frame. UE1 precedence makes translucent win when both blend flags are
-present and clears masking only for translucent surfaces.
+present and clears the alpha test only for translucent surfaces.
 
 Actors with `Opacity < 1` use HP1's native `SrcAlpha` / `OneMinusSrcAlpha`
 blend, clear masking, and join the same depth-tested, non-writing sorted pass.
@@ -642,7 +642,14 @@ drawn behind it later is affected. Retail fades each node by the nearest
 vertex of its clipped facet; OpenHP1 uses the node's unclipped vertices. HP1's
 `Render.dll` has no such path, and no HP1 map has both bits on a surface.
 
-Masked P8 textures discard palette index zero, invisible surfaces are omitted,
+Masked P8 textures discard palette index zero. A masked surface that is also
+translucent has no alpha test, but its index-zero texels still vanish:
+`D3DDrv` converts the palette with the flags the surface was submitted with,
+before `SetBlending` drops `PF_Masked`, and sets entry zero to zero when the bit
+is set (HP2 `0x100024d4`, HP1 `FUN_10002490`), so the additive blend adds
+nothing there. `clears_palette_index_zero` in `openhp1-scene` makes that
+choice separately from the material's `masked` flag. The webs in HP2's
+`Adv9Aragog` need it: their colour key is pure red. Invisible surfaces are omitted,
 and only surfaces or textures marked two-sided disable backface culling.
 When a map has fake backdrops, the renderer first draws the same BSP from the
 map's fixed `SkyZoneInfo` viewpoint into a separate target. The playable pass

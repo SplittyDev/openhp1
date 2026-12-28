@@ -5412,11 +5412,12 @@ fn actor_surface_material(
         texture_draw_scale: texture.texture.draw_scale,
         ..surface_material(flags, None, Some(texture.texture.render_flags))
     });
-    let image_key = (key.package, key.export_index, material.masked);
+    let clear_index_zero = clears_palette_index_zero(flags, texture.texture.render_flags);
+    let image_key = (key.package, key.export_index, clear_index_zero);
     let image = if let Some(index) = images.get(&image_key) {
         Some(*index)
     } else {
-        match append_texture_image(textures, water_animations, texture, material.masked, true) {
+        match append_texture_image(textures, water_animations, texture, clear_index_zero, true) {
             Ok(index) => {
                 images.insert(image_key, index);
                 Some(index)
@@ -5686,7 +5687,8 @@ fn load_materials(
             });
             continue;
         }
-        let image_key = (key.0.clone(), key.1, material.masked);
+        let clear_index_zero = clears_palette_index_zero(surface.poly_flags, texture_flags);
+        let image_key = (key.0.clone(), key.1, clear_index_zero);
         let texture_index = if let Some(index) = images.get(&image_key) {
             *index
         } else {
@@ -5694,7 +5696,7 @@ fn load_materials(
                 &mut textures,
                 water_animations,
                 decoded_texture,
-                material.masked,
+                clear_index_zero,
                 true,
             ) {
                 Ok(index) => index,
@@ -6775,6 +6777,15 @@ fn surface_material(
         small_wavy: false,
         behind_coplanar_world: false,
     }
+}
+
+/// Whether the uploaded texture turns palette index zero into transparent
+/// black. `D3DDrv`'s palette conversion (HP1 and HP2 `0x10002490`) tests
+/// `PF_Masked` in the flags the surface was submitted with, before
+/// `SetBlending` drops the bit for translucent surfaces. Such a surface has no
+/// alpha test, but its colour key adds nothing to the frame.
+fn clears_palette_index_zero(flags: PolyFlags, texture_flags: TextureRenderFlags) -> bool {
+    flags.contains(PolyFlags::MASKED) || texture_flags.masked
 }
 
 fn bsp_surface_material(
@@ -9710,6 +9721,22 @@ mod tests {
         );
         assert_eq!(translucent.mode, SurfaceMode::Translucent);
         assert!(!translucent.masked);
+        // The colour key still disappears, as on the webs in Aragog's lair.
+        assert!(super::clears_palette_index_zero(
+            PolyFlags::TRANSLUCENT,
+            TextureRenderFlags {
+                masked: true,
+                ..Default::default()
+            }
+        ));
+        assert!(super::clears_palette_index_zero(
+            PolyFlags::from_bits(0x0000_0046),
+            Default::default()
+        ));
+        assert!(!super::clears_palette_index_zero(
+            PolyFlags::TRANSLUCENT,
+            Default::default()
+        ));
 
         let modulated = super::surface_material(
             PolyFlags::from_bits(0x0000_0042),
