@@ -2937,7 +2937,7 @@ mod tests {
         assert!(scene_shader.contains("srgb_to_linear(display_color.rgb)"));
         assert!(scene_shader.contains("srgb_to_linear(color.rgb * input.vertex_color.rgb)"));
         assert!(corona_shader.contains("corner * vec2(1.6, 1.6 * aspect) * color_and_scale.w;"));
-        assert!(corona_shader.contains("srgb_to_linear(lit) * 4.0"));
+        assert!(corona_shader.contains("return vec4(srgb_to_linear(lit), color.a);"));
         assert!(!corona_shader.contains("distance_scale"));
         assert!(!corona_shader.contains("color.a * CORONA_HDR_GAIN"));
 

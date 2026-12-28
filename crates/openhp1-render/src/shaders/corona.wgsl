@@ -54,7 +54,7 @@ fn fragment_corona_classic(input: CoronaOutput) -> @location(0) vec4<f32> {
 fn fragment_corona_modern(input: CoronaOutput) -> @location(0) vec4<f32> {
     let color = textureSample(color_texture, color_sampler, input.texture_coordinates);
     let lit = color.rgb * input.color;
-    return vec4(srgb_to_linear(lit) * 4.0, color.a);
+    return vec4(srgb_to_linear(lit), color.a);
 }
 
 fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {

@@ -804,10 +804,17 @@ Both modes use one 32-entry corona cache populated from the camera leaf's
 serialized static chain and eligible dynamic light links. Actor-to-camera BSP
 line traces admit the center point; visible entries ramp up and occluded entries
 fade out at three visibility units per second. Coronas use their authored
-`Skin`, `DrawScale`, hue, and saturation. Modern adds a fixed HDR gain so the
-same sprite feeds bloom. Corona size is UE1's fixed `0.8 * DrawScale`
-viewport-width fraction, and the post-world quad does not depth-test after the
-center trace succeeds. The center trace uses `ULevel::SingleLineCheck` flags 6 in retail
+`Skin`, `DrawScale`, hue, and saturation. Modern converts that color to linear
+like every other translucent and adds no gain. An earlier fixed 4x gain
+lifted the faint outer plateau of skins such as HP2's `CandleF` until the halo
+looked much larger than Classic's. Corona size is UE1's fixed
+`0.8 * DrawScale` viewport-width fraction (HP2 `Render.dll`
+`0x10b26508`-`0x10b26bb6`, factor at `0x10b39fdc`), so a halo does not shrink
+with distance. The post-world quad does not depth-test after the center trace
+succeeds: retail calls `UCanvas::DrawIcon` with `Z = 1.0`, which HP2's
+`D3DDrv.dll` `DrawTile` (`0x100060c0`) maps to depth zero, the near plane. A
+visible lantern's halo therefore overlaps nearer walls in retail too. The
+center trace uses `ULevel::SingleLineCheck` flags 6 in retail
 (HP1 `Render.dll` `0x10b26f10`): flag 4 is the level BSP and flag 2 selects
 `AMover` (HP1 `Engine.dll` `0x103ac0cc`). The scene therefore also traces the
 brush of every `bCollideActors` mover at its current placement, so a moving
