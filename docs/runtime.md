@@ -924,6 +924,16 @@ blocking actor overlaps run the mover's synchronous `EncroachingOn` event and
 restore its previous transform when the event returns true; matching retail
 `ActorEncroachmentCheck`, this later overlap pass skips non-static actor-owned
 brushes. Accepted remaining overlaps receive `EncroachedBy`.
+That final check never begins a touch. `MoveActor` calls
+`CheckEncroachment(Actor, Location, Rotation, 0)` (HP1 `0x103aaf4e`, HP2
+`0x103b4a44`), and the zero is `bTouchNotify`: `BeginTouch` for a nonblocking
+overlap (HP1 `0x103abb6e`, HP2 `0x103b5c99`) needs it set, as `FarMoveActor`
+does. A moving mover touches only the nonblocking actors its line check hits
+(HP1 `0x103ab16d`, HP2 `0x103b4c77`), whatever `IsRelevant` says, so an unswept
+`ME_Really*` mover, or one that only turns, touches nothing. Adv11aCorridor
+depends on this: the stalactite `Mover13` (type 6) tilts through the floor into
+`Trigger17`, a `Mover`-proximity trigger that the step plate `Mover5` sets off
+to seal the corridor and close its crushing walls.
 The overlap itself is `UModel::PointCheck` (HP2 `0x10435af0`, hull test
 `0x10435f20`), and the sweep is `UModel::LineCheck` (`0x10438320`). Both carry
 the brush's hull planes into world space with

@@ -8,9 +8,14 @@ not collect actor collision results while a moving actor was a brush. A
 the nonblocking class-proximity trigger under the bridge. The shipped engine
 does both through the ordinary `ULevel::MoveActor` / `CheckEncroachment` path.
 
-The shared moving-brush encroachment path now classifies every final overlap:
-blocking actors receive `EncroachingOn`/`EncroachedBy`, while nonblocking
-actors receive `Touch`. No map-specific workaround was added.
+Moving brushes now sweep against actors. Blocking overlaps receive
+`EncroachingOn`/`EncroachedBy`, and the nonblocking actors the sweep hits
+receive `Touch`. No map-specific workaround was added.
+
+The first fix also sent `Touch` from the final encroachment check. Retail does
+not: `MoveActor` passes `CheckEncroachment` a zero `bTouchNotify`
+(`0x103aaf4e`), so the `BeginTouch` at `0x103abb7b` is unreachable from it. The
+gate's touches come from the `MoveActor` hit loop at `0x103ab16d`.
 
 ## Primary artifacts
 
@@ -95,7 +100,8 @@ Confirmed control flow:
   `0x103ab6cf` it calls collision-hash vtable slot `+0x1c`, which resolves to
   `ActorEncroachmentCheck`. Candidate processing calls `IsBlockedBy` at
   `0x103abb36`; blocked actors take the encroachment path, while eligible
-  nonblocking actors call `BeginTouch` at `0x103abb7b`.
+  nonblocking actors call `BeginTouch` at `0x103abb7b` when the caller set
+  `bTouchNotify`.
 - `IsBlockedBy` walks both actors' class ancestry against `ABrush` at
   `0x10352169..0x1035218e` and `0x10352204..0x10352229`, then applies their
   collision/block flags. It has no blanket brush exclusion. With the shipped
@@ -146,7 +152,8 @@ The fix stays at the shared native movement seam:
 - moving-brush encroachment runs after partial as well as complete movement;
 - blocking brush overlaps use the existing actor contact margin and the
   authored `EncroachingOn` behavior;
-- nonblocking overlaps enter the normal `Touch`/`UnTouch` lifecycle.
+- nonblocking actors hit by the sweep enter the normal `Touch`/`UnTouch`
+  lifecycle.
 
 The synthetic runtime regression covers trigger touch, blocking-brush return,
 and adjacent-brush contact. All 184 `openhp1-runtime` tests pass. A clean

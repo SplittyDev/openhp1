@@ -13903,14 +13903,14 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         )
         .unwrap();
     assert_eq!(touch_hit.fraction, 0.8011);
+    // MoveActor's hit loop begins the touch on both actors; the stub classes
+    // have no Touch script to run.
+    assert!(runtime.touching.contains(&(0, 1)));
     for actor in [0, 1] {
         assert!(touch_actions.iter().any(|action| matches!(
             action,
-            ActorAction::DispatchEvent {
-                actor: event_actor,
-                event: "Touch",
-                ..
-            } if *event_actor == actor
+            ActorAction::DeferredCall { actor: called, message }
+                if *called == actor && message.starts_with("Touch: ")
         )));
     }
 
@@ -14185,6 +14185,53 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         [0.0; 3],
         "MoveActor must not sweep a mover whose MoverEncroachType is above ME_IgnoreWhenEncroach"
     );
+    // MoveActor's CheckEncroachment call passes no bTouchNotify, so an unswept
+    // mover ends inside a nonblocking actor without touching it.
+    let blocker = runtime.instances[&1].clone();
+    for name in ["bBlockActors", "bBlockPlayers"] {
+        runtime
+            .instances
+            .get_mut(&1)
+            .unwrap()
+            .insert(fields[name].clone(), StoredValue::Value(Value::Bool(false)));
+    }
+    for (name, value) in [
+        ("Location", Value::Vector([100.0, 0.0, 0.0])),
+        ("PhysAlpha", Value::Float(0.0)),
+        ("bInterpolating", Value::Bool(true)),
+    ] {
+        runtime
+            .set_actor_value(&mover_class, &mut moving_brush, name, value)
+            .unwrap();
+    }
+    runtime.touching.clear();
+    runtime.collision_actors.clear();
+    runtime.collision_actors_by_min_x.clear();
+    let mut unswept_actions = Vec::new();
+    runtime
+        .tick_moving_brush(
+            0,
+            &mover_class,
+            &mut moving_brush,
+            1.0,
+            &mut unswept_actions,
+        )
+        .unwrap();
+    assert_eq!(
+        runtime
+            .actor_vector(&mover_class, &moving_brush, "Location")
+            .unwrap(),
+        [0.0; 3]
+    );
+    assert!(runtime.touching.is_empty());
+    assert!(
+        !unswept_actions
+            .iter()
+            .any(|action| matches!(action, ActorAction::DispatchEvent { event: "Touch", .. }))
+    );
+    runtime.instances.insert(1, blocker);
+    runtime.collision_actors.clear();
+    runtime.collision_actors_by_min_x.clear();
     runtime
         .set_actor_value(
             &mover_class,

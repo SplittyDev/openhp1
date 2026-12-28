@@ -1520,6 +1520,11 @@ impl ScriptRuntime {
         Ok(blocking_hit)
     }
 
+    /// The `CheckEncroachment(Actor, Location, Rotation, 0)` call that ends
+    /// `ULevel::MoveActor` for a moving brush (HP2 `Engine.dll`
+    /// `0x103b4a44..0x103b4a75`). The zero is `bTouchNotify`: only a caller
+    /// that sets it, such as `FarMoveActor`, has overlaps begin or end a touch
+    /// (`0x103b5bb3`, `0x103b5c99`). A mover touches what its line check hits.
     fn moving_brush_encroached(
         &mut self,
         actor: usize,
@@ -1544,7 +1549,6 @@ impl ScriptRuntime {
             });
         let candidates = self.collision_actors_by_min_x[..candidate_count].to_vec();
         let mut blocking_overlaps = Vec::new();
-        let mut touch_overlaps = Vec::new();
         for candidate in candidates {
             if candidate == actor || self.destroyed.contains(&candidate) {
                 continue;
@@ -1580,14 +1584,12 @@ impl ScriptRuntime {
             }
             if is_blocked_by(mover, other) {
                 blocking_overlaps.push(candidate);
-            } else {
-                touch_overlaps.push(candidate);
             }
         }
 
-        if !blocking_overlaps.is_empty() || !touch_overlaps.is_empty() {
+        if !blocking_overlaps.is_empty() {
             self.record_mover_trace(format!(
-                "encroachment actor=#{actor} location={:?} blocking={blocking_overlaps:?} touching={touch_overlaps:?}",
+                "encroachment actor=#{actor} location={:?} blocking={blocking_overlaps:?}",
                 mover.location,
             ));
         }
@@ -1618,13 +1620,6 @@ impl ScriptRuntime {
                 }
                 Ok(())
             })?;
-        }
-        for other in touch_overlaps {
-            let pair = actor_pair(actor, other);
-            if self.touching.insert(pair) {
-                self.queue_pair_event(actions, actor, other, "Touch")?;
-                self.queue_pair_event(actions, other, actor, "Touch")?;
-            }
         }
         Ok(false)
     }
@@ -2398,7 +2393,10 @@ impl ScriptRuntime {
                 .ok_or_else(|| format!("moving actor {current_actor} instance was removed"))?;
         }
         match result.map_err(|error| error.to_string())? {
-            Value::Bool(relevant) => Ok((blocking, blocking || relevant)),
+            // `MoveActor` hands each nonblocking hit of its line check to
+            // `BeginTouch` (HP1 `Engine.dll` `0x103ab15e..0x103ab16d`, HP2
+            // `0x103b4c68..0x103b4c77`), so a moving mover touches it.
+            Value::Bool(relevant) => Ok((blocking, blocking || relevant && !first_is_mover)),
             value => Err(format!("Mover.IsRelevant returned {}", value.kind())),
         }
     }
