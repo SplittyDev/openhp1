@@ -6,6 +6,10 @@ use std::{
 use super::state::set_event_disabled;
 use super::*;
 
+mod persistent;
+
+pub use persistent::RestoredPersistentActors;
+
 const MAGIC: [u8; 4] = *b"OHPS";
 // Version 3 keeps actors that script spawned, as retail's save package
 // keeps every actor of the level; versions 1 and 2 left them out.

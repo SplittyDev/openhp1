@@ -18,8 +18,9 @@ pub use world::{
     CanvasFrame, CanvasTile, ConsoleCommandHost, ConsoleCommandResponse, DispatchError,
     DispatchResult, DisplayFlag, FluffyHeadUiState, HudGameKind, HudGameUiState, HudWarningUiState,
     LightProperty, ParticleColor, ParticleEmitter, ParticleFloat, ParticleTexture, ParticleWind,
-    PersistentObjects, PlayerLumos, PlayerMusic, PlayerTravelState, PlayerUiState, RuntimeObject,
-    ScriptConsole, ScriptRuntime, ScriptedTextureDraw, WeaponAttachment,
+    PersistentObjects, PlayerLumos, PlayerMusic, PlayerTravelState, PlayerUiState,
+    RestoredPersistentActors, RuntimeObject, ScriptConsole, ScriptRuntime, ScriptedTextureDraw,
+    WeaponAttachment,
 };
 
 pub use frame::ortho_rotation;

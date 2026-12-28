@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     f32::consts::TAU,
     fs::{self, OpenOptions},
     io::Write,
@@ -239,12 +239,22 @@ impl ApplicationHandler for GameApp {
                             return;
                         }
                     };
+                    let persistent_actors = match read_persistent_actors(&graphics.save_dir) {
+                        Ok(actors) => actors,
+                        Err(error) => {
+                            graphics.last_error =
+                                Some(format!("could not load saved game: {error:#}"));
+                            self.graphics = Some(graphics);
+                            return;
+                        }
+                    };
                     let window = Arc::clone(&graphics.window);
                     let graphics_settings = graphics.graphics_settings;
                     let slot = saved.slot;
                     let mut debug_console = DeveloperConsole::new();
                     std::mem::swap(&mut debug_console, &mut graphics.debug_console);
-                    let persistent = graphics.runtime.take_persistent_objects();
+                    let mut persistent = graphics.runtime.take_persistent_objects();
+                    persistent.set_persistent_actors(persistent_actors);
                     // Some Windows configurations reject overlapping wgpu stacks for one window.
                     drop(graphics);
                     match Graphics::new_with_save(
@@ -817,7 +827,11 @@ impl Graphics {
             renderer_override,
             true,
             None,
-            PersistentObjects::new(None),
+            {
+                let mut persistent = PersistentObjects::new(None);
+                persistent.set_persistent_actors(read_persistent_actors(&setup.save_dir)?);
+                persistent
+            },
             setup,
         )
     }
@@ -1708,15 +1722,19 @@ impl Graphics {
                 None,
                 None,
             ),
-            Some(FrontendAction::NewGame { slot, map }) => RenderOutcome::LoadLevel(
-                self.scene
-                    .path
-                    .parent()
-                    .expect("loaded map has a parent directory")
-                    .join(map),
-                Some(slot),
-                None,
-            ),
+            Some(FrontendAction::NewGame { slot, map }) => {
+                // What the last game's levels remember is not this one's.
+                self.runtime.clear_persistent_actors();
+                RenderOutcome::LoadLevel(
+                    self.scene
+                        .path
+                        .parent()
+                        .expect("loaded map has a parent directory")
+                        .join(map),
+                    Some(slot),
+                    None,
+                )
+            }
             Some(FrontendAction::PlayUiSound(clip)) => {
                 if let Some(audio) = self.audio.as_mut()
                     && let Err(error) = audio.play_sound(
@@ -1933,7 +1951,8 @@ impl Graphics {
             .context("map path must be inside the game's Maps directory")?;
         let map = map_identifier(&self.scene.path, game_root)?;
         let bytes = self.runtime.save_game(&map)?;
-        write_save_atomically(&self.save_path(slot), &bytes)
+        write_save_atomically(&self.save_path(slot), &bytes)?;
+        write_persistent_actors(&self.save_dir, self.runtime.persistent_actors())
     }
 
     fn open_save(&self, slot: u32) -> Result<SavedGame> {
@@ -2579,6 +2598,68 @@ fn map_identifier(map: &Path, game_root: &Path) -> Result<String> {
     Ok(identifier.to_string_lossy().to_string())
 }
 
+/// The end of the name of a file that holds one map's persistent actors.
+/// Retail writes the same `<map>_pa.cache` (HP2 `Engine.dll` `0x103b9030`).
+const PERSISTENT_ACTORS_SUFFIX: &str = "_pa.cache";
+
+/// The persistent actor files in `save_dir`, with the map each is for.
+fn persistent_actor_files(save_dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let entries = match fs::read_dir(save_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", save_dir.display()));
+        }
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry
+            .with_context(|| format!("failed to read {}", save_dir.display()))?
+            .path();
+        let map = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(PERSISTENT_ACTORS_SUFFIX))
+            .map(str::to_owned);
+        if let Some(map) = map {
+            files.push((map, path));
+        }
+    }
+    Ok(files)
+}
+
+/// Reads what the save folder's levels remember. HP2's `Core.dll`
+/// `LoadPersistentActorCache` (`0x10157e20`) copies the same files from the
+/// save slot into the running game's cache.
+fn read_persistent_actors(save_dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    persistent_actor_files(save_dir)?
+        .into_iter()
+        .map(|(map, path)| {
+            let bytes =
+                fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
+            Ok((map, bytes))
+        })
+        .collect()
+}
+
+/// Replaces the save folder's persistent actor files with `actors`, as
+/// `SavePersistentActorCache` (`0x10157790`) does whenever a game is saved.
+fn write_persistent_actors(save_dir: &Path, actors: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+    for (map, bytes) in actors {
+        write_save_atomically(
+            &save_dir.join(format!("{map}{PERSISTENT_ACTORS_SUFFIX}")),
+            bytes,
+        )?;
+    }
+    for (map, path) in persistent_actor_files(save_dir)? {
+        if !actors.contains_key(&map) {
+            fs::remove_file(&path)
+                .with_context(|| format!("failed to remove {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn write_save_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("save file has no parent directory")?;
     fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
@@ -3029,6 +3110,24 @@ mod tests {
         assert!(is_fast_forward_key(KeyCode::NumpadAdd));
         assert!(is_fast_forward_key(KeyCode::KeyF));
         assert!(!is_fast_forward_key(KeyCode::F2));
+    }
+
+    #[test]
+    fn saving_replaces_the_slots_persistent_actor_files() {
+        let folder =
+            std::env::temp_dir().join(format!("openhp1-persistent-actors-{}", std::process::id()));
+        assert!(read_persistent_actors(&folder).unwrap().is_empty());
+        let old = BTreeMap::from([("hub".to_owned(), vec![1]), ("grounds".to_owned(), vec![2])]);
+        write_persistent_actors(&folder, &old).unwrap();
+        fs::write(folder.join("save0.usa"), [9]).unwrap();
+        assert_eq!(read_persistent_actors(&folder).unwrap(), old);
+
+        // A new game's first save leaves nothing of the old one's levels.
+        let new = BTreeMap::from([("grounds".to_owned(), vec![3])]);
+        write_persistent_actors(&folder, &new).unwrap();
+        assert_eq!(read_persistent_actors(&folder).unwrap(), new);
+        assert!(folder.join("save0.usa").exists());
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -1186,6 +1186,53 @@ player's possession and HUD, then lays authored actor state over them. HP2's
 wand is spawned by `harry.TravelPostAccept`, which that rebuild does not run, so
 an HP2 version-2 save loads without a wand.
 
+### Persistent actors (HP2)
+
+HP2's levels remember their `bPersistent` actors between visits. The hub maps
+set the flag on their one-time cutscenes, chests, cauldrons, and some
+characters, and `CutScene.Play` returns at once when `bPlayOnce` is set and
+the kept `nPlayedCount` is above zero. HP1 has no such mechanism.
+
+`harry.LoadLevel` runs the console command `SAVEPACTORS` before it travels.
+`UGameEngine::Exec` answers it with `ULevel::SavePersistentActors` (HP2
+`Engine.dll` `0x103b9030`), which writes `cache\<map>_pa.cache`: the map's
+name, file size, and file time, then each `bPersistent` actor in the level's
+actor list with its name, class, and properties.
+`UStruct::SerializeTaggedPersistentProperties` (`Core.dll` `0x10129300`) writes
+every property, equal to its default or not, except native and transient ones
+and `AuxAnims`. Object references are not kept, because the file archive in
+`Game.exe` inherits `FArchive`'s empty `operator<<(UObject*&)`; the scripts copy
+the names they need into `PersistentLeadingActor` and `PersistentNavPName`. The
+actor's state is not written either: `Characters.PostBeginPlay` returns to the
+state that `LoadLevel` stored in `PersistentState`.
+
+`UGameEngine::LoadMap` calls `ULevel::LoadPersistentActors` (`0x103b9e40`) for
+every map but `Entry`, before it spawns the `GameInfo`. It matches actors by
+name, spawns the ones the map lacks at the origin, overwrites the properties,
+and clears `bScriptInitialized` so that the begin-play loops, which skip actors
+with that flag, include them. Persistent actors the file does not name were
+destroyed on the last visit and are destroyed again. None of this runs script:
+`AActor::ProcessEvent` (`0x10380690`) drops every event until `bBegunPlay` is
+set. A map whose size or time changed keeps its authored actors. A loaded save
+travels to `SaveN.usa`, which has no such file, so its actors come from the save
+alone.
+
+`ScriptRuntime` takes the record when the script issues `SavePActors`
+(`world/save/persistent.rs`), keeps the records of all maps in memory, and hands
+them to the next level through `PersistentObjects`.
+`initialize_runtime_with_console` applies the map's record at the same point as
+`LoadMap`. The record also holds the actor's timer and running animation, which
+retail keeps in ordinary properties and OpenHP1 outside them.
+
+A saved game carries the records: `SavePersistentActorCache` (`Core.dll`
+`0x10157790`) replaces the save slot's `*_pa.*` files with the cache whenever a
+game is saved, and `LoadPersistentActorCache` (`0x10157e20`) empties the cache
+and copies them back when one is loaded. The shell does the same with
+`<map>_pa.cache` files next to `saveN.usa`, in OpenHP1's own format. A new game
+starts without records, and its first save removes the previous game's files.
+A save made before this existed has none, so its hubs replay their cutscenes
+once more.
+
 `PlayerPawn.ClientTravel` emits a host action with its URL, raw UE1 travel-type
 byte, and `bItems` flag; the script runtime neither parses nor opens the next
 map. Before the game host opens that map, it captures the player's compiled

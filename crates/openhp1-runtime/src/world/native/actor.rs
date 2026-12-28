@@ -725,6 +725,19 @@ impl ScriptRuntime {
         instance: &mut InstanceState,
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<bool, String> {
+        self.remove_actor(actor, actor_class, instance, true, actions)
+    }
+
+    /// `ULevel::DestroyActor`. `begun_play` is whether the level has begun
+    /// play: before that `AActor::ProcessEvent` drops the actor's events.
+    pub(in crate::world) fn remove_actor(
+        &mut self,
+        actor: usize,
+        actor_class: &ResolvedObject,
+        instance: &mut InstanceState,
+        begun_play: bool,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<bool, String> {
         for name in ["bStatic", "bNoDelete"] {
             let field = self
                 .find_property(actor_class, name, 0)
@@ -751,14 +764,16 @@ impl ScriptRuntime {
         // `ULevel::DestroyActor` sends `EndState` to the actor's current
         // state before anything else and stops if the actor was destroyed
         // during it (HP2 `Engine.dll` 0x103b0ee0..0x103b0f44; HP1 likewise).
-        self.call_actor_event(
-            actor,
-            actor_class,
-            instance,
-            "EndState",
-            Vec::new(),
-            actions,
-        )?;
+        if begun_play {
+            self.call_actor_event(
+                actor,
+                actor_class,
+                instance,
+                "EndState",
+                Vec::new(),
+                actions,
+            )?;
+        }
         if self.destroyed.contains(&actor)
             || matches!(
                 instance.get(&field),
@@ -768,7 +783,7 @@ impl ScriptRuntime {
             return Ok(true);
         }
         instance.insert(field, StoredValue::Value(Value::Bool(true)));
-        self.set_actor_base(actor, actor_class, instance, None, actions, true)?;
+        self.set_actor_base(actor, actor_class, instance, None, actions, begun_play)?;
         self.tick_functions.remove(&actor);
         self.failed_ticks.remove(&actor);
         self.state_frames.remove(&actor);
@@ -776,14 +791,16 @@ impl ScriptRuntime {
             *cached = None;
             self.reindex_cached_collision_actor(actor);
         }
-        self.call_actor_event(
-            actor,
-            actor_class,
-            instance,
-            "Destroyed",
-            Vec::new(),
-            actions,
-        )?;
+        if begun_play {
+            self.call_actor_event(
+                actor,
+                actor_class,
+                instance,
+                "Destroyed",
+                Vec::new(),
+                actions,
+            )?;
+        }
         let object = self
             .actor_objects
             .get(&actor)
@@ -980,27 +997,66 @@ impl ScriptRuntime {
             StoredValue::Value(Value::Vector(location)),
         )?;
 
+        let spawned = self.register_spawned_actor(
+            &class,
+            class_name,
+            spawned_instance,
+            location,
+            rotation,
+            actions,
+        )?;
+        let handle = self
+            .object_handle(runtime_actor_id(spawned))
+            .map_err(|error| error.to_string())?;
+
+        let parent_instance = std::mem::take(instance);
+        if self.instances.insert(actor, parent_instance).is_some() {
+            return Err(DispatchError::ActiveActorContext { actor }.to_string());
+        }
+        self.begin_spawned_actor(spawned, &class, actions)
+            .map_err(|error| error.to_string())?;
+        *instance = self
+            .instances
+            .remove(&actor)
+            .ok_or_else(|| DispatchError::ActiveActorContext { actor }.to_string())?;
+
+        Ok(if self.destroyed.contains(&spawned) {
+            Value::Object(0)
+        } else {
+            Value::Object(handle)
+        })
+    }
+
+    /// Gives a spawned actor its slot and shows it in the scene.
+    pub(in crate::world) fn register_spawned_actor(
+        &mut self,
+        class: &ResolvedObject,
+        class_name: String,
+        spawned_instance: InstanceState,
+        location: [f32; 3],
+        rotation: [i32; 3],
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<usize, String> {
         let spawned = self.next_actor;
         self.next_actor = self
             .next_actor
             .checked_add(1)
             .ok_or_else(|| DispatchError::ObjectLimit.to_string())?;
         let object = runtime_actor_id(spawned);
-        let handle = self
-            .object_handle(object.clone())
+        self.object_handle(object.clone())
             .map_err(|error| error.to_string())?;
         self.object_actors.insert(object.clone(), spawned);
         self.actor_objects.insert(spawned, object);
         self.actor_classes
             .insert(spawned, object_id(&class.package, class.export_index));
-        self.track_actor_class(spawned, &class)
+        self.track_actor_class(spawned, class)
             .map_err(|error| error.to_string())?;
         self.actor_states.insert(spawned, None);
         self.destroyed.remove(&spawned);
-        self.refresh_tick_actor(spawned, &class)
+        self.refresh_tick_actor(spawned, class)
             .map_err(|error| error.to_string())?;
-        self.refresh_cached_collision_actor(spawned, &class, &spawned_instance)?;
-        let level = self.actor_object(&class, &spawned_instance, "Level")?;
+        self.refresh_cached_collision_actor(spawned, class, &spawned_instance)?;
+        let level = self.actor_object(class, &spawned_instance, "Level")?;
         self.instances.insert(spawned, spawned_instance);
         self.update_actor_base(spawned, None, level)
             .map_err(|error| error.to_string())?;
@@ -1014,11 +1070,16 @@ impl ScriptRuntime {
             location,
             rotation,
         });
+        Ok(spawned)
+    }
 
-        let parent_instance = std::mem::take(instance);
-        if self.instances.insert(actor, parent_instance).is_some() {
-            return Err(DispatchError::ActiveActorContext { actor }.to_string());
-        }
+    /// Sends a registered spawned actor the events `ULevel::SpawnActor` does.
+    pub(in crate::world) fn begin_spawned_actor(
+        &mut self,
+        spawned: usize,
+        class: &ResolvedObject,
+        actions: &mut Vec<ActorAction>,
+    ) -> DispatchResult<()> {
         for event in [
             "Spawned",
             "PreBeginPlay",
@@ -1040,17 +1101,6 @@ impl ScriptRuntime {
             }
         }
         self.spawned_actor_find_base(spawned, actions)
-            .map_err(|error| error.to_string())?;
-        *instance = self
-            .instances
-            .remove(&actor)
-            .ok_or_else(|| DispatchError::ActiveActorContext { actor }.to_string())?;
-
-        Ok(if self.destroyed.contains(&spawned) {
-            Value::Object(0)
-        } else {
-            Value::Object(handle)
-        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1390,7 +1440,7 @@ impl ScriptRuntime {
         })
     }
 
-    fn set_spawn_property(
+    pub(in crate::world) fn set_spawn_property(
         &mut self,
         class: &ResolvedObject,
         instance: &mut InstanceState,

@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     path::Path,
     sync::{Arc, OnceLock},
 };
@@ -49,6 +49,7 @@ pub use actor::{
 pub use canvas::{CanvasActorDraw, CanvasFrame, CanvasTile};
 pub use error::{DispatchError, DispatchResult};
 pub use host_console::ScriptConsole;
+pub use save::RestoredPersistentActors;
 pub use script_object::PersistentObjects;
 pub use scripted_texture::ScriptedTextureDraw;
 
@@ -271,6 +272,9 @@ pub struct ScriptRuntime {
     /// Names of constructed objects, and each class's next name number
     /// (`UClass::ClassUnique`).
     script_object_names: HashMap<usize, String>,
+    /// What each visited map's persistent actors were when the player left,
+    /// by lowercase map name; see `save::persistent`.
+    persistent_actors: BTreeMap<String, Vec<u8>>,
     class_unique: HashMap<ObjectId, u32>,
     host_console_instance: HashMap<String, StoredValue>,
     /// Fields of the player's viewport (`Player`) other than the `Actor` and

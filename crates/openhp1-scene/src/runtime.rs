@@ -83,7 +83,7 @@ fn initialize_runtime_after_creation(
     start: bool,
 ) -> Result<()> {
     runtime.set_collision(scene.collision(), &scene.path)?;
-    let classes = scene
+    let mut classes = scene
         .actors
         .iter()
         .enumerate()
@@ -131,6 +131,22 @@ fn initialize_runtime_after_creation(
     if let Some(map) = scene.path.file_name().and_then(|name| name.to_str()) {
         runtime.set_level_url_map(map)?;
     }
+    // `UGameEngine::LoadMap` calls `LoadPersistentActors` before it spawns the
+    // `GameInfo` (HP2 `Engine.dll` `0x103a62f0`), and it only logs a failure.
+    let restored = runtime.load_persistent_actors();
+    if let Some(error) = restored.error {
+        warn!(%error, "could not restore all of the level's persistent actors");
+    }
+    apply_runtime_actions_with(scene, runtime, restored.actions, &mut external)?;
+    classes.extend(
+        restored
+            .spawned
+            .into_iter()
+            .map(|(actor, package, export)| {
+                let package = package.to_string();
+                (actor, package.clone(), actor, package, export)
+            }),
+    );
     let game_actions = runtime.initialize_game()?;
     apply_runtime_actions_with(scene, runtime, game_actions, &mut external)?;
     let mut events = 0;

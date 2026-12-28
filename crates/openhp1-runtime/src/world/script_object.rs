@@ -126,6 +126,7 @@ pub struct PersistentObjects {
     class_unique: HashMap<ObjectId, u32>,
     host_player_instance: InstanceState,
     handle_objects: Vec<ObjectId>,
+    persistent_actors: BTreeMap<String, Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -146,6 +147,14 @@ impl PersistentObjects {
             next_script_object: SCRIPT_OBJECT_SLOT_BASE,
             ..Self::default()
         }
+    }
+
+    /// Replaces the persistent actors remembered for each map with a save's;
+    /// see [`ScriptRuntime::persistent_actors`]. HP2's `Core.dll`
+    /// `LoadPersistentActorCache` (`0x10157e20`) likewise empties its cache
+    /// before it copies the save slot's records in.
+    pub fn set_persistent_actors(&mut self, actors: BTreeMap<String, Vec<u8>>) {
+        self.persistent_actors = actors;
     }
 }
 
@@ -185,6 +194,7 @@ impl ScriptRuntime {
             class_unique: std::mem::take(&mut self.class_unique),
             host_player_instance,
             handle_objects: std::mem::take(&mut self.handle_objects),
+            persistent_actors: std::mem::take(&mut self.persistent_actors),
         }
     }
 
@@ -202,6 +212,7 @@ impl ScriptRuntime {
         self.next_script_object = objects.next_script_object;
         self.class_unique = objects.class_unique;
         self.host_player_instance = objects.host_player_instance;
+        self.persistent_actors = objects.persistent_actors;
         for (index, object) in objects.handle_objects.iter().enumerate() {
             let handle = i32::try_from(index + 1).map_err(|_| DispatchError::ObjectLimit)?;
             self.object_handles.insert(object.clone(), handle);

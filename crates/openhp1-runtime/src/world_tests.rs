@@ -1443,6 +1443,158 @@ fn hp_menu_save_accepts_transient_audio_and_restores_non_player_state() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A level the player returns to: actor 7 is persistent and doubles as the
+/// `LevelInfo`, and actor 8 is a second persistent actor.
+fn persistent_level_runtime(root: &std::path::Path, map: &std::path::Path) -> ScriptRuntime {
+    let mut runtime = save_snapshot_runtime(root, -1);
+    let package = runtime.packages.load("Test").unwrap();
+    let class = object_id(&package, 0);
+    for (name, export) in [
+        ("bpersistent", 7),
+        ("bscriptinitialized", 8),
+        ("bstatic", 9),
+        ("bnodelete", 9),
+        ("bdeleteme", 13),
+        ("tag", 12),
+        ("xlevel", 6),
+    ] {
+        runtime.fields.insert(
+            (class.clone(), name.to_owned()),
+            Some(object_id(&package, export)),
+        );
+    }
+    let second = object_id(&package, 16);
+    runtime.object_actors.insert(second.clone(), 8);
+    runtime.actor_objects.insert(8, second);
+    runtime.actor_classes.insert(8, class);
+    let base = object_id(&package, 5);
+    let level = object_id(&package, 6);
+    runtime.instances.insert(
+        8,
+        [
+            (base, StoredValue::Object(None)),
+            (level, StoredValue::Object(None)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    for actor in [7, 8] {
+        runtime.instances.get_mut(&actor).unwrap().insert(
+            object_id(&package, 7),
+            StoredValue::Value(Value::Bool(true)),
+        );
+    }
+    runtime.next_actor = 9;
+    runtime.level_info = Some(7);
+    runtime.level_package = Some(Arc::from(map.to_str().unwrap()));
+    runtime
+}
+
+#[test]
+fn returning_to_a_map_restores_its_persistent_actors() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-persistent-actors-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    fs::write(system.join("Test.u"), synthetic_config_package()).unwrap();
+    let map = root.join("Hub.unr");
+    fs::write(&map, [0; 8]).unwrap();
+
+    let mut left = persistent_level_runtime(&root, &map);
+    let package = left.packages.load("Test").unwrap();
+    let value = object_id(&package, 3);
+    let persistent = object_id(&package, 7);
+    let initialized = object_id(&package, 8);
+    let reference = object_id(&package, 11);
+    let instance = left.instances.get_mut(&7).unwrap();
+    instance.insert(value.clone(), StoredValue::Value(Value::Int(1)));
+    instance.insert(initialized.clone(), StoredValue::Value(Value::Bool(true)));
+    left.destroyed.insert(8);
+    // One persistent and one ordinary actor that script spawned.
+    for (actor, kept) in [(98, false), (99, true)] {
+        let spawned = runtime_actor_id(actor);
+        left.actor_objects.insert(actor, spawned.clone());
+        left.object_actors.insert(spawned, actor);
+        left.actor_classes.insert(actor, object_id(&package, 0));
+        left.instances.insert(
+            actor,
+            [
+                (persistent.clone(), StoredValue::Value(Value::Bool(kept))),
+                (value.clone(), StoredValue::Value(Value::Int(5))),
+            ]
+            .into_iter()
+            .collect(),
+        );
+    }
+    left.save_persistent_actors().unwrap();
+    assert_eq!(
+        left.persistent_actors().keys().collect::<Vec<_>>(),
+        [&"hub".to_owned()]
+    );
+
+    let mut entered = persistent_level_runtime(&root, &map);
+    entered.persistent_actors = left.persistent_actors.clone();
+    entered.actor_states.insert(7, Some("Authored".to_owned()));
+    entered.timers.clear();
+    entered
+        .instances
+        .get_mut(&7)
+        .unwrap()
+        .insert(reference.clone(), StoredValue::Object(None));
+    let restored = entered.load_persistent_actors();
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+
+    // The authored actor takes its saved values, but keeps its own object
+    // references and state, and its begin-play events are due again.
+    assert_eq!(
+        entered.instances[&7][&value],
+        StoredValue::Value(Value::Int(1))
+    );
+    assert_eq!(entered.instances[&7][&reference], StoredValue::Object(None));
+    assert_eq!(
+        entered.instances[&7][&initialized],
+        StoredValue::Value(Value::Bool(false))
+    );
+    assert_eq!(entered.actor_states[&7].as_deref(), Some("Authored"));
+    assert!(entered.timers.contains_key(&7));
+    // The destroyed one is removed, and the spawned one is back.
+    assert!(entered.destroyed.contains(&8));
+    assert!(
+        restored
+            .actions
+            .contains(&ActorAction::DestroyActor { actor: 8 })
+    );
+    assert_eq!(
+        restored
+            .spawned
+            .iter()
+            .map(|(actor, ..)| *actor)
+            .collect::<Vec<_>>(),
+        [9]
+    );
+    assert_eq!(
+        entered.instances[&9][&value],
+        StoredValue::Value(Value::Int(5))
+    );
+    assert_eq!(entered.runtime_object_name(9).unwrap(), "DerivedConfig99");
+
+    // Another version of the map does not take the old one's actors.
+    fs::write(&map, [0; 9]).unwrap();
+    let mut changed = persistent_level_runtime(&root, &map);
+    changed.persistent_actors = left.persistent_actors.clone();
+    let restored = changed.load_persistent_actors();
+    assert!(restored.error.is_none() && restored.actions.is_empty());
+    assert_eq!(
+        changed.instances[&7][&value],
+        StoredValue::Value(Value::Int(-1))
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn saves_leave_out_destroyed_spawned_actors_and_references_to_them() {
     let root = std::env::temp_dir().join(format!(

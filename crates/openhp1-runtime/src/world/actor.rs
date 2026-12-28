@@ -38,6 +38,7 @@ impl ScriptRuntime {
             script_objects: HashMap::default(),
             next_script_object: script_object::SCRIPT_OBJECT_SLOT_BASE,
             script_object_names: HashMap::default(),
+            persistent_actors: BTreeMap::new(),
             class_unique: HashMap::default(),
             host_console_instance: HashMap::default(),
             host_player_instance: InstanceState::default(),

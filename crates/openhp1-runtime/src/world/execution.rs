@@ -529,6 +529,33 @@ impl ScriptRuntime {
                 {
                     return Ok(Value::String(self.local_url()));
                 }
+                if function_name.eq_ignore_ascii_case("ConsoleCommand")
+                    && ["Actor", "PlayerPawn", "Console"]
+                        .iter()
+                        .any(|name| class.eq_ignore_ascii_case(name))
+                    && let [Value::String(command)] = arguments
+                    && command.trim().eq_ignore_ascii_case("SavePActors")
+                {
+                    // The record is taken here rather than by the host, so it
+                    // holds the level as it is when the command runs.
+                    let held = self.instances.insert(actor, std::mem::take(instance));
+                    let saved = self.save_persistent_actors();
+                    *instance = self.instances.remove(&actor).unwrap_or_default();
+                    if let Some(held) = held {
+                        self.instances.insert(actor, held);
+                    }
+                    if let Err(error) = saved {
+                        actions.push(ActorAction::DeferredCall {
+                            actor,
+                            message: format!("SavePActors: {error}"),
+                        });
+                    }
+                    return Ok(if class.eq_ignore_ascii_case("Console") {
+                        Value::Bool(true)
+                    } else {
+                        Value::String(String::new())
+                    });
+                }
                 if let Some(value) = named_native(
                     &mut self.state_frames,
                     actor,
