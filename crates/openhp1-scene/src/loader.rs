@@ -119,6 +119,9 @@ struct ActorRenderContext {
     packages: PackageStore,
     map: Arc<Package>,
     model: Model,
+    /// `LevelInfo.DefaultTexture`, which stands in for a null BSP or mover
+    /// polygon texture.
+    level_default_texture: Option<SceneObject>,
     level_environment_map: Option<SceneObject>,
     zone_environment_maps: Vec<Option<SceneObject>>,
     vertex_lighting: VertexLighting,
@@ -333,6 +336,7 @@ impl LoadedScene {
             packages,
             map: Arc::clone(&package),
             model,
+            level_default_texture,
             level_environment_map,
             zone_environment_maps,
             vertex_lighting,
@@ -4598,6 +4602,7 @@ fn append_scene_actor_brush(
         packages,
         map,
         model: world_model,
+        level_default_texture,
         vertex_lighting,
         lights,
         light_brightnesses,
@@ -4671,6 +4676,7 @@ fn append_scene_actor_brush(
         &polys,
         state,
         world_model,
+        level_default_texture.as_ref(),
         vertex_lighting,
         brush_lighting,
         render_mesh,
@@ -4829,6 +4835,7 @@ fn append_actor_brush(
     polys: &BrushPolys,
     actor: &ActorState,
     model: &Model,
+    default_texture: Option<&SceneObject>,
     vertex_lighting: &VertexLighting,
     mut brush_lighting: Option<BrushLighting<'_>>,
     render_mesh: &mut openhp1_map::TriangleMesh,
@@ -4886,16 +4893,12 @@ fn append_actor_brush(
         if polygon.vertices.len() < 3 {
             continue;
         }
-        let texture = packages
-            .resolve(
-                &actor
-                    .brush
-                    .as_ref()
-                    .context("brush actor has no model object")?
-                    .package,
-                polygon.texture,
-            )?
-            .map(SceneObject::from);
+        let brush = actor
+            .brush
+            .as_ref()
+            .context("brush actor has no model object")?;
+        let texture =
+            brush_polygon_texture(packages, &brush.package, polygon.texture, default_texture)?;
         let surface = materials.len();
         materials.push(actor_surface_material(
             packages,
@@ -4948,6 +4951,29 @@ fn append_actor_brush(
             indices: first_index..render_mesh.indices.len(),
         }),
     )
+}
+
+/// The texture retail draws for a mover polygon.
+///
+/// `Engine.dll`'s moving-brush tracker copies the polygon's texture pointer
+/// into the world surface it adds (HP2 `0x10395fc7`), so a null one takes the
+/// level's default texture like any BSP surface (HP2 `Render.dll`
+/// `0x10b25328`).
+fn brush_polygon_texture(
+    packages: &mut PackageStore,
+    package: &Arc<Package>,
+    texture: ObjectReference,
+    default_texture: Option<&SceneObject>,
+) -> Result<Option<SceneObject>> {
+    let authored = match texture {
+        ObjectReference::None => None,
+        reference => Some(
+            packages
+                .resolve(package, reference)
+                .map(|resolved| resolved.map(SceneObject::from)),
+        ),
+    };
+    Ok(select_bsp_texture(authored, default_texture.cloned())?)
 }
 
 /// Lights a mover polygon from `Brush.LightMaps[iBrushPoly]`.
@@ -7048,6 +7074,24 @@ mod tests {
     }
 
     #[test]
+    fn mover_polygon_without_a_texture_uses_the_level_default() {
+        let mut scene = particle_test_scene();
+        let context = &mut scene.actor_render;
+        let default = super::SceneObject {
+            package: std::sync::Arc::clone(&context.map),
+            export_index: 7,
+        };
+        let mut texture = |reference, default| {
+            super::brush_polygon_texture(&mut context.packages, &context.map, reference, default)
+                .unwrap()
+                .map(|texture| texture.export_index)
+        };
+        assert_eq!(texture(ObjectReference::None, Some(&default)), Some(7));
+        assert_eq!(texture(ObjectReference::None, None), None);
+        assert_eq!(texture(ObjectReference::Export(0), Some(&default)), Some(0));
+    }
+
+    #[test]
     fn decoded_texture_preserves_exact_authored_mip_chain() {
         let dimensions = [(8, 8), (4, 4), (2, 2), (1, 1)];
         let decoded = super::DecodedTexture {
@@ -8741,6 +8785,7 @@ mod tests {
                 packages,
                 map,
                 model,
+                level_default_texture: None,
                 level_environment_map: None,
                 zone_environment_maps: Vec::new(),
                 vertex_lighting,

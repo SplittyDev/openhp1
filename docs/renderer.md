@@ -625,6 +625,13 @@ present and clears the alpha test only for translucent surfaces.
 Actors with `Opacity < 1` use HP1's native `SrcAlpha` / `OneMinusSrcAlpha`
 blend, clear masking, and join the same depth-tested, non-writing sorted pass.
 
+A BSP surface whose raw texture reference is null draws with the active
+`LevelInfo.DefaultTexture` (HP1 `Level+0x454`, HP2 `Level+0x4b0` at
+`Render.dll` `0x10b25328`). Mover polygons follow the same rule, because the
+moving-brush tracker copies each polygon's texture pointer into the world
+surface it adds (HP2 `Engine.dll` `0x10395fc7`). Adv11aCorridor's pipe lid
+`Mover9` relies on it: its center polygons have no texture.
+
 HP2 Lumos surfaces are world BSP surfaces with both `PF_Modulated` (`0x40`)
 and HP2's Lumos bit (`0x800000`, UE1's `PF_HighShadowDetail`). HP2's
 `D3DDrv` `SetBlending` (`0x10009315`) tests both bits before any other blend
