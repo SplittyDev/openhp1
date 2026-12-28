@@ -400,8 +400,19 @@ impl ScriptRuntime {
             return Ok(());
         }
         let old_location = self.actor_vector(class, instance, "Location")?;
+        // `APawn::physWalking` (HP2 `0x103f4158`; HP1 has the same test).
+        if self.outside_world(Vec3::from_array(old_location)) {
+            self.call_actor_event(
+                actor,
+                class,
+                instance,
+                "FellOutOfWorld",
+                Vec::new(),
+                actions,
+            )?;
+            return Ok(());
+        }
         let Some(zone) = self.zone_physics(Vec3::from_array(old_location), actor, instance)? else {
-            self.fell_out_of_world(actor, class, instance, actions)?;
             return Ok(());
         };
         self.set_actor_value(class, instance, "OldLocation", Value::Vector(old_location))?;

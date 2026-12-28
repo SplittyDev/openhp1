@@ -5174,7 +5174,7 @@ fn unbased_physics_actor(
 }
 
 #[test]
-fn fell_out_of_world_stops_harry_physics() {
+fn falling_in_zone_zero_sends_fell_out_of_world() {
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-zone-zero-{}-{}",
         std::process::id(),
@@ -5184,7 +5184,7 @@ fn fell_out_of_world_stops_harry_physics() {
     fs::create_dir_all(&system).unwrap();
     fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
     let package_path = system.join("Test.u");
-    fs::write(&package_path, synthetic_runtime_package_for("baseHarry")).unwrap();
+    fs::write(&package_path, synthetic_runtime_package()).unwrap();
     let mut runtime =
         ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP1.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
@@ -5196,23 +5196,37 @@ fn fell_out_of_world_stops_harry_physics() {
     runtime
         .scripts
         .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .scripts
+        .insert(object_id(&package, 7), named_native_script(7));
+    runtime
+        .scripts
+        .insert(object_id(&package, 8), console_event_script(8, 8, "FELL"));
     runtime.function_lookups.insert(
-        FunctionLookup::new(class_id.clone(), None, "KillHarry", 0),
-        None,
+        FunctionLookup::new(class_id.clone(), None, "FellOutOfWorld", 0),
+        Some(object_id(&package, 8)),
     );
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    runtime.set_console_command_host(RecordingConsole {
+        calls: Rc::clone(&calls),
+    });
     let (mut instance, _) = unbased_physics_actor(&mut runtime, &class_id, physics::PHYS_FALLING);
 
-    // `Pawn.FellOutOfWorld`'s `SetPhysics(PHYS_None)` runs `FindBase`; with
-    // nothing below, Harry stays unbased.
+    runtime.collision = Some(single_zone_bsp(1));
+    assert!(!runtime.outside_world(Vec3::ZERO));
+    runtime.collision = Some(single_zone_bsp(0));
+    let mut actions = Vec::new();
     runtime
-        .fell_out_of_world(0, &class, &mut instance, &mut Vec::new())
+        .tick_falling(0, &class, &mut instance, 0.05, &mut actions)
         .unwrap();
+    assert!(actions.is_empty(), "{actions:?}");
 
-    assert_eq!(
-        runtime.actor_byte(&class, &instance, "Physics").unwrap(),
-        0,
-        "Harry's out-of-world signal must not keep resetting stateDead's latent body",
-    );
+    let events = calls
+        .borrow()
+        .iter()
+        .map(|(_, _, event)| event.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(events, ["FELL"]);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -6333,6 +6347,10 @@ fn line_of_sight_to_dispatches_numeric_native() {
 }
 
 fn actor_reachable_bsp() -> Arc<BspCollision> {
+    single_zone_bsp(1)
+}
+
+fn single_zone_bsp(zone: i32) -> Arc<BspCollision> {
     let planes = [
         [1.0, 0.0, 0.0, 105.0],
         [-1.0, 0.0, 0.0, -95.0],
@@ -6364,7 +6382,7 @@ fn actor_reachable_bsp() -> Arc<BspCollision> {
                 coplanar: -1,
                 collision_bound: (index == 0).then_some(0).unwrap_or(-1),
                 render_bound: -1,
-                zones: [1; 2],
+                zones: [zone; 2],
                 vertex_count: 0,
                 leaves: [0; 2],
             })
@@ -6690,8 +6708,8 @@ fn actor_reachable_dispatches_check_location_and_rejects_pruned_or_blocked_route
         runtime
             .zone_physics(Vec3::ZERO, 0, &runtime.instances[&0].clone())
             .unwrap()
-            .is_none(),
-        "authored kill zones must follow the FellOutOfWorld path",
+            .is_some(),
+        "retail never reads bKillZone",
     );
     runtime.instances.get_mut(&0).unwrap().insert(
         fields["bKillZone"].clone(),

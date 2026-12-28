@@ -401,9 +401,8 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
   are a separate frontend. `openhp1-runtime` still contains HP1-specific code
   that HP2 will need its own versions of: HUD state readers in
   `world/actor/player.rs` (for example `Fluffy`, `Peeves`, and
-  `baseQHudGame`), the `FEBook`, `FEQuidMatchPage`, and `HPConsole` menu
-  bridges in `world/execution`, and the `baseHarry`/`KillHarry` handling when
-  an actor falls out of the world in `world/physics/events.rs`.
+  `baseQHudGame`), and the `FEBook`, `FEQuidMatchPage`, and `HPConsole` menu
+  bridges in `world/execution`.
 - `openhp1-shell` still has some HP1 specifics:
   - Optional instant wizard-card pickup checks HP1's `PickingUpWizardCard`
     player state.

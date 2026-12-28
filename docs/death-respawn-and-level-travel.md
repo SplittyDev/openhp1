@@ -38,43 +38,53 @@ checked against its function or state export.
   `Pawn.ScriptText`, export 4863. The compiled export contains the assignments,
   native physics call, and virtual `Died` call; this is active behavior rather
   than a source comment.
-- `ZoneInfo.ScriptText` declares `bKillZone` as a const editable boolean whose
-  stated purpose is to kill actors entering the zone instantly. A read-only
-  parse of map actor tagged properties finds 14 active ZoneInfo instances with
-  both `bKillZone=True` and `bPainZone=True`. Examples include
-  `Lev_Tut3.unr` export 1029 (`DamagePerSec=1000`), `Lev_Tut1b.unr` exports
-  2194 and 2346 (`DamagePerSec=200`), `Lev3_Dungeon.unr` exports 330, 593,
-  716, and 2057 (`DamagePerSec=500`), and `Lev5_Final.unr` exports 877 and
-  889 (`DamagePerSec=200`). These are authored lethal/void regions, not a
-  proposed map heuristic.
+- `ZoneInfo.ScriptText` declares `bKillZone` with a comment that it kills
+  entering actors instantly, but nothing implements it. No shipped script in
+  either game reads the property, and neither `Engine.dll` tests its bit in the
+  zone flags word (HP1 zone `+0x2cc`, HP2 `+0x31c`; the natives test only the
+  water, fog, and pain bits). Every shipped kill zone is also a pain zone, with
+  a `DamagePerSec` between 200 and 2000: 14 in HP1, for example `Lev_Tut3.unr`
+  export 1029, and about 20 in HP2, for example in `Ch6WizardCard.unr`. Retail
+  pits therefore kill through the pain-damage path described below, and
+  OpenHP1 does not read `bKillZone`.
 
-The licensed SurrealEngine physics reference checks `Region().ZoneNumber == 0`
-before walking, falling, swimming, flying, and rolling physics and dispatches
-`FellOutOfWorld`. HP1's authored content requires different handling: zone
-zero can contain active actors and inherits the active `LevelInfo`. In
-`Lev_Tut1.unr`, export 2967 (`tut1peeves0`) starts in zone zero, and the
-compiled `tut1Peeves` trigger path enters `patrol` and sets `PHYS_Flying`.
-Treating that location as out of world immediately runs the shipped
-`Pawn.FellOutOfWorld` death path and destroys Peeves before his Fred and George
-cutscene. This corpus evidence takes precedence over the generic reference
-engine behavior.
+The native physics modes detect an actor outside the world by
+`Region.ZoneNumber == 0`, and each reacts in its own way. HP1 and HP2 agree:
 
-OpenHP1 keeps the distinction at the shared zone seam:
+| Mode | HP2 `Engine.dll` | Outside the world |
+| --- | --- | --- |
+| `APawn::physWalking` | `0x103f4158` | sends `FellOutOfWorld` |
+| `AActor::physFalling` | `0x103fb5b9` | sends `FellOutOfWorld` |
+| `APawn::physFlying` | `0x103fdc10` | if `bCollideWorld`, destroys the actor unless `bIsPlayer`; the tick ends either way |
+| `AActor::physProjectile` | `0x103ff1fa` | destroys the actor |
 
-- `world::zone_actor_at` falls back to the active `LevelInfo` when zone zero
-  has no authored `ZoneInfo`, matching the renderer and HP1's active actors.
-- `ZonePhysics` still treats an authored `bKillZone` as lethal.
+HP2 `physSwimming` and `physRolling` have no such entry test. OpenHP1 follows
+this table through `ScriptRuntime::outside_world`. The `bCollideWorld` test is
+why Peeves survives in `Lev_Tut1.unr`: `tut1peeves0` flies in zone zero, and
+`tut1Peeves` defaults to `bCollideWorld=False`.
 
-Authored `bKillZone` regions remain lethal through the existing shared physics
-dispatch, without a height or map-specific workaround.
+Zone zero still inherits the active `LevelInfo` for gravity and ambient
+settings, through `world::zone_actor_at`.
 
-The original PC manual says both depleted stamina and a fall from a great
-height faint Harry and restart from the last save point. `baseHarry.stateDead`
-is the shipped implementation of that presentation and reload: `KillHarry`
-plays `faint`, waits, and calls `LoadSelectedSlot`. Out-of-world physics routes
-`baseHarry` through `KillHarry(True)` after stopping physics, preserving
-`Pawn.FellOutOfWorld`'s `SetPhysics(PHYS_None)` behavior, while other actors
-retain the engine's ordinary `FellOutOfWorld` event.
+A few map actors are outside the world from the start or fall there at once:
+duplicates such as `H2Crabbe1` in `Lev2_HogFront_2.unr`, `Aragog1` in
+`Adv9Aragog.unr` (the boss is `Aragog0`), and `rolllog5` in `Lev2_Fire2.unr`,
+which has no floor below it. They take the ordinary `Died` path. The zone
+lookup was checked against the `Region` the editor saved with each map actor;
+apart from maps saved with every zone number zero, the two agree for all but a
+small number of actors.
+
+`Engine.dll` has no reference to `baseHarry` or `KillHarry`, and `HPBase.u` and
+`HarryPotter.u` override neither `FellOutOfWorld` nor `PlayerPawn`'s `Dying`
+state. If Harry himself leaves the world he therefore enters `Dying`, hidden
+and without an automatic reload. In retail, Fire then runs `ShowLoadMenu`,
+which opens the console menu through `ShowMenu`. OpenHP1's shell does not react
+to `ShowMenu`; Escape opens its pause menu from this state instead.
+
+The PC manual says depleted stamina and a fall from a great height faint Harry
+and restart from the last save point. That is the authored pit: pain damage
+reaches `KillHarry`, whose `baseHarry.stateDead` plays `faint`, waits, and calls
+`LoadSelectedSlot`.
 
 The engine death path also calls static functions through class objects such
 as `LocalMessage`. UE1 class exports have no object class reference; their

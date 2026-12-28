@@ -1,36 +1,14 @@
 use super::*;
 
 impl ScriptRuntime {
-    pub(in crate::world) fn fell_out_of_world(
-        &mut self,
-        actor: usize,
-        class: &ResolvedObject,
-        instance: &mut InstanceState,
-        actions: &mut Vec<ActorAction>,
-    ) -> std::result::Result<(), String> {
-        if self
-            .class_has_name(class, "baseHarry")
-            .map_err(|error| error.to_string())?
-        {
-            self.set_actor_physics(actor, class, instance, PHYS_NONE, None, actions)?;
-            self.call_actor_event(
-                actor,
-                class,
-                instance,
-                "KillHarry",
-                vec![Value::Bool(true)],
-                actions,
-            )
-        } else {
-            self.call_actor_event(
-                actor,
-                class,
-                instance,
-                "FellOutOfWorld",
-                Vec::new(),
-                actions,
-            )
-        }
+    /// Whether `Region.ZoneNumber` is zero at `location`, which is how the
+    /// native physics modes recognize an actor outside the world. Each mode
+    /// reacts differently: see `tick_walking`, `tick_falling`, `tick_flying`,
+    /// and `tick_projectile`.
+    pub(in crate::world) fn outside_world(&self, location: Vec3) -> bool {
+        self.collision
+            .as_ref()
+            .is_some_and(|collision| collision.zone_at(location).unwrap_or(0) == 0)
     }
 
     pub(in crate::world) fn phys_landed(
@@ -192,12 +170,8 @@ impl ScriptRuntime {
         class: &ResolvedObject,
         instance: &InstanceState,
     ) -> std::result::Result<Option<ZonePhysics>, String> {
-        if self
-            .optional_actor_bool(class, instance, "bKillZone")?
-            .unwrap_or(false)
-        {
-            return Ok(None);
-        }
+        // `bKillZone` is not read: neither game's `Engine.dll` nor any shipped
+        // script tests it, and every shipped kill zone is also a pain zone.
         Ok(Some(ZonePhysics {
             gravity: Vec3::from_array(self.actor_vector(class, instance, "ZoneGravity")?),
             velocity: Vec3::from_array(self.actor_vector(class, instance, "ZoneVelocity")?),

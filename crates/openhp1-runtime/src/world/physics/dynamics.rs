@@ -304,7 +304,7 @@ impl ScriptRuntime {
         result
     }
 
-    pub(super) fn tick_falling(
+    pub(in crate::world) fn tick_falling(
         &mut self,
         actor: usize,
         class: &ResolvedObject,
@@ -313,8 +313,19 @@ impl ScriptRuntime {
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
         let old_location = self.actor_vector(class, instance, "Location")?;
+        // `AActor::physFalling` (HP2 `0x103fb5b9`).
+        if self.outside_world(Vec3::from_array(old_location)) {
+            self.call_actor_event(
+                actor,
+                class,
+                instance,
+                "FellOutOfWorld",
+                Vec::new(),
+                actions,
+            )?;
+            return Ok(());
+        }
         let Some(zone) = self.zone_physics(Vec3::from_array(old_location), actor, instance)? else {
-            self.fell_out_of_world(actor, class, instance, actions)?;
             return Ok(());
         };
         let pawn = self
@@ -599,8 +610,27 @@ impl ScriptRuntime {
             return Ok(());
         }
         let old_location = self.actor_vector(class, instance, "Location")?;
+        // `APawn::physFlying` (HP2 `0x103fdc10`): a world-colliding pawn outside
+        // the world is destroyed, unless it is a player, which stays put.
+        if !swimming
+            && self.actor_bool(class, instance, "bCollideWorld")?
+            && self.outside_world(Vec3::from_array(old_location))
+        {
+            if !self.actor_bool(class, instance, "bIsPlayer")? {
+                self.native(
+                    actor,
+                    class,
+                    &Arc::clone(&class.package),
+                    DESTROY,
+                    &[],
+                    instance,
+                    actions,
+                    0,
+                )?;
+            }
+            return Ok(());
+        }
         let Some(zone) = self.zone_physics(Vec3::from_array(old_location), actor, instance)? else {
-            self.fell_out_of_world(actor, class, instance, actions)?;
             return Ok(());
         };
         self.set_actor_value(class, instance, "OldLocation", Value::Vector(old_location))?;
@@ -761,7 +791,8 @@ impl ScriptRuntime {
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
         let old_location = self.actor_vector(class, instance, "Location")?;
-        let Some(zone) = self.zone_physics(Vec3::from_array(old_location), actor, instance)? else {
+        // `AActor::physProjectile` (HP2 `0x103ff1fa`).
+        if self.outside_world(Vec3::from_array(old_location)) {
             self.native(
                 actor,
                 class,
@@ -772,6 +803,9 @@ impl ScriptRuntime {
                 actions,
                 0,
             )?;
+            return Ok(());
+        }
+        let Some(zone) = self.zone_physics(Vec3::from_array(old_location), actor, instance)? else {
             return Ok(());
         };
         self.set_actor_value(class, instance, "OldLocation", Value::Vector(old_location))?;
@@ -850,7 +884,6 @@ impl ScriptRuntime {
     ) -> std::result::Result<(), String> {
         let old_location = self.actor_vector(class, instance, "Location")?;
         let Some(zone) = self.zone_physics(Vec3::from_array(old_location), actor, instance)? else {
-            self.fell_out_of_world(actor, class, instance, actions)?;
             return Ok(());
         };
         self.set_actor_value(class, instance, "OldLocation", Value::Vector(old_location))?;
