@@ -2,6 +2,7 @@
 members = [
     "crates/openhp1-audio",
     "crates/openhp1-game",
+    "crates/openhp1-installer",
     "crates/openhp1-launcher",
     "crates/openhp1-launcher-shell",
     "crates/openhp1-map",
@@ -33,6 +34,7 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui = { version = "0.37", features = ["default_fonts"] }
 egui-wgpu = { version = "0.37", default-features = false }
 egui-winit = { version = "0.37", default-features = false, features = ["wayland", "x11"] }
+flate2 = "1.1"
 glam = "0.34"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 pollster = "1.0"
