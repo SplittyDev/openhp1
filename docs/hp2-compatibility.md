@@ -109,6 +109,15 @@ sets the former, and the latter is a class default:
   `min(trunc(255 - 255x), 200)` and writes depth only at 0. A `0x200000`
   surface uses `max(trunc(255x), 100)`. The fade does not check `bLumosOn`.
 
+The reveal and the opening use different tests, so a wall can look open and
+still block. The reveal needs one vertex of the wall within `fLumosRadius` (512)
+while Lumos is on, and it outlasts the spell. `LumosTrigger` needs its own
+center within `fDistanceCheck` (512) while Lumos is on, and
+`LumosLight` turns off after `fLumosTimeToTurnOff` (30 seconds). In
+Adv11bSecrets, Lumos can run out on the climb to `Mover30` and `Mover31` after
+the walls are revealed but before `LumosTrigger0` and `LumosTrigger1` fire.
+Casting Lumos again at the gargoyle and returning in time opens them.
+
 `ScriptRuntime::player_lumos` reads those fields, and
 `LoadedScene::update_lumos_surfaces` reproduces the reveal and per-node alpha
 each frame, using the camera's zone as the view zone. HP2 maps with Lumos
