@@ -874,7 +874,10 @@ orientation. Unless the remapped hit time is at most 1e-4, in which case it
 returns unmoved (`0x103b4602..0x103b4656`), it adds the realized part of the
 delta to `Location` and stores the whole new `Rotation`, however short the
 slide (`0x103b4ac9..0x103b4b0a`). It also turns the actors based on the brush
-by the whole rotation change. `physMovingBrush` advances `PhysAlpha` by
+by the whole rotation change. Moving or turning those riders runs their
+`Touch`, `Bump`, and zone events, which may read or call the mover, so the
+runtime stores the mover's current instance for the duration.
+`physMovingBrush` advances `PhysAlpha` by
 `Hit.Time` only when `MoveActor` succeeds. It clears `bInterpolating` when
 `Hit.Time`, which starts at 1.0, ends below 1.0. So a trapdoor whose slide is
 jammed still swings open. Adv7SlythComRoom's `TrapDoorFromSlim` (`Mover22`)

@@ -1403,26 +1403,22 @@ impl ScriptRuntime {
         if !based_actors.is_empty() {
             // Script run by a based actor's move, such as a mover's
             // EncroachingOn, may read the actor carrying it.
-            if self.instances.contains_key(&actor) {
-                return Err(DispatchError::ActiveActorContext { actor }.to_string());
-            }
-            self.instances.insert(actor, std::mem::take(instance));
-            let result = (|| {
+            self.with_stored_instance(actor, instance, |world| {
                 for based_actor in based_actors {
-                    let class = self
+                    let class = world
                         .actor_classes
                         .get(&based_actor)
                         .cloned()
                         .ok_or(DispatchError::UnregisteredActor { actor: based_actor })
                         .map_err(|error| error.to_string())?;
-                    let class = self
+                    let class = world
                         .resolved_object(&class)
                         .map_err(|error| error.to_string())?;
-                    let mut based_instance = self
+                    let mut based_instance = world
                         .instances
                         .remove(&based_actor)
                         .ok_or_else(|| format!("based actor {based_actor} instance is active"))?;
-                    let result = self.try_move_actor_inner(
+                    let result = world.try_move_actor_inner(
                         based_actor,
                         &class,
                         actually_moved.to_array(),
@@ -1431,16 +1427,11 @@ impl ScriptRuntime {
                         &mut based_instance,
                         Some(actions),
                     );
-                    self.instances.insert(based_actor, based_instance);
+                    world.instances.insert(based_actor, based_instance);
                     result?;
                 }
                 Ok::<_, String>(())
-            })();
-            *instance = self
-                .instances
-                .remove(&actor)
-                .ok_or_else(|| DispatchError::ActiveActorContext { actor }.to_string())?;
-            result?;
+            })?;
         }
         // A moving brush turns the actors based on it by the whole rotation
         // change on any move past the early return (HP2
@@ -1448,16 +1439,20 @@ impl ScriptRuntime {
         if blocking_hit.fraction > 0.0
             && let (Some(rotation), Some(previous_rotation)) = (rotation, previous_rotation)
         {
-            self.turn_based_actors(
-                actor,
-                location,
-                [
-                    rotation[0].wrapping_sub(previous_rotation[0]),
-                    rotation[1].wrapping_sub(previous_rotation[1]),
-                    rotation[2].wrapping_sub(previous_rotation[2]),
-                ],
-                actions,
-            )?;
+            // A turned rider can touch a trigger whose script reaches the
+            // mover, as HP2's moving staircases do.
+            self.with_stored_instance(actor, instance, |world| {
+                world.turn_based_actors(
+                    actor,
+                    location,
+                    [
+                        rotation[0].wrapping_sub(previous_rotation[0]),
+                        rotation[1].wrapping_sub(previous_rotation[1]),
+                        rotation[2].wrapping_sub(previous_rotation[2]),
+                    ],
+                    actions,
+                )
+            })?;
         }
 
         let mut moved = current.clone();
@@ -1608,14 +1603,17 @@ impl ScriptRuntime {
                     self.object_handle(object)
                         .map_err(|error| error.to_string())
                 })?;
-            for other in blocking_overlaps {
-                self.call_other_actor_event(
-                    other,
-                    "EncroachedBy",
-                    vec![Value::Object(mover_handle)],
-                    actions,
-                )?;
-            }
+            self.with_stored_instance(actor, instance, |world| {
+                for other in blocking_overlaps {
+                    world.call_other_actor_event(
+                        other,
+                        "EncroachedBy",
+                        vec![Value::Object(mover_handle)],
+                        actions,
+                    )?;
+                }
+                Ok(())
+            })?;
         }
         for other in touch_overlaps {
             let pair = actor_pair(actor, other);
@@ -2152,12 +2150,14 @@ impl ScriptRuntime {
             .and_then(|object| self.object_actors.get(object))
             .copied()
         {
-            self.call_other_actor_event(
-                old_base,
-                "Detach",
-                vec![Value::Object(actor_handle)],
-                actions,
-            )?;
+            self.with_stored_instance(actor, instance, |world| {
+                world.call_other_actor_event(
+                    old_base,
+                    "Detach",
+                    vec![Value::Object(actor_handle)],
+                    actions,
+                )
+            })?;
         }
 
         instance.insert(field, StoredValue::Object(base.clone()));
@@ -2170,12 +2170,14 @@ impl ScriptRuntime {
             .and_then(|object| self.object_actors.get(object))
             .copied()
         {
-            self.call_other_actor_event(
-                new_base,
-                "Attach",
-                vec![Value::Object(actor_handle)],
-                actions,
-            )?;
+            self.with_stored_instance(actor, instance, |world| {
+                world.call_other_actor_event(
+                    new_base,
+                    "Attach",
+                    vec![Value::Object(actor_handle)],
+                    actions,
+                )
+            })?;
         }
         if !notify {
             return Ok(());
@@ -2610,17 +2612,9 @@ impl ScriptRuntime {
         let actor_handle = self
             .object_handle(actor_object)
             .map_err(|error| error.to_string())?;
-        if self.instances.contains_key(&actor) {
-            return Err(DispatchError::ActiveActorContext { actor }.to_string());
-        }
-        self.instances.insert(actor, std::mem::take(instance));
-        let result =
-            self.call_other_actor_event(other, "Touch", vec![Value::Object(actor_handle)], actions);
-        *instance = self
-            .instances
-            .remove(&actor)
-            .ok_or_else(|| DispatchError::ActiveActorContext { actor }.to_string())?;
-        result
+        self.with_stored_instance(actor, instance, |world| {
+            world.call_other_actor_event(other, "Touch", vec![Value::Object(actor_handle)], actions)
+        })
     }
 
     fn collision_actor(

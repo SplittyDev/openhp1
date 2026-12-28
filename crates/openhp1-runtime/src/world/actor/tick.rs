@@ -442,14 +442,9 @@ impl ScriptRuntime {
                     .map_err(|error| error.to_string())?,
             )
             .map_err(|error| error.to_string())?;
-        self.instances.insert(actor, std::mem::take(instance));
-        let result =
-            self.call_other_actor_event(zone, event, vec![Value::Object(actor_handle)], actions);
-        *instance = self
-            .instances
-            .remove(&actor)
-            .ok_or_else(|| format!("zone event {event} lost actor {actor}"))?;
-        result
+        self.with_stored_instance(actor, instance, |world| {
+            world.call_other_actor_event(zone, event, vec![Value::Object(actor_handle)], actions)
+        })
     }
 
     fn tick_actor_event(

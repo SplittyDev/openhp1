@@ -686,12 +686,14 @@ impl ScriptRuntime {
             .and_then(|owner| self.object_actors.get(owner))
             .copied()
         {
-            self.call_other_actor_event(
-                old_owner,
-                "LostChild",
-                vec![Value::Object(actor_handle)],
-                actions,
-            )?;
+            self.with_stored_instance(actor, instance, |world| {
+                world.call_other_actor_event(
+                    old_owner,
+                    "LostChild",
+                    vec![Value::Object(actor_handle)],
+                    actions,
+                )
+            })?;
         }
         self.set_actor_stored(
             actor_class,
@@ -704,12 +706,14 @@ impl ScriptRuntime {
             .and_then(|owner| self.object_actors.get(owner))
             .copied()
         {
-            self.call_other_actor_event(
-                new_owner,
-                "GainedChild",
-                vec![Value::Object(actor_handle)],
-                actions,
-            )?;
+            self.with_stored_instance(actor, instance, |world| {
+                world.call_other_actor_event(
+                    new_owner,
+                    "GainedChild",
+                    vec![Value::Object(actor_handle)],
+                    actions,
+                )
+            })?;
         }
         Ok(())
     }

@@ -12133,8 +12133,43 @@ fn set_rotation_matches_retail_fast_path_and_moves_based_actors() {
     );
     runtime.collision_actors.clear();
     runtime.collision_actors_by_min_x.clear();
-    runtime.update_actor_base(2, Some(parent), None).unwrap();
+    runtime
+        .update_actor_base(2, Some(parent.clone()), None)
+        .unwrap();
     actions.clear();
+
+    // The turn swings actor 2 into actor 3, whose `Touch` reads the turning
+    // actor through `Target`, as a staircase's trigger does when it searches
+    // for its movers. The turning actor must be readable meanwhile.
+    let target = object_id(&package, 6);
+    let mut touch_script = (*log_event_script(4, "Touch")).clone();
+    let variable = [&[0x01][..], &7_i32.to_le_bytes()].concat();
+    let bytes = [&[0x19][..], &variable, &[0, 0, 0], &variable, &[0x04, 0x0b]].concat();
+    touch_script.bytecode.raw_len = bytes.len();
+    touch_script.bytecode.bytes = bytes;
+    let touch = object_id(&package, 4);
+    runtime
+        .scripts
+        .insert(touch.clone(), Arc::new(touch_script));
+    runtime.function_lookups.insert(
+        FunctionLookup::new(class_id.clone(), None, "Touch", 0),
+        Some(touch),
+    );
+    let toucher = runtime_actor_id(3);
+    runtime.object_actors.insert(toucher.clone(), 3);
+    runtime.actor_objects.insert(3, toucher);
+    runtime.actor_classes.insert(3, class_id.clone());
+    runtime.next_actor = 4;
+    runtime
+        .instances
+        .insert(3, instance([-17.0, 4.0, 0.0], false));
+    for instance in runtime
+        .instances
+        .values_mut()
+        .chain([&mut current_instance])
+    {
+        instance.insert(target.clone(), StoredValue::Object(Some(parent.clone())));
+    }
 
     assert_eq!(
         execute(
@@ -12168,6 +12203,12 @@ fn set_rotation_matches_retail_fast_path_and_moves_based_actors() {
         panic!("based actor Location is not a vector");
     };
     assert!(Vec3::from_array(*location).abs_diff_eq(Vec3::new(0.0, 4.0, 0.0), 1.0e-5));
+    assert!(runtime.touching.contains(&(2, 3)));
+    let failures = actions
+        .iter()
+        .filter(|action| matches!(action, ActorAction::DeferredCall { .. }))
+        .collect::<Vec<_>>();
+    assert!(failures.is_empty(), "{failures:?}");
 
     actions.clear();
     assert_eq!(

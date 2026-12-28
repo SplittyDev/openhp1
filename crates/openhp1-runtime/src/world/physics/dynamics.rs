@@ -289,19 +289,14 @@ impl ScriptRuntime {
         let manager_handle = self
             .object_handle(manager_object)
             .map_err(|error| error.to_string())?;
-        let active_manager = std::mem::take(instance);
-        self.instances.insert(manager, active_manager);
-        let result = self.call_other_actor_event(
-            destination,
-            "InterpolateEnd",
-            vec![Value::Object(manager_handle), Value::Bool(forward)],
-            actions,
-        );
-        *instance = self
-            .instances
-            .remove(&manager)
-            .ok_or_else(|| format!("interpolation manager {manager} instance is active"))?;
-        result
+        self.with_stored_instance(manager, instance, |world| {
+            world.call_other_actor_event(
+                destination,
+                "InterpolateEnd",
+                vec![Value::Object(manager_handle), Value::Bool(forward)],
+                actions,
+            )
+        })
     }
 
     pub(in crate::world) fn tick_falling(
@@ -1098,12 +1093,14 @@ impl ScriptRuntime {
                 let current_handle = self
                     .object_handle(current_object)
                     .map_err(|error| error.to_string())?;
-                self.call_other_actor_event(
-                    target_actor,
-                    "InterpolateEnd",
-                    vec![Value::Object(current_handle)],
-                    actions,
-                )?;
+                self.with_stored_instance(actor, instance, |world| {
+                    world.call_other_actor_event(
+                        target_actor,
+                        "InterpolateEnd",
+                        vec![Value::Object(current_handle)],
+                        actions,
+                    )
+                })?;
                 let target_handle = self
                     .object_handle(target.clone())
                     .map_err(|error| error.to_string())?;

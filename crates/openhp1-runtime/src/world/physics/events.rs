@@ -420,6 +420,26 @@ impl ScriptRuntime {
         }
     }
 
+    /// Runs `run` with `actor`'s checked-out instance back in the world, so
+    /// that script on other actors can read and call the actor meanwhile.
+    pub(in crate::world) fn with_stored_instance<T>(
+        &mut self,
+        actor: usize,
+        instance: &mut InstanceState,
+        run: impl FnOnce(&mut Self) -> std::result::Result<T, String>,
+    ) -> std::result::Result<T, String> {
+        if self.instances.contains_key(&actor) {
+            return Err(DispatchError::ActiveActorContext { actor }.to_string());
+        }
+        self.instances.insert(actor, std::mem::take(instance));
+        let result = run(self);
+        *instance = self
+            .instances
+            .remove(&actor)
+            .ok_or_else(|| DispatchError::ActiveActorContext { actor }.to_string())?;
+        result
+    }
+
     pub(in crate::world) fn call_other_actor_event(
         &mut self,
         actor: usize,
