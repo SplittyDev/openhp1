@@ -693,6 +693,9 @@ struct Graphics {
     graphics_settings: GraphicsSettings,
     display_settings: DisplaySettings,
     screen_flash: [f32; 4],
+    /// The player's field of view reached half a turn; see
+    /// [`view_shows_nothing`].
+    view_is_empty: bool,
     /// The viewpoint actor lighting is gathered for: the player view's
     /// Unreal location and rotation.
     light_view: (Vec3, Rotator),
@@ -1134,6 +1137,7 @@ impl Graphics {
             graphics_settings,
             display_settings,
             screen_flash: player_view.flash_fog,
+            view_is_empty: view_shows_nothing(&player_view),
             light_view,
         };
         graphics.refresh_key_axes();
@@ -1580,7 +1584,11 @@ impl Graphics {
             ),
             render_size,
             self.display_settings,
-            self.graphics_settings.visible_flash(self.screen_flash),
+            if self.view_is_empty && !self.fly_camera_active {
+                [0.0; 4]
+            } else {
+                self.graphics_settings.visible_flash(self.screen_flash)
+            },
         );
         if !canvas_layers.is_empty() {
             for draw in canvas_layers.iter().flat_map(|layer| &layer.draws) {
@@ -2220,6 +2228,7 @@ impl Graphics {
                 self.apply_actions(actions);
                 self.view_actor = view.actor;
                 self.screen_flash = view.flash_fog;
+                self.view_is_empty = view_shows_nothing(&view);
                 self.light_view = player_light_view(&view);
                 if !self.fly_camera_active {
                     self.camera = camera_from_player_view(
@@ -2506,6 +2515,14 @@ fn camera_orientation(camera: &Camera) -> [f32; 4] {
     Quat::from_mat3(&Mat3::from_cols(right, up, -forward)).to_array()
 }
 
+/// Whether the view cone holds nothing in front of the camera. From 180
+/// degrees up `tan(FovAngle / 2)` is negative, so `FSceneNode`'s projection
+/// scale is too, and the outcode test in HP2 `Render.dll` `0x10b0e488` puts
+/// every point in front of the camera outside the view.
+fn view_shows_nothing(view: &PlayerView) -> bool {
+    view.fov_degrees >= 180.0
+}
+
 fn camera_from_player_view(view: PlayerView, viewport: PhysicalSize<u32>, far: f32) -> Camera {
     let aspect = viewport.width.max(1) as f32 / viewport.height.max(1) as f32;
     let rotation = view.rotation.map(|value| value as f32 * ROTATOR_RADIANS);
@@ -2515,7 +2532,9 @@ fn camera_from_player_view(view: PlayerView, viewport: PhysicalSize<u32>, far: f
         pitch: rotation[0],
         roll: -rotation[2],
         vertical_fov: horizontal_to_vertical_fov(
-            view.fov_degrees.to_radians(),
+            // Nothing is visible from 180 degrees up; the camera only has to
+            // stay valid.
+            view.fov_degrees.min(179.9).to_radians(),
             aspect.min(4.0 / 3.0),
         ),
         near: 1.0,
@@ -2842,6 +2861,24 @@ mod tests {
         assert!((camera.pitch - TAU * 0.125).abs() < 0.000_001);
         assert!((camera.roll - TAU * 0.125).abs() < 0.000_001);
         assert!((camera.vertical_fov - 2.0 * (1.0_f32 / (4.0 / 3.0)).atan()).abs() < 0.000_001);
+    }
+
+    #[test]
+    fn a_view_past_half_a_turn_shows_nothing_and_keeps_a_valid_camera() {
+        let view = |fov_degrees| PlayerView {
+            actor: 7,
+            location: [0.0; 3],
+            rotation: [0; 3],
+            fov_degrees,
+            flash_fog: [0.0, 0.0, 0.0, 1.0],
+        };
+        assert!(!view_shows_nothing(&view(179.9)));
+        for fov_degrees in [180.0, 200.0] {
+            let view = view(fov_degrees);
+            assert!(view_shows_nothing(&view));
+            let camera = camera_from_player_view(view, PhysicalSize::new(800, 600), 1_000.0);
+            assert!(camera.vertical_fov > 0.0 && camera.vertical_fov < TAU / 2.0);
+        }
     }
 
     #[test]

@@ -1711,7 +1711,9 @@ impl ScriptRuntime {
         let fov_degrees = self
             .actor_float_property(actor, "FovAngle")?
             .unwrap_or(90.0);
-        if !fov_degrees.is_finite() || !(1.0..179.0).contains(&fov_degrees) {
+        // Retail takes `tan(FovAngle / 2)` unclamped, and HP2's diary cutscenes
+        // set 200 degrees (HP2 `Engine.dll` `0x1038ae34`).
+        if !(fov_degrees > 0.0 && fov_degrees < 360.0) {
             return Err(DispatchError::InvalidPlayerView {
                 message: format!("FovAngle is {fov_degrees}"),
             });

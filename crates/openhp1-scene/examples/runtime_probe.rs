@@ -1072,7 +1072,7 @@ fn step(
                     == 0
             {
                 println!(
-                    "VIEW t={} f={frame} actor={} {} loc={:?} rot={:?} fov={}",
+                    "VIEW t={} f={frame} actor={} {} loc={:?} rot={:?} fov={} flash={:?}",
                     frame / 60,
                     view.actor,
                     scene
@@ -1081,7 +1081,8 @@ fn step(
                         .map_or("?", |a| a.name.as_str()),
                     view.location.map(|v| v.round()),
                     view.rotation,
-                    view.fov_degrees
+                    view.fov_degrees,
+                    view.flash_fog
                 );
             }
             apply(scene, runtime, actions, errors)

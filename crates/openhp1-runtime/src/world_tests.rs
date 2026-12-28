@@ -4601,6 +4601,15 @@ fn outer_tick_dispatches_view_flash_once_but_physics_steps_do_not() {
             .flash_fog,
         [0.1, 0.2, 0.3, 0.4]
     );
+    // HP2's diary cutscenes set angles past half a turn.
+    runtime.instances.get_mut(&player).unwrap().insert(
+        fields["FovAngle"].clone(),
+        StoredValue::Value(Value::Float(200.0)),
+    );
+    assert_eq!(
+        runtime.player_view([0.0; 3], [0; 3]).unwrap().0.fov_degrees,
+        200.0
+    );
 
     calls.borrow_mut().clear();
     let mut instance = runtime.instances.remove(&player).unwrap();

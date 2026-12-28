@@ -414,6 +414,11 @@ timer, switch it to a one-shot rate, or destroy its actor without stale firings.
 - `SetCollisionSize` stores negative sizes unchecked (HP2 `Engine.dll`
   `0x103808b0`). HP2's small fire crabs shrink their radius below zero as they
   fall over a ledge, so collision reads accept negative sizes too.
+- `FovAngle` is not clamped: retail takes `tan(FovAngle / 2)` (HP2
+  `Engine.dll` `0x1038ae34`), and HP2's diary cutscenes set 200 degrees. From
+  180 degrees up the projection scale is negative, and the outcode test in
+  `Render.dll` `0x10b0e488` rejects every point in front of the camera, so the
+  shell shows a black scene.
 - HP1's native `FindPath` follows the level's serialized reach specifications
   while respecting pruned links. Unlike Pawn `FindPathTo`, this HP1-specific
   native does not reject authored links based on the pawn's collision size.
