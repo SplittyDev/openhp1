@@ -80,12 +80,11 @@ Notable differences in the file inventory:
 
 - `mesh_scan` decodes and samples all 391 meshes and 368 skeletal animations
   without error.
-- `LoadedScene::load` succeeds for 40 of 41 maps. This covers the world model,
+- `LoadedScene::load` succeeds for all 42 map files. This covers the world model,
   BSP, surfaces, actors with class metadata and defaults, and actor meshes.
-- `Adv12Chamber.unr` fails while decoding its world model (export `Model1`)
-  with an invalid compact index partway through the export. The other
-  version-79 world models decode, so the cause is data-specific rather than a
-  format-wide change. The cause has not been investigated.
+  `Adv12Chamber.unr`, the basilisk level, needs the `i32::MIN` compact index
+  described in
+  [`unreal-package-format.md`](unreal-package-format.md#compact-indices).
 
 ### Lumos surfaces
 

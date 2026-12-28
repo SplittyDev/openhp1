@@ -84,10 +84,14 @@ UE1 frequently stores signed 32-bit values in one to five bytes:
 - the first byte contributes six value bits;
 - bytes two through four contribute seven value bits and use bit 7 as their
   continuation bit;
-- the fifth byte contributes only four value bits.
+- the fifth byte contributes the bits from 27 up. A 32-bit value uses four of
+  them; a fifth is set only for `i32::MIN`.
 
 Small values and references therefore occupy one byte. The parser rejects
-negative zero, a continuation after the fifth byte, and non-zero unused bits.
+negative zero, a continuation after the fifth byte, and values outside 32
+bits. `i32::MIN` is valid and is stored as `c0 80 80 80 10`: the native
+serializer negates in 32 bits (HP2 `Core.dll` `0x10167140`). HP2's
+`Adv12Chamber.unr` stores it in its world model.
 
 ## Object references
 

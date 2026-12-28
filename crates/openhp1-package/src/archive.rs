@@ -103,6 +103,10 @@ impl<'a> Archive<'a> {
     }
 
     /// Reads UE1's signed, one-to-five-byte compact index.
+    ///
+    /// The native serializer (HP2 `Core.dll` `0x10167140`) shifts the fifth
+    /// byte into bits 27 through 31 and negates in 32 bits, so `i32::MIN`
+    /// round-trips as `c0 80 80 80 10`.
     pub(crate) fn read_compact_index(&mut self) -> Result<i32> {
         let start = self.position;
         let first = self.read_u8()?;
@@ -118,13 +122,13 @@ impl<'a> Archive<'a> {
 
             let byte = self.read_u8()?;
             let payload = if byte_number == 4 {
-                if byte & 0xf0 != 0 {
+                if byte & 0xe0 != 0 {
                     return Err(Error::InvalidCompactIndex {
                         package: Arc::clone(&self.source),
                         offset: self.base_offset + start,
                     });
                 }
-                byte & 0x0f
+                byte & 0x1f
             } else {
                 byte & 0x7f
             };
@@ -147,7 +151,7 @@ impl<'a> Archive<'a> {
                     offset: self.base_offset + start,
                 });
             }
-            Ok(-(value as i32))
+            Ok((-value) as i32)
         } else {
             Ok(value as i32)
         }
@@ -275,6 +279,8 @@ mod tests {
         assert_eq!(compact(&[0x7f, 0x7f]), 8_191);
         assert_eq!(compact(&[0x80 | 42]), -42);
         assert_eq!(compact(&[0x7f, 0xff, 0xff, 0xff, 0x0f]), i32::MAX);
+        assert_eq!(compact(&[0xff, 0xff, 0xff, 0xff, 0x0f]), -i32::MAX);
+        assert_eq!(compact(&[0xc0, 0x80, 0x80, 0x80, 0x10]), i32::MIN);
     }
 
     #[test]
@@ -286,6 +292,11 @@ mod tests {
         );
         assert!(
             Archive::new(&[0x40, 0x80, 0x80, 0x80, 0x10], "test".into())
+                .read_compact_index()
+                .is_err()
+        );
+        assert!(
+            Archive::new(&[0xc1, 0x80, 0x80, 0x80, 0x10], "test".into())
                 .read_compact_index()
                 .is_err()
         );
