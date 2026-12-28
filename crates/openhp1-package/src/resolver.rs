@@ -274,8 +274,24 @@ fn inferred_game_roots(profile: GameProfile) -> Result<Vec<PathBuf>, GameInstall
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    for key in profile.windows_registry_keys() {
+        // The original installers are 32-bit, so 64-bit Windows keeps their
+        // keys in the redirected view.
+        for software in ["SOFTWARE\\WOW6432Node", "SOFTWARE"] {
+            if let Ok(directory) = windows_registry::LOCAL_MACHINE
+                .open(format!("{software}\\{key}"))
+                .and_then(|key| key.get_string("Install Dir"))
+            {
+                roots.push(PathBuf::from(directory));
+            }
+        }
+    }
     #[cfg(not(target_os = "windows"))]
-    let _ = profile.windows_install_dirs();
+    let _ = (
+        profile.windows_install_dirs(),
+        profile.windows_registry_keys(),
+    );
     Ok(roots)
 }
 

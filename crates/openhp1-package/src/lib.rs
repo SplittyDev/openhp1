@@ -16,7 +16,7 @@ mod summary;
 mod tables;
 
 pub use error::{Error, Result};
-pub use game::{GameProfile, GameSettings};
+pub use game::{GameDiscFiles, GameProfile, GameSettings};
 pub use object::{ObjectReader, ObjectStack, PropertyKind, PropertyTag};
 pub use package::Package;
 pub use resolver::{

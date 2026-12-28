@@ -12,6 +12,15 @@ pub struct GameProfile {
     settings_dir_variable: &'static str,
     local_roots: &'static [&'static str],
     windows_install_dirs: &'static [&'static [&'static str]],
+    windows_registry_keys: &'static [&'static str],
+    disc: Option<GameDiscFiles>,
+}
+
+/// What a game's disc holds outside its installer cabinet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GameDiscFiles {
+    /// Files next to the cabinet that the setup script copies into `System`.
+    pub system_files: &'static [&'static str],
 }
 
 impl GameProfile {
@@ -22,16 +31,26 @@ impl GameProfile {
         settings_dir_variable: "OPENHP1_SETTINGS_DIR",
         local_roots: &["res"],
         windows_install_dirs: &[&["EA Games", "Harry Potter TM"]],
+        windows_registry_keys: &[],
+        disc: None,
     };
 
     /// Harry Potter and the Chamber of Secrets. Its conventional install
-    /// folder is not yet evidenced, so the root must be configured.
+    /// folder is not evidenced, but its setup script records the chosen one
+    /// in the registry. See `docs/hp2-compatibility.md`.
     pub const HP2: Self = Self {
         name: "OpenHP2",
         unix_settings_dir: "openhp2",
         settings_dir_variable: "OPENHP2_SETTINGS_DIR",
         local_roots: &[],
         windows_install_dirs: &[],
+        windows_registry_keys: &[
+            r"EA Games\Harry Potter and the Chamber of Secrets",
+            r"EA Games\Harry Potter II",
+        ],
+        disc: Some(GameDiscFiles {
+            system_files: &["hgame.u"],
+        }),
     };
 
     /// Product name, used for the settings folder, INI file, and sections.
@@ -93,6 +112,18 @@ impl GameProfile {
     /// Install folders under the Windows program-files directories.
     pub(crate) fn windows_install_dirs(self) -> &'static [&'static [&'static str]] {
         self.windows_install_dirs
+    }
+
+    /// Keys below `HKEY_LOCAL_MACHINE\SOFTWARE` whose `Install Dir` value is
+    /// the folder the original installer used.
+    pub(crate) fn windows_registry_keys(self) -> &'static [&'static str] {
+        self.windows_registry_keys
+    }
+
+    /// How to import the game from its disc, or none when the disc already
+    /// holds the game's folders and can be used as it is.
+    pub fn disc(self) -> Option<GameDiscFiles> {
+        self.disc
     }
 }
 
