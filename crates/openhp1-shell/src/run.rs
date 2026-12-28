@@ -182,7 +182,9 @@ fn init_logging(settings: &GameSettings) -> Result<PathBuf> {
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(Mutex::new(file))
-                .with_filter(EnvFilter::new("info,symphonia_bundle_mp3=off")),
+                .with_filter(EnvFilter::new(
+                    "info,symphonia_bundle_mp3=off,symphonia_metadata=error",
+                )),
         )
         .try_init()
         .context("could not initialize diagnostic logging")?;
