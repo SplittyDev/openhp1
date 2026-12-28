@@ -345,7 +345,8 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     the first slot, logs "level contains a duplicate actor reference", and
     the runtime registers the actor once. Whether retail sends such an actor
     its load-time events twice has not been traced in `Engine.dll`.
-  - The "no brush assigned" brush note also occurs in HP1 maps. Empty CSG
+  - Actors of brush classes without a `Brush` are not reported, because
+    retail's `AActor::IsMovingBrush` rejects a null `Brush`. Empty CSG
     brushes, such as `Grounds_hub` `Brush95` and `Brush299`, have nothing to
     draw and are no longer reported.
 - Harry's wand and `WeaponRot` follow the native weapon frame.

@@ -4589,10 +4589,9 @@ fn append_scene_actor_brush(
     materials: &mut Vec<SurfaceMaterial>,
     water_animations: &mut TextureAnimations,
 ) {
+    // Retail draws a brush actor only when `AActor::IsMovingBrush` accepts it,
+    // and that rejects a null `Brush`.
     let Some(brush_object) = state.brush.clone() else {
-        scene_actor
-            .diagnostics
-            .push("brush draw type has no brush assigned".to_owned());
         return;
     };
     let ActorRenderContext {
