@@ -1,4 +1,4 @@
-use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
+use glam::{IVec3, Mat3, Mat4, Quat, Vec2, Vec3};
 use openhp1_package::ObjectReference;
 
 use crate::{
@@ -36,6 +36,15 @@ impl MeshSample {
             .iter()
             .map(|bone| mirror_skeletal_position(bone.transform_point3(Vec3::ZERO)))
     }
+
+    /// Each bone's X, Y and Z axes in the mirrored space `positions` use.
+    pub fn bone_axes(&self) -> impl Iterator<Item = Mat3> + '_ {
+        self.bone_transforms.iter().map(mirrored_bone_axes)
+    }
+}
+
+fn mirrored_bone_axes(bone: &Mat4) -> Mat3 {
+    Mat3::from_diagonal(Vec3::new(1.0, -1.0, 1.0)) * Mat3::from_mat4(*bone)
 }
 
 #[derive(Clone, Debug)]
@@ -327,13 +336,15 @@ impl Mesh {
         Ok(Some(weapon_frame(mirror * bone * skeletal.weapon_adjust)))
     }
 
-    pub fn sample_skeletal_bone_positions(
+    /// Each bone's origin and axes, as [`MeshSample::bone_positions`] and
+    /// [`MeshSample::bone_axes`] give them.
+    pub fn sample_skeletal_bones(
         &self,
         animation: &SkeletalAnimation,
         sequence: usize,
         phase: f32,
         extract_root_motion: bool,
-    ) -> Result<Vec<Vec3>> {
+    ) -> Result<(Vec<Vec3>, Vec<Mat3>)> {
         if !phase.is_finite() {
             return Err(Error::InvalidAnimationPhase(phase));
         }
@@ -341,9 +352,14 @@ impl Mesh {
         let (_, _, bones) =
             animation.sample_pose(skeletal, sequence, phase, extract_root_motion)?;
         Ok(bones
-            .into_iter()
-            .map(|bone| mirror_skeletal_position(bone.transform_point3(Vec3::ZERO)))
-            .collect())
+            .iter()
+            .map(|bone| {
+                (
+                    mirror_skeletal_position(bone.transform_point3(Vec3::ZERO)),
+                    mirrored_bone_axes(bone),
+                )
+            })
+            .unzip())
     }
 
     pub fn sample_skeletal_sequence_with_root_motion(
@@ -835,13 +851,14 @@ mod tests {
                 .abs_diff_eq(-Vec3::Z, 0.0001)
         );
         let positions = attached_mesh
-            .sample_skeletal_bone_positions(&animation, 0, 0.5, false)
+            .sample_skeletal_bones(&animation, 0, 0.5, false)
             .unwrap();
-        assert_eq!(positions, vec![Vec3::new(2.0, -1.0, 3.0)]);
+        assert_eq!(positions.0, vec![Vec3::new(2.0, -1.0, 3.0)]);
         let sample = attached_mesh
             .sample_skeletal_vertices(&animation, 0, 0.5, false)
             .unwrap();
-        assert_eq!(sample.bone_positions().collect::<Vec<_>>(), positions);
+        assert_eq!(sample.bone_positions().collect::<Vec<_>>(), positions.0);
+        assert_eq!(sample.bone_axes().collect::<Vec<_>>(), positions.1);
     }
 
     #[test]

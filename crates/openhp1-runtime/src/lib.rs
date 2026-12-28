@@ -22,6 +22,7 @@ pub use world::{
     ScriptConsole, ScriptRuntime, ScriptedTextureDraw, WeaponAttachment,
 };
 
+pub use frame::ortho_rotation;
 pub(crate) use frame::{
     FrameRequest, FrameResponse, FrameRun, FrameSnapshot, FrameTemplate, IteratorValue,
     StructMember, rotator_axes,

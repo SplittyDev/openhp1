@@ -860,8 +860,7 @@ impl LoadedScene {
         animation.looping = looping;
         animation.root_motion = root_motion;
         let sample = animation.sample()?;
-        let bone_positions = animation.bone_positions_from(&sample);
-        animation.bone_positions = bone_positions;
+        animation.set_bones_from(&sample);
         if root_motion {
             animation.root_motion_position =
                 animation.transform.transform_vector3(sample.root_motion);
@@ -896,7 +895,7 @@ impl LoadedScene {
         animation.tween_pose_from = None;
         animation.tween_bone_positions_from = None;
         let sample = animation.sample()?;
-        animation.bone_positions = animation.bone_positions_from(&sample);
+        animation.set_bones_from(&sample);
         if animation.root_motion {
             animation.root_motion_position =
                 animation.transform.transform_vector3(sample.root_motion);
@@ -1930,6 +1929,22 @@ impl LoadedScene {
             .collect()
     }
 
+    /// Each animated actor's bone axes in Unreal world space.
+    pub(crate) fn runtime_bone_axes(
+        &self,
+    ) -> impl Iterator<Item = (usize, impl Iterator<Item = [[f32; 3]; 3]>)> {
+        self.animations.iter().map(|animation| {
+            let transform = Mat3::from_mat4(animation.transform);
+            (
+                animation.actor_index,
+                animation
+                    .bone_axes
+                    .iter()
+                    .map(move |axes| (transform * *axes).to_cols_array_2d()),
+            )
+        })
+    }
+
     pub fn runtime_weapon_poses(&self) -> Result<Vec<(usize, [f32; 3], [i32; 3])>> {
         use rayon::prelude::*;
         let frame = |animation: &AnimatedActorMesh| {
@@ -2088,6 +2103,7 @@ impl LoadedScene {
             let posed = posed?;
             let animation = &mut self.animations[work.animation];
             animation.bone_positions = posed.bone_positions;
+            animation.bone_axes = posed.bone_axes;
             if animation.root_motion {
                 let delta = posed.root_motion - animation.root_motion_position;
                 animation.root_motion_position = posed.root_motion;
@@ -2560,8 +2576,7 @@ impl LoadedScene {
         };
         if animation.rate == 0.0 && animation.tween_from.is_none() {
             let sample = animation.sample()?;
-            let bone_positions = animation.bone_positions_from(&sample);
-            animation.bone_positions = bone_positions;
+            animation.set_bones_from(&sample);
         }
         let actor = self
             .actors
@@ -2674,31 +2689,8 @@ fn triangle_attachment_transform(points: [Vec3; 3]) -> Option<Mat4> {
     })
 }
 
-// `FCoords::OrthoRotation` (HP2 `Core.dll` `0x101504f0`): pitch and yaw from
-// the X axis, then roll from the Y and Z axes measured against the Y axis of
-// `GMath.UnitCoords / (pitch, yaw, 0)`. Measuring both axes keeps the roll of a
-// mirrored frame, such as a skeletal weapon frame, exact.
 fn ortho_rotation(transform: Mat4) -> Option<[i32; 3]> {
-    let x = transform.x_axis.truncate().normalize_or_zero();
-    let y = transform.y_axis.truncate().normalize_or_zero();
-    let z = transform.z_axis.truncate().normalize_or_zero();
-    if !x.is_finite()
-        || !y.is_finite()
-        || !z.is_finite()
-        || x == Vec3::ZERO
-        || y == Vec3::ZERO
-        || z == Vec3::ZERO
-    {
-        return None;
-    }
-    let units = 65_536.0 / std::f32::consts::TAU;
-    let yaw = x.y.atan2(x.x);
-    let level_y = Vec3::new(-yaw.sin(), yaw.cos(), 0.0);
-    Some([
-        (x.z.atan2(x.x.hypot(x.y)) * units) as i32,
-        (yaw * units) as i32,
-        (z.dot(level_y).atan2(y.dot(level_y)) * units) as i32,
-    ])
+    openhp1_runtime::ortho_rotation(Mat3::from_mat4(transform).to_cols_array_2d())
 }
 
 fn rotation_delta(origin: Vec3, old: Rotator, new: Rotator) -> Mat4 {
@@ -2731,6 +2723,8 @@ struct AnimatedActorMesh {
     tween_pose_from: Option<openhp1_mesh::SkeletalPose>,
     tween_bone_positions_from: Option<Vec<Vec3>>,
     bone_positions: Vec<Vec3>,
+    /// The bones' axes before `transform`, for the runtime's `BoneRot`.
+    bone_axes: Vec<Mat3>,
     tween_elapsed: f32,
     tween_duration: f32,
     vertices: Range<usize>,
@@ -2877,6 +2871,7 @@ struct PosedVertex {
 
 struct PosedAnimation {
     bone_positions: Vec<Vec3>,
+    bone_axes: Vec<Mat3>,
     root_motion: Vec3,
     vertices: Vec<PosedVertex>,
 }
@@ -2971,6 +2966,7 @@ fn pose_animation(
     }
     Ok(PosedAnimation {
         bone_positions,
+        bone_axes: sample.bone_axes().collect(),
         root_motion,
         vertices,
     })
@@ -3522,6 +3518,11 @@ impl AnimatedActorMesh {
             local
         };
         Ok(Some(self.transform * local))
+    }
+
+    fn set_bones_from(&mut self, sample: &openhp1_mesh::MeshSample) {
+        self.bone_positions = self.bone_positions_from(sample);
+        self.bone_axes = sample.bone_axes().collect();
     }
 
     fn bone_positions_from(&self, sample: &openhp1_mesh::MeshSample) -> Vec<Vec3> {
@@ -5268,14 +5269,13 @@ fn append_actor_mesh(
         frame_count: sequences[sequence].frame_count,
     });
     if !sequences.is_empty() {
-        let bone_positions = match animation_source {
-            ActorAnimationSource::Skeletal(animation) => mesh
-                .sample_skeletal_bone_positions(animation, sequence.unwrap_or(0), phase, false)?
-                .into_iter()
-                .map(|position| transform.transform_point3(position))
-                .collect(),
-            ActorAnimationSource::Legacy | ActorAnimationSource::Error(_) => Vec::new(),
+        let (mut bone_positions, bone_axes) = match animation_source {
+            ActorAnimationSource::Skeletal(animation) => {
+                mesh.sample_skeletal_bones(animation, sequence.unwrap_or(0), phase, false)?
+            }
+            ActorAnimationSource::Legacy | ActorAnimationSource::Error(_) => Default::default(),
         };
+        transform_positions(&mut bone_positions, transform);
         animations.push(AnimatedActorMesh {
             actor_index,
             mesh: Arc::clone(mesh),
@@ -5294,6 +5294,7 @@ fn append_actor_mesh(
             tween_pose_from: None,
             tween_bone_positions_from: None,
             bone_positions,
+            bone_axes,
             tween_elapsed: 0.0,
             tween_duration: 0.0,
             vertices: first_vertex..render_mesh.positions.len(),

@@ -409,6 +409,8 @@ timer, switch it to a one-shot rate, or destroy its actor without stale firings.
 - HP1's numeric `BonePos` native uses the current sampled skeletal bone origin
   after the mesh and actor transforms, in Unreal coordinates. Pose updates run
   before script ticks and preserve the displayed tween interpolation.
+- HP2's `BoneRot` native (328, `Engine.dll` `0x10418350`) returns the
+  `OrthoRotation` of the same bone's axes after the mesh and actor transforms.
 - HP1's native `FindPath` follows the level's serialized reach specifications
   while respecting pruned links. Unlike Pawn `FindPathTo`, this HP1-specific
   native does not reject authored links based on the pawn's collision size.

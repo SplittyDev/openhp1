@@ -1,3 +1,5 @@
+use glam::Vec3;
+
 use super::*;
 
 pub(super) fn array_element(value: &Value, index: i32) -> Result<Value> {
@@ -483,6 +485,29 @@ pub(super) fn parse_string_triplet(value: &str) -> Option<[f32; 3]> {
         values.next()?.ok()?,
         values.next()?.ok()?,
         values.next()?.ok()?,
+    ])
+}
+
+/// `FCoords::OrthoRotation` (HP2 `Core.dll` `0x101504f0`) of a frame's X, Y
+/// and Z axes: pitch and yaw from the X axis, then roll from the Y and Z axes
+/// measured against the Y axis of `GMath.UnitCoords / (pitch, yaw, 0)`.
+/// Measuring both axes keeps the roll of a mirrored frame, such as a skeletal
+/// weapon frame, exact. `None` when an axis is degenerate.
+pub fn ortho_rotation(axes: [[f32; 3]; 3]) -> Option<[i32; 3]> {
+    let [x, y, z] = axes.map(|axis| Vec3::from_array(axis).normalize_or_zero());
+    if [x, y, z]
+        .iter()
+        .any(|axis| !axis.is_finite() || *axis == Vec3::ZERO)
+    {
+        return None;
+    }
+    let units = 65_536.0 / std::f32::consts::TAU;
+    let yaw = x.y.atan2(x.x);
+    let level_y = Vec3::new(-yaw.sin(), yaw.cos(), 0.0);
+    Some([
+        (x.z.atan2(x.x.hypot(x.y)) * units) as i32,
+        (yaw * units) as i32,
+        (z.dot(level_y).atan2(y.dot(level_y)) * units) as i32,
     ])
 }
 

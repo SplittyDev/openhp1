@@ -250,15 +250,12 @@ declared native indices of `Function` exports in the shipped `.u` packages.
 | --- | --- | --- | --- |
 | 329 `IsSoftwareRendering()` | `Actor.PreBeginPlay`, `CreatureGenerator.GenerateCreature`, `FESoundVideoPage` (3) | true when GConfig's `[Engine.Engine] GameRenderDevice` equals `SoftDrv.SoftwareRenderDevice`, ignoring case | implemented |
 | 330 `GetCurrentKeyState(Key)` | `harry.PlayerInput` (3), for `IK_LeftMouse`, `IK_RightMouse`, and `IK_MiddleMouse` | clamps `Key` to 0..254 and returns the first viewport's `UInput` key-down entry, or false without a viewport | implemented |
-| 328 `BoneRot(Bone)` | `Basilisk.Tick` | for a skeletal mesh, finds the bone with `BoneIndex`, asks the mesh (virtual slot `0x9c`) for that bone's coordinates on this actor, and returns their `OrthoRotation`; otherwise it writes no result | not implemented |
+| 328 `BoneRot(Bone)` | `Basilisk.Tick` | for a skeletal mesh, finds the bone with `BoneIndex`, asks the mesh (virtual slot `0x9c`, `USkeletalMesh::GetBoneCoords`) for that bone's coordinates on this actor, and returns their `OrthoRotation`; otherwise it writes no result | implemented; see [`runtime.md`](runtime.md) |
 
 The shell reports held mouse buttons to the runtime by their `EInputKey`
 values from HP2's `Engine.u`. Keyboard keys are not reported yet: no shipped
 script queries one, and how the original viewport fills the table for them
-has not been traced. `BoneRot` needs the actor's animated
-bone transform in world space inside the runtime, and the mesh method at
-slot `0x9c` has not been identified. The only map that places a `Basilisk` is
-`Adv12Chamber.unr`, which does not load yet.
+has not been traced.
 
 Matching names and indices do not prove matching behavior. HP2's DLLs differ
 in size from HP1's (for example, `Engine.dll` is 2,142,208 bytes against
@@ -318,10 +315,11 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
   `cargo run -p openhp1-scene --example runtime_probe -- hp2 <map.unr> [seconds]`,
   which repeats the game shell's runtime setup, player possession, and
   per-frame updates with no player input. It lists each distinct error and the
-  scene's capability diagnostics. With 10 seconds per map, 40 of the 41 maps
-  report no runtime errors; `Adv12Chamber.unr` does not load because its
-  world model fails to decode. No input, menus, or longer play has been
-  tested. The diagnostics that remain across all maps, most common first:
+  scene's capability diagnostics. With 10 seconds per map, no map reports a
+  runtime error. In `Adv12Chamber.unr` the basilisk also tracks Harry and
+  spits for 25 seconds after its encounter trigger fires. The fight has not
+  been played through. The diagnostics that remain across all maps, most
+  common first:
   - `Ch3Diffindo` holds 16 jelly beans whose stored properties are corrupt
     (`DrawType=5`, `Style=36`, `DrawScale=0`, mostly `bSinglePlayer=False`
     or a near-zero `OddsOfAppearing`); the bean classes themselves inherit
@@ -464,8 +462,7 @@ game identity and settings folder explicitly (`GameProfile` and
 (`openhp1-shell`), with HP1's menus and HUD as a separate frontend. The
 remaining gaps are:
 
-1. `BoneRot`, the remaining HP2 indexed native.
-2. An HP2 frontend, and HP2 counterparts for the HP1-specific runtime code
+1. An HP2 frontend, and HP2 counterparts for the HP1-specific runtime code
    listed above.
-3. Per-game engine evidence, because HP1's native findings cannot be assumed
+2. Per-game engine evidence, because HP1's native findings cannot be assumed
    to carry over to HP2's binaries.

@@ -123,6 +123,7 @@ const TWEEN_ANIM: u16 = 0x126;
 const FINISH_INTERPOLATION: u16 = 0x12d;
 const IS_A: u16 = 0x12f;
 /// HP2-only natives; HP1 declares no native at these indices.
+const BONE_ROT: u16 = 328;
 const IS_SOFTWARE_RENDERING: u16 = 329;
 const GET_CURRENT_KEY_STATE: u16 = 330;
 /// Size of UInput's key-down table; HP2 clamps `EInputKey` values to 0..=254.
@@ -377,6 +378,7 @@ pub struct ScriptRuntime {
     mesh_sequence_names: HashMap<(ObjectId, Option<ObjectId>), Arc<HashSet<String>>>,
     actor_bone_names: HashMap<usize, Vec<String>>,
     actor_bone_positions: HashMap<usize, Vec<[f32; 3]>>,
+    actor_bone_axes: HashMap<usize, Vec<[[f32; 3]; 3]>>,
     actor_visual_bounds: HashMap<usize, (Vec3, Vec3)>,
     animation_channels: HashMap<usize, Vec<AnimationChannel>>,
     animation_commands: HashMap<usize, AnimationCommand>,

@@ -1,3 +1,4 @@
+use super::scalar::bone_number;
 use super::*;
 
 pub(in crate::world) fn next_navigation_step(
@@ -182,6 +183,21 @@ pub(in crate::world) fn bone_position(
         .and_then(|index| positions.and_then(|positions| positions.get(index)))
         .copied()
         .unwrap_or([0.0; 3])
+}
+
+/// `AActor::execBoneRot` (HP2 `Engine.dll` `0x10418350`): the
+/// `OrthoRotation` of the frame `USkeletalMesh::GetBoneCoords` gives for the
+/// bone `BoneIndex` finds, and no result without a skeletal mesh.
+pub(in crate::world) fn bone_rotation(
+    bones: Option<&[String]>,
+    axes: Option<&[[[f32; 3]; 3]]>,
+    bone: &str,
+) -> [i32; 3] {
+    usize::try_from(bone_number(bones, bone))
+        .ok()
+        .and_then(|index| axes?.get(index).copied())
+        .and_then(crate::ortho_rotation)
+        .unwrap_or([0; 3])
 }
 
 pub(in crate::world) fn collision_updates(

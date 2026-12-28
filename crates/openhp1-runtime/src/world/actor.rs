@@ -109,6 +109,7 @@ impl ScriptRuntime {
             mesh_sequence_names: HashMap::default(),
             actor_bone_names: HashMap::default(),
             actor_bone_positions: HashMap::default(),
+            actor_bone_axes: HashMap::default(),
             actor_visual_bounds: HashMap::default(),
             animation_channels: HashMap::default(),
             animation_commands: HashMap::default(),
@@ -304,6 +305,17 @@ impl ScriptRuntime {
     ) {
         self.actor_bone_positions
             .insert(actor, positions.into_iter().collect());
+    }
+
+    /// The world-space X, Y and Z axes of the actor's bones, in bone order.
+    pub fn set_actor_bone_axes(
+        &mut self,
+        actor: usize,
+        axes: impl IntoIterator<Item = [[f32; 3]; 3]>,
+    ) {
+        let bones = self.actor_bone_axes.entry(actor).or_default();
+        bones.clear();
+        bones.extend(axes);
     }
 
     pub fn set_actor_weapon_pose(

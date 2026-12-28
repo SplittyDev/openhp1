@@ -583,6 +583,9 @@ pub fn sync_runtime_pose(scene: &LoadedScene, runtime: &mut ScriptRuntime) -> Re
     for (actor, positions) in scene.runtime_bone_positions()? {
         runtime.set_actor_bone_positions(actor, positions);
     }
+    for (actor, axes) in scene.runtime_bone_axes() {
+        runtime.set_actor_bone_axes(actor, axes);
+    }
     for (actor, location, rotation) in scene.runtime_weapon_poses()? {
         runtime.set_actor_weapon_pose(actor, location, rotation)?;
     }

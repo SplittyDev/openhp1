@@ -22,9 +22,9 @@ use super::{
     actor::update_touching_array,
     execution::{object::host_cast_value, portable_call_value},
     native::{
-        animation_parameters, bone_number, bone_position, collision_updates, log_arguments,
-        next_navigation_step, noise_loudness, random_float, random_int, random_unit_vector,
-        scalar_native, sound_arguments, target_score,
+        animation_parameters, bone_number, bone_position, bone_rotation, collision_updates,
+        log_arguments, next_navigation_step, noise_loudness, random_float, random_int,
+        random_unit_vector, scalar_native, sound_arguments, target_score,
     },
     state::{event_disabled, probe_event_index, set_event_disabled},
 };
@@ -8123,6 +8123,18 @@ fn bone_numbers_follow_case_insensitive_skeletal_order() {
     let bones = vec!["Root".to_owned(), "Head".to_owned()];
     assert_eq!(bone_number(Some(&bones), "head"), 1);
     assert_eq!(bone_number(Some(&bones), "missing"), 0);
+}
+
+#[test]
+fn bone_rotations_measure_the_named_bones_axes() {
+    let bones = vec!["Root".to_owned(), "Head".to_owned()];
+    let expected = [2_000, 12_000, -3_000];
+    let axes = [crate::rotator_axes([0; 3]), crate::rotator_axes(expected)];
+    let rotation = bone_rotation(Some(&bones), Some(&axes), "head");
+    for (actual, expected) in rotation.into_iter().zip(expected) {
+        assert!((actual - expected).abs() <= 1, "{rotation:?}");
+    }
+    assert_eq!(bone_rotation(None, None, "head"), [0; 3]);
 }
 
 #[test]

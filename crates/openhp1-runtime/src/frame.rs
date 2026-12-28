@@ -12,6 +12,7 @@ use crate::{
 mod execute;
 mod operations;
 
+pub use operations::ortho_rotation;
 pub(crate) use operations::rotator_axes;
 use operations::*;
 

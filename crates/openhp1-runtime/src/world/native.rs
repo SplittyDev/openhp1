@@ -17,8 +17,8 @@ pub(super) use scalar::{
 #[cfg(test)]
 pub(super) use sound::sound_arguments;
 pub(super) use support::{
-    animation_parameters, animation_root_motion, bone_position, collision_updates, log_arguments,
-    next_navigation_step, noise_loudness, runtime_name, trace_texture_arguments,
+    animation_parameters, animation_root_motion, bone_position, bone_rotation, collision_updates,
+    log_arguments, next_navigation_step, noise_loudness, runtime_name, trace_texture_arguments,
 };
 
 use gesture::{gesture_native, gesture_points};
@@ -82,6 +82,20 @@ impl ScriptRuntime {
                 .class_has_name(actor_class, &name)
                 .map(Value::Bool)
                 .map_err(|error| error.to_string());
+        }
+        if index == BONE_ROT {
+            let [bone] = arguments else {
+                return Err(format!(
+                    "BoneRot expects one name, found {}",
+                    arguments.len()
+                ));
+            };
+            let bone = runtime_name(source, bone)?;
+            return Ok(Value::Rotator(bone_rotation(
+                self.actor_bone_names.get(&actor).map(Vec::as_slice),
+                self.actor_bone_axes.get(&actor).map(Vec::as_slice),
+                &bone,
+            )));
         }
         if index == IS_SOFTWARE_RENDERING {
             // HP2 Engine.dll compares GConfig's GameRenderDevice with the
