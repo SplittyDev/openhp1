@@ -5878,6 +5878,7 @@ fn load_texture_attachment(
     Ok(Some((index, draw_scale)))
 }
 
+/// Workarounds HP1-002 and BOTH-002 in `docs/workarounds.md`.
 fn is_window_texture(name: &str) -> bool {
     !name
         .split('.')
@@ -5886,6 +5887,7 @@ fn is_window_texture(name: &str) -> bool {
         && is_window_texture_name(name)
 }
 
+/// Workaround HP1-002 in `docs/workarounds.md`.
 fn is_volumetric_source(authored: bool, texture_name: Option<&str>) -> bool {
     let Some(name) = texture_name else {
         return authored;

@@ -149,13 +149,48 @@ That call returns the root translation accumulated by `ApplyAnim`,
 transformed to world space, and then clears it. The tick moves the actor with
 one `MoveActor`. If that move is blocked, it slides once along the hit normal
 and passes any unmoved remainder to `AdjustRootMovement` (`0x1042d9e0`). That
-remainder goes into a local accumulator at cache `+0x8c`. Where it is consumed
-is not yet traced. OpenHP1 still applies root motion through HP1's
-`moveSmooth` path and drops the remainder.
+remainder goes into a local accumulator at cache `+0x8c`. `ApplyAnim`
+(`0x1042bc28`-`0x1042be53`) replays it on later frames of the same sequence,
+limiting each axis to the distance between the root track's first and last
+keys times the change in `AnimFrame`, and starting a new sequence clears it.
+OpenHP1 still applies root motion through HP1's `moveSmooth` path and drops
+the remainder.
 
 The climb animations in `harry.Mounting` use this root motion.
 `harry.MountFinish` halves Harry's collision radius and height while he
 climbs, so his cylinder overlaps the ledge face by half a radius in retail too.
+
+### Permanent turn controller during climbs
+
+After the `15020DiaryStolen` cutscene in `Entryhall_hub`, Harry turns away from
+the ledge while climbing to the secret mirror passage and falls back down. The
+cause is a leftover `TurnToController`:
+
+- `Harry TurnTo BaseCam FollowPermanent` spawns it through
+  `Pawn.MakeTurnToPermanentController`. Its `Tick` points the owner's
+  `DesiredRotation.Yaw` at `TurnTo_TargetActor` every frame. The cutscene's
+  last `Harry TurnTo Ron` leaves Ron as the target.
+- Only the `StopTurnToFollowing` cut command destroys it, and this cutscene
+  never issues that. `Release` calls `DestroyControllers`, which clears the
+  spline and fly-to controllers only.
+- `PlayerWalking` overwrites `DesiredRotation` each tick, which hides the
+  controller. `Mounting` sets it once and `MountFinish` never does, so Harry
+  turns toward Ron and the climb's root motion turns with him.
+
+Without the controller the same climb succeeds, both from the ground and when
+Harry catches the ledge in mid-jump. Retail footage of this climb from before
+the diary cutscene shows him facing the wall throughout, which matches OpenHP1
+without the controller. No difference from retail has been found: `ULevel::Tick`
+(`0x103c4480`) and `AActor::Tick` (`0x103c0e10`) tick the controller, and
+`APawn::performPhysics` (`0x103f2b80`) always runs `physicsRotation` for a
+`PlayerPawn` in `PHYS_Projectile`. The root-motion remainder above is not
+involved, because Harry never touches the wall in the failing climb. The
+shipped code therefore appears to have the same fault, but retail has not been
+observed making this climb after the cutscene in the same map visit.
+
+OpenHP1 removes the controller once the cutscene has released Harry. This is a
+deliberate workaround, recorded as HP2-001 in
+[`workarounds.md`](workarounds.md#hp2-001-leftover-turn-controller-is-removed).
 
 ## Script bytecode
 

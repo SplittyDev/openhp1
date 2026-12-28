@@ -194,6 +194,15 @@ Keep the focused notes in
   make the original game behave correctly; if that behavior cannot yet be
   established from original-game evidence or a licensed reference engine,
   leave the issue unresolved rather than guessing.
+- The only exception to the two workaround rules above is a workaround the user
+  explicitly approves. Model retail behavior whenever it can be found. Propose a
+  workaround only for a game-breaking bug, and only after establishing as firmly
+  as possible that retail has the same bug or that it comes from UE1 behavior
+  that cannot be reverse-engineered. State that evidence and any remaining doubt
+  in the proposal. Keep the workaround as narrow as possible, name its ID in a code
+  comment, and record it in [`docs/workarounds.md`](docs/workarounds.md) in the
+  same change. That file lists every known workaround for HP1, HP2, and both;
+  keep it complete, and delete an entry when its code is removed.
 - Prefer Semble's `search` tool for code searches. Query by symbol or behavior,
   follow the returned file and line, and fall back to `rg` or another
   alternative only when Semble does not find the intended code.

@@ -4748,6 +4748,118 @@ fn actors_tick_after_their_tick_parents_and_owner() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Workaround HP2-001 in `docs/workarounds.md`.
+#[test]
+fn turn_controller_is_removed_once_no_cutscene_holds_the_player() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-turn-controller-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(
+        &package_path,
+        synthetic_runtime_package_for("TurnToController"),
+    )
+    .unwrap();
+
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class = ResolvedObject {
+        package: Arc::clone(&package),
+        export_index: 0,
+    };
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    runtime
+        .class_defaults
+        .insert(class_id.clone(), InstanceState::default());
+    let fields = [
+        "Owner",
+        "Base",
+        "bIsCaptured",
+        "bStatic",
+        "bNoDelete",
+        "bDeleteMe",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| (name, runtime_actor_id(100 + index)))
+    .collect::<HashMap<_, _>>();
+    for (name, field) in &fields {
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(field.clone()),
+        );
+    }
+
+    let (player, npc, player_controller, npc_controller) = (1, 2, 3, 4);
+    let object = |actor: usize| runtime_actor_id(1_000 + actor);
+    for (actor, owner) in [
+        (player, None),
+        (npc, None),
+        (player_controller, Some(player)),
+        (npc_controller, Some(npc)),
+    ] {
+        runtime.actor_classes.insert(actor, class_id.clone());
+        runtime.actor_objects.insert(actor, object(actor));
+        runtime.object_actors.insert(object(actor), actor);
+        let mut instance = ["bIsCaptured", "bStatic", "bNoDelete", "bDeleteMe"]
+            .map(|name| (fields[name].clone(), StoredValue::Value(Value::Bool(false))))
+            .into_iter()
+            .collect::<InstanceState>();
+        instance.insert(
+            fields["Owner"].clone(),
+            StoredValue::Object(owner.map(object)),
+        );
+        instance.insert(fields["Base"].clone(), StoredValue::Object(None));
+        runtime.instances.insert(actor, instance);
+    }
+    runtime.player_actor = Some(player);
+    let mut actions = Vec::new();
+
+    // A cutscene still holds the player, so the controller keeps steering.
+    runtime.instances.get_mut(&player).unwrap().insert(
+        fields["bIsCaptured"].clone(),
+        StoredValue::Value(Value::Bool(true)),
+    );
+    assert!(
+        !runtime
+            .remove_stale_turn_controller(player_controller, &class, &mut actions)
+            .unwrap()
+    );
+    assert!(!runtime.destroyed.contains(&player_controller));
+
+    // Once released, only the player's controller goes.
+    runtime.instances.get_mut(&player).unwrap().insert(
+        fields["bIsCaptured"].clone(),
+        StoredValue::Value(Value::Bool(false)),
+    );
+    assert!(
+        !runtime
+            .remove_stale_turn_controller(npc_controller, &class, &mut actions)
+            .unwrap()
+    );
+    assert!(actions.is_empty());
+    assert!(
+        runtime
+            .remove_stale_turn_controller(player_controller, &class, &mut actions)
+            .unwrap()
+    );
+    assert!(runtime.destroyed.contains(&player_controller));
+    assert!(!runtime.destroyed.contains(&npc_controller));
+    assert!(actions.iter().any(
+        |action| matches!(action, ActorAction::DestroyActor { actor } if *actor == player_controller)
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
     let root = std::env::temp_dir().join(format!(

@@ -484,11 +484,15 @@ impl ScriptRuntime {
             return Ok(());
         };
         let class = self.resolved_object(&class)?;
+        if self.remove_stale_turn_controller(actor, &class, actions)? {
+            return Ok(());
+        }
         match self.execute_actor_function(actor, &class, &function, &[Value::Float(delta_time)]) {
             Ok(mut actor_actions) => actions.append(&mut actor_actions),
             Err(error) => {
                 // ponytail: retry deterministic Tick failures only after a state change
-                // or explicit Enable instead of failing every rendered frame.
+                // or explicit Enable instead of failing every rendered frame
+                // (workaround BOTH-003 in docs/workarounds.md).
                 self.failed_ticks.insert(actor);
                 actions.push(ActorAction::DeferredCall {
                     actor,
@@ -497,6 +501,42 @@ impl ScriptRuntime {
             }
         }
         Ok(())
+    }
+
+    /// Workaround HP2-001 in `docs/workarounds.md`, not original behavior.
+    ///
+    /// HP2 cutscenes that issue `Harry TurnTo <actor> FollowPermanent` without
+    /// a later `StopTurnToFollowing` leave a `TurnToController` steering
+    /// Harry's `DesiredRotation`, which turns him away from ledges he climbs.
+    /// Destroys the controller once no cutscene holds its player. Checking at
+    /// its tick rather than at `Release` also repairs existing saves.
+    pub(in crate::world) fn remove_stale_turn_controller(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        actions: &mut Vec<ActorAction>,
+    ) -> DispatchResult<bool> {
+        if !self.class_has_name(class, "TurnToController")? {
+            return Ok(false);
+        }
+        let Some(owner) = self.tick_dependency(actor, "Owner")? else {
+            return Ok(false);
+        };
+        if self.player_actor != Some(owner)
+            || !matches!(
+                self.actor_instance_property(owner, "bIsCaptured")?,
+                Some(StoredValue::Value(Value::Bool(false)))
+            )
+        {
+            return Ok(false);
+        }
+        let mut instance = self
+            .instances
+            .remove(&actor)
+            .ok_or(DispatchError::ActiveActorContext { actor })?;
+        let result = self.destroy_actor(actor, class, &mut instance, actions);
+        self.instances.insert(actor, instance);
+        result.map_err(|message| DispatchError::UnresolvedObject { message })
     }
 
     fn tick_actor_state(
