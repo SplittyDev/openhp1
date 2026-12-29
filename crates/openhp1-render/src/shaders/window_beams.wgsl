@@ -20,7 +20,7 @@ var beam_light: texture_2d<f32>;
 // Samples across the part of a view ray inside one beam.
 const BEAM_SAMPLES = 10;
 // Light the air scatters towards the eye per unit of distance.
-const BEAM_DENSITY = 0.000055;
+const BEAM_DENSITY = 0.000036;
 // The least blur of the picture in the air, in world units.
 const BEAM_SOFTNESS = 3.0;
 // Where beams overlap, their light levels off towards this.
