@@ -32,7 +32,9 @@ const BEAM_OPENING = 64.0;
 // How deeply an opening of that size stands out from what surrounds it.
 const BEAM_OPENING_SHARE = 0.6;
 // How much deeper than the light it takes an object's shadow in a beam looks.
-const BEAM_SHADOW_DEPTH = 2.0;
+const BEAM_SHADOW_DEPTH = 1.0;
+// How fast that shadow's edges soften with distance behind the object.
+const BEAM_SHADOW_SPREAD = 0.03;
 
 struct BeamVertex {
     @builtin(position) position: vec4<f32>,
@@ -153,7 +155,13 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
         let lit = picture * (weight * window_open(i32(input.window), texel, depth) * fade * contrast * size * size);
         clear += brightness(lit);
         if clear > 0.0 {
-            light += lit * window_unshadowed(window, uv, depth);
+            // Each sample looks elsewhere in a growing disc; the resolve pass
+            // averages them.
+            let behind = max(depth - window.blockers_low.z * WINDOW_RANGE, 0.0);
+            let turn = (f32(index) + offset) * 2.4 + offset * 40.0;
+            let radius = sqrt(fract(f32(index) * 0.618 + offset)) * (1.0 + behind * BEAM_SHADOW_SPREAD);
+            let aside = vec2(cos(turn), sin(turn)) * radius * scale;
+            light += lit * window_unshadowed(window, uv + aside, depth);
         }
     }
     light *= pow(brightness(light) / max(clear, 0.000001), BEAM_SHADOW_DEPTH);

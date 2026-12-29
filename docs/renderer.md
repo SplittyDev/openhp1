@@ -653,8 +653,11 @@ the sky show no beams; only windows with glass do.
 
 Objects break beams up into shafts. Each view ray compares the light it
 gathered with what it would gather without objects, and darkens the result by
-the square of that share (`BEAM_SHADOW_DEPTH`), since a plain sum leaves the
-shadow of a thin object too faint to see. Air that nothing shades is unchanged.
+that share (`BEAM_SHADOW_DEPTH`), since a plain sum leaves the shadow of a thin
+object too faint to see. The shafts' edges soften with distance behind the
+object nearest to the window (`BEAM_SHADOW_SPREAD`): each sample looks up the
+actor map at another place in a growing disc. Air that nothing shades is
+unchanged.
 Mirrors do not show beams.
 
 ### Dust
