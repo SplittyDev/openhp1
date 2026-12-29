@@ -1,6 +1,6 @@
 
 // Dust that drifts through the air (`renderer/window_dust.rs`). Follows
-// `windows.wgsl`.
+// `windows.wgsl` and `lamp_reach.wgsl`.
 struct Lamp {
     // `w` is how far the lamp reaches.
     position: vec4<f32>,
@@ -24,16 +24,10 @@ var<uniform> dust: Dust;
 @group(0) @binding(1)
 var scene_depth: texture_depth_2d;
 
-// How far each lamp's light gets in every direction.
-@group(0) @binding(2)
-var lamp_reach: texture_2d<f32>;
-
 // Motes fill a box around the camera and wrap around its sides.
 const DUST_BOX = 900.0;
 const DUST_BRIGHTNESS = 0.8;
 const DUST_LIMIT = 0.7;
-const LAMP_TILE = 16.0;
-const LAMP_TILES_ACROSS = 64;
 
 struct DustVertex {
     @builtin(position) position: vec4<f32>,
@@ -141,26 +135,15 @@ fn lamp_light(position: vec3<f32>) -> vec3<f32> {
         if distance >= lamp.position.w {
             continue;
         }
-        if lamp.color.w >= 0.0 {
-            let tile = i32(lamp.color.w);
-            let texel = min(octahedral(offset / max(distance, 0.001)) * LAMP_TILE, vec2(LAMP_TILE - 1.0));
-            let corner = vec2(tile % LAMP_TILES_ACROSS, tile / LAMP_TILES_ACROSS) * i32(LAMP_TILE);
-            if distance > textureLoad(lamp_reach, corner + vec2<i32>(texel), 0).r + 6.0 {
-                continue;
-            }
+        if lamp.color.w >= 0.0
+            && distance > lamp_distance(i32(lamp.color.w), offset / max(distance, 0.001)) + 6.0 {
+            continue;
         }
         let left = 1.0 - distance / lamp.position.w;
         let close = distance / 70.0;
         light += lamp.color.rgb * (left * left * (0.05 + 1.6 / (1.0 + close * close)));
     }
     return light;
-}
-
-// A direction's point in the unit square of an octahedral map.
-fn octahedral(direction: vec3<f32>) -> vec2<f32> {
-    let point = direction.xy / (abs(direction.x) + abs(direction.y) + abs(direction.z));
-    let folded = (vec2(1.0) - abs(point.yx)) * select(vec2(-1.0), vec2(1.0), point >= vec2(0.0));
-    return select(folded, point, direction.z >= 0.0) * 0.5 + vec2(0.5);
 }
 
 // Three numbers from zero to one that stay with `seed` (PCG3D).

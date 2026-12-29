@@ -7,7 +7,9 @@ use crate::{
     ToneMapper, VolumetricDebugView, VolumetricTuning,
 };
 
-use super::{display_gamma, window_beams::WindowBeams, window_dust::WindowDust};
+use super::{
+    display_gamma, lamp_glow::LampGlow, window_beams::WindowBeams, window_dust::WindowDust,
+};
 
 mod aa;
 mod ao;
@@ -231,9 +233,9 @@ impl ModernRenderer {
             "fragment_bloom_vertical",
             HDR_FORMAT,
         );
-        let volumetrics = settings
-            .volumetric_lighting
-            .then(|| VolumetricRenderer::new(device, queue, size, depth_view, scene));
+        let volumetrics = settings.volumetric_lighting.then(|| {
+            VolumetricRenderer::new(device, queue, size, depth_view, scene, !settings.lamp_glow)
+        });
 
         Self {
             volumetrics,
@@ -385,6 +387,7 @@ impl ModernRenderer {
         contrast: f32,
         camera: &Camera,
         beams: Option<&WindowBeams>,
+        glow: Option<&LampGlow>,
         dust: Option<&WindowDust>,
         elapsed_time: f32,
     ) -> usize {
@@ -435,6 +438,9 @@ impl ModernRenderer {
         let beam_passes = beams.filter(|_| !debug).map_or(0, |beams| {
             beams.render(queue, encoder, &self.scene_view, camera, self.size)
         });
+        let glow_passes = glow.filter(|_| !debug).map_or(0, |glow| {
+            glow.render(queue, encoder, &self.scene_view, camera, self.size)
+        });
         let dust_passes = dust.filter(|_| !debug).map_or(0, |dust| {
             let (view, size) = (&self.scene_view, self.size);
             dust.render(queue, encoder, view, camera, size, elapsed_time)
@@ -473,6 +479,7 @@ impl ModernRenderer {
         let aa_passes = self.aa.as_ref().map_or(0, |aa| aa.render(encoder, output));
         volumetric_passes
             + beam_passes
+            + glow_passes
             + dust_passes
             + ao_passes
             + usize::from(debug)

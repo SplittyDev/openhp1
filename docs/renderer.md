@@ -732,7 +732,7 @@ through the air of levels with windows. It needs `WindowLight`, but not
 - **Windows.** A mote reads the same window pictures and traced distances as the
   beams, so it takes the colour of the pane that lights it.
 - **Lamps.** Up to 32 lights within reach also light the motes, with their
-  current colour and brightness, mostly close to the light. `window_light.rs`
+  current colour and brightness, mostly close to the light. `lamp_reach.rs`
   traces 256 directions around each static light once per level, which stops
   lamps from lighting dust through walls. Moving lights have no such map.
   `bSpecialLit` and dark lights are left out.
@@ -740,6 +740,29 @@ through the air of levels with windows. It needs `WindowLight`, but not
   the depth buffer. Unlit motes draw nothing.
 
 Actors and movers do not shade dust, and mirrors do not show it.
+
+### Lamp glow
+
+`LampGlow` is a Modern enhancement without original counterpart. It shows a soft
+halo around flames and lamps. While it is on, `VolumetricLighting` keeps its
+authored fog volumes but shows no haze around flames and lamps.
+
+- **Lamps.** Only static lights that the level shows glow: those with a visible
+  sprite or a textured corona. HP1 marks its candles and torches this way, often
+  with a `LightBrightness` of zero because separate invisible lights do the
+  lighting, so brightness cannot decide what glows. HP2 marks almost none.
+  Flames within 90 units share one glow, so a chandelier does not turn into a
+  bright cloud.
+- **Colour.** The average colour of the sprite's picture, or the corona's colour,
+  moved slightly towards red. A light with brightness also passes on half of its
+  flicker or pulse.
+- **Drawing.** Each glow is a ball whose light thins out as (1 - r²)², with a
+  smaller, brighter ball inside. Its sum along a view ray, up to the surface
+  behind it, has an exact formula, so the glow needs no samples or noise and
+  never cuts surfaces with a hard line. `lamp_reach.rs` keeps it from showing
+  through walls. Glows draw additively after the beams and before the dust.
+
+Movers do not block glows, and mirrors do not show them.
 
 ## Verified maps
 

@@ -248,6 +248,8 @@ pub struct RendererSettings {
     /// Lets dust drift through the light of windows and lamps. Needs
     /// `window_light`.
     pub dust: bool,
+    /// Shows a soft halo around flames and lamps.
+    pub lamp_glow: bool,
 }
 
 impl Default for RendererSettings {
@@ -267,6 +269,7 @@ impl Default for RendererSettings {
             window_light: true,
             godrays: true,
             dust: true,
+            lamp_glow: true,
         }
     }
 }
@@ -324,6 +327,7 @@ mod tests {
         assert!(RendererSettings::default().window_light);
         assert!(RendererSettings::default().godrays);
         assert!(RendererSettings::default().dust);
+        assert!(RendererSettings::default().lamp_glow);
         assert!(!RendererSettings::default().detail_textures);
         assert!(!RendererSettings::default().crt_effect);
         assert_eq!(

@@ -374,7 +374,11 @@ fn shadow_map_needs_render(
             .any(|bounds| bounds.intersects_cube(source.position, source.radius))
 }
 
-fn point_sources(scene: &RenderScene, texture_colors: &HashMap<usize, Vec3>) -> Vec<PointSource> {
+fn point_sources(
+    scene: &RenderScene,
+    texture_colors: &HashMap<usize, Vec3>,
+    lamps: bool,
+) -> Vec<PointSource> {
     let coronas = scene
         .coronas
         .iter()
@@ -387,8 +391,8 @@ fn point_sources(scene: &RenderScene, texture_colors: &HashMap<usize, Vec3>) -> 
         .iter()
         .flat_map(|lightmap| &lightmap.lights)
         .filter(|light| {
-            let visible_emitter =
-                light.source_texture.is_some() || coronas.contains_key(&light.actor_index);
+            let visible_emitter = lamps
+                && (light.source_texture.is_some() || coronas.contains_key(&light.actor_index));
             let authored_volume =
                 light.brightness != 0 && light.volume_radius != 0 && light.volume_brightness != 0;
             light.actor_index != usize::MAX
@@ -423,11 +427,13 @@ fn point_sources(scene: &RenderScene, texture_colors: &HashMap<usize, Vec3>) -> 
         .collect()
 }
 
+/// The lights that haze shows, with flames and lamps only if `lamps`.
 pub(super) fn point_fixtures(
     scene: &RenderScene,
     texture_colors: &HashMap<usize, Vec3>,
+    lamps: bool,
 ) -> Vec<PointFixture> {
-    cluster_sources(point_sources(scene, texture_colors))
+    cluster_sources(point_sources(scene, texture_colors, lamps))
 }
 
 // ponytail: Scene light counts are small; replace this O(n²) grouping only if profiling says so.
@@ -884,6 +890,7 @@ mod tests {
         let fixtures = point_fixtures(
             &scene.render,
             &super::super::source_texture_colors(&scene.render),
+            true,
         );
         let chandelier = fixtures
             .iter()

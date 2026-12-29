@@ -442,6 +442,10 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.label("Dust");
                     ui.checkbox(&mut settings.renderer.dust, "");
                     ui.end_row();
+
+                    ui.label("Lamp glow");
+                    ui.checkbox(&mut settings.renderer.lamp_glow, "");
+                    ui.end_row();
                 }
             }
         });

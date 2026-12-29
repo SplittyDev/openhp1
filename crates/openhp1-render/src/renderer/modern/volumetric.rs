@@ -98,6 +98,8 @@ pub(super) struct VolumetricRenderer {
     coronas: Vec<Corona>,
     light_inputs_dirty: bool,
     tuning: VolumetricTuning,
+    /// Whether flames and lamps show haze, and not only authored fog.
+    lamps: bool,
 }
 
 impl VolumetricRenderer {
@@ -107,9 +109,10 @@ impl VolumetricRenderer {
         viewport_size: [u32; 2],
         depth_view: &wgpu::TextureView,
         scene: &RenderScene,
+        lamps: bool,
     ) -> Self {
         let texture_colors = source_texture_colors(scene);
-        let fixtures = point_fixtures(scene, &texture_colors);
+        let fixtures = point_fixtures(scene, &texture_colors, lamps);
         let shadow = DirectionalShadow::new(device, queue, depth_view, scene);
         let froxel = FroxelVolume::new(device, viewport_size, depth_view, &shadow);
         let point_shadows =
@@ -179,7 +182,8 @@ impl VolumetricRenderer {
             immediate_size: 0,
         });
         let pipeline = pipeline(device, &pipeline_layout, &shader);
-        let (instance_actor_indices, instances) = instances(scene, &texture_colors, &fixtures);
+        let (instance_actor_indices, instances) =
+            instances(scene, &texture_colors, &fixtures, lamps);
         let instance_count = instances.len();
         let instance_buffer = instance_buffer(device, &instances);
         let point_volume_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -204,6 +208,7 @@ impl VolumetricRenderer {
             point_volume_buffer,
             point_volume_count: 0,
             texture_colors,
+            lamps,
             light_keys: volumetric_light_keys(scene),
             coronas: scene.coronas.clone(),
             light_inputs_dirty: false,
@@ -245,9 +250,9 @@ impl VolumetricRenderer {
             || !volumetric_light_keys_match(scene, &self.light_keys);
         let fixtures = if light_inputs_changed {
             refresh_source_texture_colors(&mut self.texture_colors, scene);
-            let fixtures = point_fixtures(scene, &self.texture_colors);
+            let fixtures = point_fixtures(scene, &self.texture_colors, self.lamps);
             let (instance_actor_indices, instances) =
-                instances(scene, &self.texture_colors, &fixtures);
+                instances(scene, &self.texture_colors, &fixtures, self.lamps);
             if instances.len() != self.instances.len() {
                 return false;
             }
@@ -431,6 +436,7 @@ fn instances(
     scene: &RenderScene,
     texture_colors: &HashMap<usize, Vec3>,
     fixtures: &[point_shadow::PointFixture],
+    lamps: bool,
 ) -> (Vec<usize>, Vec<VolumetricInstance>) {
     let mut seen = HashSet::new();
     let fixture_energy_scales = fixture_energy_scales(fixtures);
@@ -451,8 +457,9 @@ fn instances(
                     || light.source_texture.is_some()
                     || corona_lights.contains_key(&light.actor_index))
                 && light.effect != 4
-                && (light.source_texture.is_some()
-                    || corona_lights.contains_key(&light.actor_index)
+                && ((lamps
+                    && (light.source_texture.is_some()
+                        || corona_lights.contains_key(&light.actor_index)))
                     || (light.volume_radius != 0 && light.volume_brightness != 0))
                 && seen.insert(light.actor_index)
         })
@@ -840,8 +847,8 @@ mod tests {
             actor_lighting: Vec::new(),
         };
         let texture_colors = source_texture_colors(&scene);
-        let fixtures = point_fixtures(&scene, &texture_colors);
-        let (actor_indices, instances) = instances(&scene, &texture_colors, &fixtures);
+        let fixtures = point_fixtures(&scene, &texture_colors, true);
+        let (actor_indices, instances) = instances(&scene, &texture_colors, &fixtures, true);
         assert_eq!(actor_indices, [3, 4, 5, 7]);
         assert_eq!(instances.len(), 4);
         assert_eq!(&instances[0].position_radius[..3], &[1.0, 2.0, 3.0]);
@@ -935,7 +942,10 @@ mod tests {
                 .any(|light| light.source_texture.is_some() && light.brightness == 0)
         );
         let colors = source_texture_colors(&scene.render);
-        let fixtures = point_fixtures(&scene.render, &colors);
-        assert!(instances(&scene.render, &colors, &fixtures).1.len() >= scene.render.coronas.len());
+        let fixtures = point_fixtures(&scene.render, &colors, true);
+        assert!(
+            instances(&scene.render, &colors, &fixtures, true).1.len()
+                >= scene.render.coronas.len()
+        );
     }
 }

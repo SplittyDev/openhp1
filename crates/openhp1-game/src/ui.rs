@@ -2388,6 +2388,20 @@ impl GameUi {
                     self.graphics.renderer.dust = !self.graphics.renderer.dust;
                     self.action = Some(Action::ApplyGraphics(self.graphics));
                 }
+                if option_checkbox(
+                    ui,
+                    scale,
+                    485.0,
+                    410.0,
+                    &self.textures.checkbox_off,
+                    &self.textures.checkbox_on,
+                    "Lamp Glow",
+                    LABEL,
+                    self.graphics.renderer.lamp_glow,
+                ) {
+                    self.graphics.renderer.lamp_glow = !self.graphics.renderer.lamp_glow;
+                    self.action = Some(Action::ApplyGraphics(self.graphics));
+                }
             }
         }
 

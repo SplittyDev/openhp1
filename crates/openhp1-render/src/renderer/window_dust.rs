@@ -5,17 +5,21 @@
 //! a box that follows the camera but keep their place in the world, and show
 //! only where the light of a window or a lamp reaches them.
 
-use std::collections::HashMap;
-
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use openhp1_scene::{LightAnimation, RenderLight, RenderScene};
 
-use super::{global_illumination::to_linear, modern::HDR_FORMAT, window_light::WindowLight};
+use super::{
+    global_illumination::to_linear,
+    lamp_reach::{LampReach, static_lights},
+    modern::HDR_FORMAT,
+    window_light::WindowLight,
+};
 use crate::Camera;
 
 pub(super) const SHADER: &str = concat!(
     include_str!("../shaders/windows.wgsl"),
+    include_str!("../shaders/lamp_reach.wgsl"),
     include_str!("../shaders/window_dust.wgsl"),
 );
 const MOTES: u32 = 8192;
@@ -63,6 +67,7 @@ impl WindowDust {
         device: &wgpu::Device,
         depth: &wgpu::TextureView,
         light: &WindowLight,
+        reach: &LampReach,
         scene: &RenderScene,
     ) -> Option<Self> {
         if !light.shines() {
@@ -151,21 +156,20 @@ impl WindowDust {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let reach = light.lamp_view.clone();
         let mut dust = Self {
             sources: static_lights(scene)
                 .into_iter()
                 .filter_map(|(place, light_source)| {
-                    let tile = light.lamp_tile(light_source.actor_index)?;
+                    let tile = reach.tile(light_source.actor_index)?;
                     Some((place, tile as f32))
                 })
                 .collect(),
             lamps: Vec::new(),
-            bind_group: bind_group(device, &layout, &uniform, depth, &reach),
+            bind_group: bind_group(device, &layout, &uniform, depth, &reach.view),
             uniform,
             layout,
             windows: light.air.clone(),
-            reach,
+            reach: reach.view.clone(),
             pipeline,
         };
         dust.update(scene);
@@ -244,21 +248,6 @@ impl WindowDust {
     }
 }
 
-/// Every static light once, with its place in the scene's light maps.
-pub(super) fn static_lights(scene: &RenderScene) -> Vec<([usize; 2], &RenderLight)> {
-    let mut found = HashMap::new();
-    for (lightmap, lights) in scene.realtime_lightmaps.iter().enumerate() {
-        for (slot, light) in lights.lights.iter().enumerate() {
-            found
-                .entry(light.actor_index)
-                .or_insert(([lightmap, slot], light));
-        }
-    }
-    let mut found = found.into_values().collect::<Vec<_>>();
-    found.sort_unstable_by_key(|(_, light)| light.actor_index);
-    found
-}
-
 /// The light as the dust sees it, or `None` when it gives none.
 fn lamp(animation: &LightAnimation, light: &RenderLight, tile: f32) -> Option<Lamp> {
     if light.dark || light.special_lit {
@@ -318,9 +307,8 @@ fn bind_group(
 
 #[cfg(test)]
 mod tests {
-    use openhp1_scene::LightVisibility;
-
     use super::*;
+    use crate::renderer::lamp_reach::tests::light;
 
     #[test]
     fn dust_takes_the_lamps_that_reach_it() {
@@ -340,33 +328,7 @@ mod tests {
     }
     #[test]
     fn lamps_stay_where_the_scene_puts_them() {
-        let light = RenderLight {
-            actor_index: 0,
-            source_texture: None,
-            location: Vec3::new(1.0, 2.0, 3.0),
-            direction: Vec3::X,
-            light_type: 1,
-            effect: 0,
-            brightness: 255,
-            hue: 0,
-            saturation: 255,
-            radius: 1,
-            world_radius: 50.0,
-            inner_falloff_scale: 1.0,
-            cone: 0,
-            period: 0,
-            phase: 0,
-            dark: false,
-            special_lit: false,
-            volume_brightness: 0,
-            volume_fog: 0,
-            volume_radius: 0,
-            visibility: LightVisibility {
-                width: 1,
-                height: 1,
-                values: vec![255],
-            },
-        };
+        let light = light(0, Vec3::new(1.0, 2.0, 3.0));
         let lamp = lamp(&LightAnimation::default(), &light, 0.0).unwrap();
         assert_eq!(lamp.position, [1.0, 2.0, 3.0, 50.0]);
     }

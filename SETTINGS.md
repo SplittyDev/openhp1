@@ -79,6 +79,7 @@ GlobalIllumination=true
 WindowLight=true
 Godrays=true
 Dust=true
+LampGlow=true
 ```
 
 ## `[OpenHP1.GameData]`
@@ -185,9 +186,10 @@ These settings apply when `Renderer=Modern`.
 | `WindowLight` | `true` | `true`, `false` | Makes windows glow and cast their coloured light onto walls, floors and characters. With `GlobalIllumination` on, that light also bounces around the room. Has no effect in HP2, whose windows have no authored masks. |
 | `Godrays` | `true` | `true`, `false` | Shows soft beams of light in the air in front of windows. Needs `WindowLight`. Replaces the window shafts of `VolumetricLighting`. |
 | `Dust` | `true` | `true`, `false` | Lets fine dust drift through rooms with windows and catch the light of windows and lamps. Needs `WindowLight`, but not `Godrays`. |
+| `LampGlow` | `true` | `true`, `false` | Shows a soft halo in the air around candles, torches and lamps, in the colour of each. Replaces the haze of `VolumetricLighting` around them. Has almost no effect in HP2, whose levels mark very few lights as visible. |
 
 `Bloom`, `VolumetricLighting`, `ActorPixelLighting`, `ActorShadows`,
-`GlobalIllumination`, `WindowLight`, `Godrays` and `Dust` also accept `1`, `on`, `0`, and `off`.
+`GlobalIllumination`, `WindowLight`, `Godrays`, `Dust` and `LampGlow` also accept `1`, `on`, `0`, and `off`.
 `ToneMapper=Classic` is accepted as an older name for `Reinhard`, and
 `AmbientOcclusion=GTAO` is accepted as a shorter name for `XeGTAO`. Older shared
 `Brightness` and `Contrast` values are used for the selected tone mapper when

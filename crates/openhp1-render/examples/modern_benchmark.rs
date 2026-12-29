@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = arguments
         .first()
         .ok_or(
-            "usage: modern_benchmark <map path> [--baseline] [--classic] [--portal] [--retina] [--updates] [--vertexlit] [--noshadows] [--nogi] [--flicker] [--nowindows] [--norays] [--nodust]",
+            "usage: modern_benchmark <map path> [--baseline] [--classic] [--portal] [--retina] [--updates] [--vertexlit] [--noshadows] [--nogi] [--flicker] [--nowindows] [--norays] [--nodust] [--noglow]",
         )?;
     let portal_view = arguments.iter().any(|value| value == "--portal");
     let baseline = arguments.iter().any(|value| value == "--baseline");
@@ -64,6 +64,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     settings.window_light = !arguments.iter().any(|value| value == "--nowindows");
     settings.godrays = !arguments.iter().any(|value| value == "--norays");
     settings.dust = !arguments.iter().any(|value| value == "--nodust");
+    settings.lamp_glow = !arguments.iter().any(|value| value == "--noglow");
     settings.actor_shadows = !arguments.iter().any(|value| value == "--noshadows");
     // Gathers the lights that per-pixel actor lighting and shadows read.
     scene.light_actors(Vec3::ZERO, Default::default(), 1.0, None)?;

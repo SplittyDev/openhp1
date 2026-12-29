@@ -17,6 +17,8 @@ mod batch;
 mod classic;
 mod corona;
 mod global_illumination;
+mod lamp_glow;
+mod lamp_reach;
 mod lighting;
 mod modern;
 mod overlay;
@@ -34,6 +36,8 @@ use batch::{MaterialBinding, attachment_enabled, material_bindings, mirror_geome
 use classic::ClassicDisplay;
 use corona::CoronaRenderer;
 use global_illumination::GlobalIllumination;
+use lamp_glow::LampGlow;
+use lamp_reach::LampReach;
 use lighting::ModernLighting;
 use modern::{HDR_FORMAT, ModernRenderer};
 pub use overlay::OverlayActor;
@@ -310,6 +314,8 @@ pub struct Renderer {
     window_light: Option<WindowLight>,
     window_beams: Option<WindowBeams>,
     window_dust: Option<WindowDust>,
+    lamp_reach: Option<LampReach>,
+    lamp_glow: Option<LampGlow>,
     sky_target: Option<SampledTarget>,
     bounds: SceneBounds,
     sky_zone: Option<openhp1_scene::SkyZone>,
@@ -518,6 +524,7 @@ impl Renderer {
             None,
             None,
             None,
+            None,
         )
     }
 
@@ -540,6 +547,7 @@ impl Renderer {
             .window_light
             .take()
             .filter(|previous| previous.enabled() == settings.window_light);
+        let lamp_reach = self.lamp_reach.take();
         *self = Self::build(
             device,
             queue,
@@ -550,6 +558,7 @@ impl Renderer {
             None,
             global_illumination,
             window_light,
+            lamp_reach,
         );
     }
 
@@ -568,6 +577,7 @@ impl Renderer {
         reuse: Option<ReusedGpu>,
         global_illumination: Option<GlobalIllumination>,
         window_light: Option<WindowLight>,
+        lamp_reach: Option<LampReach>,
     ) -> Self {
         let modern_enabled = settings.mode == RendererMode::Modern;
         let scene_format = if modern_enabled {
@@ -1252,10 +1262,21 @@ impl Renderer {
             .as_ref()
             .filter(|_| settings.godrays)
             .and_then(|light| WindowBeams::new(device, viewport_size, &depth.view, light));
+        let dusty = settings.dust && window_light.as_ref().is_some_and(WindowLight::shines);
+        let lamp_reach =
+            (modern_enabled && (settings.lamp_glow || dusty)).then(|| match lamp_reach {
+                Some(previous) => previous.rebuilt(device, queue, scene),
+                None => LampReach::new(device, queue, scene),
+            });
         let window_dust = window_light
             .as_ref()
-            .filter(|_| settings.dust)
-            .and_then(|light| WindowDust::new(device, &depth.view, light, scene));
+            .filter(|_| dusty)
+            .zip(lamp_reach.as_ref())
+            .and_then(|(light, reach)| WindowDust::new(device, &depth.view, light, reach, scene));
+        let lamp_glow = lamp_reach
+            .as_ref()
+            .filter(|_| settings.lamp_glow)
+            .map(|reach| LampGlow::new(device, &depth.view, reach, scene));
         if let Some(modern) = modern.as_mut().filter(|_| window_beams.is_some()) {
             modern.set_window_shafts(scene, false);
         }
@@ -1325,6 +1346,8 @@ impl Renderer {
             window_light,
             window_beams,
             window_dust,
+            lamp_reach,
+            lamp_glow,
             sky_target,
             bounds,
             sky_zone: scene.sky_zone,
@@ -1497,6 +1520,9 @@ impl Renderer {
         if let Some(dust) = &mut self.window_dust {
             dust.update(scene);
         }
+        if let Some(glow) = &mut self.lamp_glow {
+            glow.update(scene);
+        }
         self.lighting
             .as_mut()
             .is_none_or(|lighting| lighting.update(queue, scene))
@@ -1547,6 +1573,7 @@ impl Renderer {
     ) {
         let global_illumination = self.global_illumination.take();
         let window_light = self.window_light.take();
+        let lamp_reach = self.lamp_reach.take();
         let auto_uv = self.auto_uv;
         let mut renderer = Self::build(
             device,
@@ -1558,6 +1585,7 @@ impl Renderer {
             reuse,
             global_illumination,
             window_light,
+            lamp_reach,
         );
         renderer.auto_uv = auto_uv;
         renderer.set_window_shafts(scene, self.window_shafts);
@@ -1692,6 +1720,9 @@ impl Renderer {
             }
             if let Some(dust) = self.window_dust.as_mut() {
                 dust.resize(device, &self.depth.view);
+            }
+            if let Some(glow) = self.lamp_glow.as_mut() {
+                glow.resize(device, &self.depth.view);
             }
             if let Some(classic_display) = self.classic_display.as_mut() {
                 classic_display.resize(device, viewport_size);
@@ -2374,6 +2405,7 @@ impl Renderer {
                 display.contrast,
                 camera,
                 self.window_beams.as_ref(),
+                self.lamp_glow.as_ref(),
                 self.window_dust.as_ref(),
                 self.auto_uv / AUTO_UV_PER_SECOND,
             );
@@ -3158,6 +3190,7 @@ mod tests {
             SCENE_SHADER,
             window_beams::SHADER,
             window_dust::SHADER,
+            lamp_glow::SHADER,
             include_str!("shaders/corona.wgsl"),
             include_str!("shaders/flash.wgsl"),
         ] {
