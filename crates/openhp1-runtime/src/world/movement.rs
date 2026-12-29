@@ -2781,7 +2781,7 @@ impl ScriptRuntime {
     pub(super) fn has_line_of_sight(&self, eye: Vec3, target: Vec3) -> bool {
         self.collision
             .as_ref()
-            .is_none_or(|collision| collision.sweep_aabb(eye, target, Vec3::ZERO).is_none())
+            .is_none_or(|collision| !collision.line_blocked(eye, target))
     }
 
     pub(super) fn fast_trace_native(

@@ -10,6 +10,7 @@ use crate::actor::sweep_cylinder_aabb;
 const HULL_FLIP: i32 = 0x4000_0000;
 const NODE_NOT_CSG_MASK: u8 = 0x21;
 const BOX_EPSILON: f32 = 0.1;
+const RAY_BOX_MARGIN: f32 = 1.0;
 const TRACE_PULLBACK: f32 = 0.5;
 const TRAVERSAL_EXTENT_SCALE: f32 = 1.1;
 const SINGLE_LINE_NODE_MASK: u8 = 0x27;
@@ -51,6 +52,8 @@ pub struct BspCollision {
     zone_actors: Vec<Option<usize>>,
     node_surfaces: Vec<Option<SurfaceHit>>,
     surfaces: Vec<Option<SurfaceGeometry>>,
+    /// The box around every polygon each node's subtree holds.
+    subtree_bounds: Vec<Aabb>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -331,6 +334,7 @@ impl BspCollision {
             hulls,
             hull_by_node,
             root_outside: model.root_outside,
+            subtree_bounds: subtree_bounds(model),
             zone_nodes: model.nodes.clone(),
             points: model.points.clone(),
             vertices: model.vertices.clone(),
@@ -811,12 +815,68 @@ impl BspCollision {
         }
         let direction = delta / distance;
         let mut nearest = None;
-        self.line_trace_node(0, start, direction, distance, &mut nearest);
+        self.line_trace_node(
+            0,
+            start,
+            direction,
+            direction.recip(),
+            distance,
+            &mut nearest,
+        );
         nearest.map(|(hit_distance, normal, node)| CollisionHit {
             fraction: ((hit_distance - TRACE_PULLBACK).max(0.0) / distance).min(1.0),
             normal,
             node,
         })
+    }
+
+    /// Whether [`Self::line_trace`] hits anything. It stops at the first
+    /// polygon found instead of searching for the nearest one.
+    pub fn line_blocked(&self, start: Vec3, end: Vec3) -> bool {
+        let delta = end - start;
+        let distance = delta.length();
+        if !distance.is_finite() || distance <= f32::EPSILON {
+            return false;
+        }
+        let direction = delta / distance;
+        let inverse_direction = direction.recip();
+        let mut pending = vec![0];
+        while let Some(node_index) = pending.pop() {
+            let Some(node) = self.zone_nodes.get(node_index) else {
+                continue;
+            };
+            if !ray_reaches_box(
+                &self.subtree_bounds[node_index],
+                start,
+                inverse_direction,
+                distance,
+            ) {
+                continue;
+            }
+            if self
+                .node_hit(node_index, start, direction, distance)
+                .is_some()
+            {
+                return true;
+            }
+            let from_side = plane_side(node.plane, start);
+            let to_side = plane_side(node.plane, start + direction * distance);
+            let front = usize::try_from(node.front)
+                .ok()
+                .filter(|_| from_side >= 0.0 || to_side >= 0.0);
+            let back = usize::try_from(node.back)
+                .ok()
+                .filter(|_| from_side <= 0.0 || to_side <= 0.0);
+            // The side the trace starts on is searched first.
+            let [far, near] = if from_side >= 0.0 {
+                [back, front]
+            } else {
+                [front, back]
+            };
+            pending.extend(far);
+            pending.extend(near);
+        }
+        false
     }
 
     /// Returns whether the zero-extent model trace used by `SingleLineCheck`
@@ -909,12 +969,66 @@ impl BspCollision {
         node_index: usize,
         origin: Vec3,
         direction: Vec3,
+        inverse_direction: Vec3,
         maximum: f32,
         nearest: &mut Option<(f32, Vec3, usize)>,
     ) {
         let Some(node) = self.zone_nodes.get(node_index) else {
             return;
         };
+        // Bounds of the polygons themselves only skip nodes that cannot hold
+        // a nearer hit. The planes above a node cannot serve for that: some
+        // shipped polygons reach units past them.
+        let limit = nearest.map_or(maximum, |(distance, _, _)| distance);
+        if !ray_reaches_box(
+            &self.subtree_bounds[node_index],
+            origin,
+            inverse_direction,
+            limit,
+        ) {
+            return;
+        }
+        if let Some((distance, index)) = self.node_hit(node_index, origin, direction, maximum)
+            && nearest.is_none_or(|(current, _, _)| distance < current)
+        {
+            let mut normal = Vec3::from_slice(&self.zone_nodes[index].plane[..3]);
+            if normal.dot(direction) > 0.0 {
+                normal = -normal;
+            }
+            *nearest = Some((distance, normal, index));
+        }
+
+        let from_side = plane_side(node.plane, origin);
+        let to_side = plane_side(node.plane, origin + direction * maximum);
+        if let Ok(front) = usize::try_from(node.front)
+            && (from_side >= 0.0 || to_side >= 0.0)
+        {
+            self.line_trace_node(
+                front,
+                origin,
+                direction,
+                inverse_direction,
+                maximum,
+                nearest,
+            );
+        }
+        if let Ok(back) = usize::try_from(node.back)
+            && (from_side <= 0.0 || to_side <= 0.0)
+        {
+            self.line_trace_node(back, origin, direction, inverse_direction, maximum, nearest);
+        }
+    }
+
+    /// The nearest solid polygon the trace hits among a node and the nodes
+    /// coplanar with it, with its distance.
+    fn node_hit(
+        &self,
+        node_index: usize,
+        origin: Vec3,
+        direction: Vec3,
+        maximum: f32,
+    ) -> Option<(f32, usize)> {
+        let mut nearest = None;
         let mut polygon_index = Some(node_index);
         while let Some(index) = polygon_index {
             let Some(polygon) = self.zone_nodes.get(index) else {
@@ -925,30 +1039,13 @@ impl BspCollision {
                 .is_some_and(|surface| surface.poly_flags.contains(PolyFlags::NOT_SOLID))
                 && let Some(distance) =
                     self.node_ray_intersection(polygon, origin, direction, maximum)
-                && nearest.is_none_or(|(current, _, _)| distance < current)
+                && nearest.is_none_or(|(current, _)| distance < current)
             {
-                let mut normal =
-                    Vec3::from_array([polygon.plane[0], polygon.plane[1], polygon.plane[2]]);
-                if normal.dot(direction) > 0.0 {
-                    normal = -normal;
-                }
-                *nearest = Some((distance, normal, index));
+                nearest = Some((distance, index));
             }
             polygon_index = usize::try_from(polygon.coplanar).ok();
         }
-
-        let from_side = plane_side(node.plane, origin);
-        let to_side = plane_side(node.plane, origin + direction * maximum);
-        if let Ok(front) = usize::try_from(node.front)
-            && (from_side >= 0.0 || to_side >= 0.0)
-        {
-            self.line_trace_node(front, origin, direction, maximum, nearest);
-        }
-        if let Ok(back) = usize::try_from(node.back)
-            && (from_side <= 0.0 || to_side <= 0.0)
-        {
-            self.line_trace_node(back, origin, direction, maximum, nearest);
-        }
+        nearest
     }
 
     fn node_ray_intersection(
@@ -1501,6 +1598,92 @@ fn clip_polygon(points: &[Vec3], plane_point: Vec3, inward_normal: Vec3) -> Vec<
         previous_distance = current_distance;
     }
     clipped
+}
+
+/// The box around every polygon in each node's subtree, coplanar nodes
+/// included.
+fn subtree_bounds(model: &Model) -> Vec<Aabb> {
+    const EVERYWHERE: Aabb = Aabb {
+        minimum: Vec3::NEG_INFINITY,
+        maximum: Vec3::INFINITY,
+    };
+    const EMPTY: Aabb = Aabb {
+        minimum: Vec3::INFINITY,
+        maximum: Vec3::NEG_INFINITY,
+    };
+    let nodes = &model.nodes;
+    let mut bounds = vec![EMPTY; nodes.len()];
+    let mut order = Vec::with_capacity(nodes.len());
+    let mut visited = vec![false; nodes.len()];
+    let mut pending = vec![0];
+    while let Some(index) = pending.pop() {
+        let Some(node) = nodes.get(index) else {
+            continue;
+        };
+        if std::mem::replace(&mut visited[index], true) {
+            // Not a tree, so no order puts every child before its parent.
+            return vec![EVERYWHERE; nodes.len()];
+        }
+        order.push(index);
+        pending.extend(
+            [node.front, node.back]
+                .into_iter()
+                .flat_map(usize::try_from),
+        );
+    }
+    for &index in order.iter().rev() {
+        let mut total = EMPTY;
+        let mut polygon_index = Some(index);
+        for _ in 0..nodes.len() {
+            let Some(polygon) = polygon_index.and_then(|index| nodes.get(index)) else {
+                break;
+            };
+            let first = usize::try_from(polygon.vertex_pool).unwrap_or(usize::MAX);
+            let last = first.saturating_add(usize::from(polygon.vertex_count));
+            for vertex in model.vertices.get(first..last).unwrap_or_default() {
+                if let Some(&point) = usize::try_from(vertex.point)
+                    .ok()
+                    .and_then(|index| model.points.get(index))
+                {
+                    total.minimum = total.minimum.min(point);
+                    total.maximum = total.maximum.max(point);
+                }
+            }
+            polygon_index = usize::try_from(polygon.coplanar).ok();
+        }
+        for child in [nodes[index].front, nodes[index].back] {
+            if let Some(child) = usize::try_from(child)
+                .ok()
+                .and_then(|child| bounds.get(child))
+            {
+                total.minimum = total.minimum.min(child.minimum);
+                total.maximum = total.maximum.max(child.maximum);
+            }
+        }
+        bounds[index] = total;
+    }
+    bounds
+}
+
+/// Whether a ray comes within `RAY_BOX_MARGIN` of `bounds` before `limit`. The
+/// margin covers the rounding of the polygon tests this stands in for.
+fn ray_reaches_box(bounds: &Aabb, origin: Vec3, inverse_direction: Vec3, limit: f32) -> bool {
+    let low = bounds.minimum - RAY_BOX_MARGIN - origin;
+    let high = bounds.maximum + RAY_BOX_MARGIN - origin;
+    let (mut near, mut far) = (-RAY_BOX_MARGIN, limit + RAY_BOX_MARGIN);
+    for axis in 0..3 {
+        if inverse_direction[axis].is_finite() {
+            let (first, second) = (
+                low[axis] * inverse_direction[axis],
+                high[axis] * inverse_direction[axis],
+            );
+            near = near.max(first.min(second));
+            far = far.min(first.max(second));
+        } else if low[axis] > 0.0 || high[axis] < 0.0 {
+            return false;
+        }
+    }
+    near <= far
 }
 
 fn ray_triangle(origin: Vec3, direction: Vec3, maximum: f32, points: [Vec3; 3]) -> Option<f32> {

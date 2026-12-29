@@ -1047,6 +1047,10 @@ nearby equivalent noises, then synchronously dispatches `HearNoise` to linked
 pawns that pass the original class, team, range, stimulus, and BSP-visibility
 checks.
 
+Visibility checks use `BspCollision::line_blocked`, which stops at the first
+blocker. Both it and the full line trace skip BSP subtrees whose bounds the
+line misses.
+
 Runtime-spawned actors use the same class-default mesh, material, lighting, and
 animation assembly as actors serialized in the map. Adding their geometry may
 grow the scene topology, so render consumers reload their GPU scene resources

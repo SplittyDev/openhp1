@@ -1280,30 +1280,25 @@ impl ScriptRuntime {
             )? {
                 continue;
             }
-            let instance = if actor == current_actor {
-                current_instance.clone()
+            let actor_location = if actor == current_actor {
+                self.unhidden_location(&class, current_instance)
             } else {
-                self.instances
-                    .get(&actor)
-                    .cloned()
-                    .ok_or(DispatchError::ActiveActorContext { actor })?
-            };
-            if self
-                .actor_bool(&class, &instance, "bHidden")
-                .map_err(|message| DispatchError::UnresolvedObject { message })?
-            {
-                continue;
+                // Taken out for the reads, which need the runtime mutably,
+                // instead of copying every actor's properties.
+                let instance = self
+                    .instances
+                    .remove(&actor)
+                    .ok_or(DispatchError::ActiveActorContext { actor })?;
+                let location = self.unhidden_location(&class, &instance);
+                self.instances.insert(actor, instance);
+                location
             }
-            let actor_location = Vec3::from_array(
-                self.actor_vector(&class, &instance, "Location")
-                    .map_err(|message| DispatchError::UnresolvedObject { message })?,
-            );
+            .map_err(|message| DispatchError::UnresolvedObject { message })?;
+            let Some(actor_location) = actor_location else {
+                continue;
+            };
             if !within_radius(radius, location, actor_location)
-                || self.collision.as_ref().is_some_and(|collision| {
-                    collision
-                        .sweep_aabb(location, actor_location, Vec3::ZERO)
-                        .is_some()
-                })
+                || !self.has_line_of_sight(location, actor_location)
             {
                 continue;
             }
@@ -1318,6 +1313,19 @@ impl ScriptRuntime {
             });
         }
         Ok(values)
+    }
+
+    /// The actor's `Location`, or `None` if it is `bHidden`.
+    fn unhidden_location(
+        &mut self,
+        class: &ResolvedObject,
+        instance: &InstanceState,
+    ) -> std::result::Result<Option<Vec3>, String> {
+        if self.actor_bool(class, instance, "bHidden")? {
+            return Ok(None);
+        }
+        let location = self.actor_vector(class, instance, "Location")?;
+        Ok(Some(Vec3::from_array(location)))
     }
 
     fn trace_actors_iterator(
