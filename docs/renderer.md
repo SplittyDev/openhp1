@@ -685,6 +685,9 @@ and cast their picture into the room. It is independent of
   sunlit stone for glass, which shows as a bright rectangle around the window.
   Pictures repeat, so samples stay half a texel inside the window; otherwise
   glass at one edge would show as a thin line at the opposite one.
+  A mask needs only the outline of each opening. Light is multiplied by the
+  window's picture, so dark lead lines block it without being masked. Colour
+  rules lose panes whose glass resembles the stone; outline those instead.
 - **Colour.** The average of a window's light map sets its light, because the
   level designers lit each window with the colour it should shine in. Clear glass
   casts that colour. Painted glass casts its paint's colours in white light.

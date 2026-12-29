@@ -100,6 +100,11 @@ original texture pixels. Black blocks light and white transmits it.
 The Modern renderer embeds matching exported masks and continues using its
 luminance fallback for configured windows that do not have one yet.
 
+Some masks are drawn as outlines instead, because their glass and stone have
+similar colors. The editor cannot reproduce those: exporting such a window, or
+all configured masks, replaces them with the color rules' result. Review
+`window_masks/` with `git diff` after an export.
+
 ```sh
 cargo run -p openhp1-window-editor
 ```
