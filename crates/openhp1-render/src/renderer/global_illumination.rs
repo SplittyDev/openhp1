@@ -18,7 +18,7 @@ use openhp1_scene::{LightmapImage, RenderScene};
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
-pub(super) use bake::{WorldTriangles, octahedral_direction};
+pub(super) use bake::{WorldTriangles, octahedral_direction, ray_directions};
 pub(super) use trace::Tracer;
 
 use super::window_light::WindowLight;

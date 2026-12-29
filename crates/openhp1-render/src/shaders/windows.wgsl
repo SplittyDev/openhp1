@@ -11,7 +11,7 @@ struct Window {
     // `w` is the picture's layer.
     color: vec4<f32>,
     direction: vec4<f32>,
-    // Light cast into the room.
+    // Light cast into the room; `w` is how much of it beams show.
     beam: vec4<f32>,
 };
 

@@ -8,7 +8,7 @@ use openhp1_scene::{
 };
 use rayon::prelude::*;
 
-use super::trace::Tracer;
+use super::trace::{Hit, Tracer};
 
 /// Probes are at least this far apart, in world units.
 const MIN_SPACING: f32 = 96.0;
@@ -18,7 +18,7 @@ const MAX_PROBES: usize = 16_384;
 /// diagonal of a cell of probes.
 pub(super) const DISTANCE_SPACINGS: f32 = 2.0;
 /// Rays per probe.
-pub(super) const RAYS: usize = 144;
+pub(in crate::renderer) const RAYS: usize = 144;
 /// Texels along each side of a probe's octahedral distance map, without and
 /// with the border that lets it be filtered.
 const DISTANCE_TEXELS: usize = 6;
@@ -194,8 +194,10 @@ fn reflected_patch(
 
 /// The average displayed colour a patch's light map gives its texels.
 pub(super) fn patch_light(patch: &Patch, lightmaps: &[LightmapImage]) -> Option<Vec3> {
-    let image = lightmaps.get(patch.lightmap?)?;
-    let [x, y] = patch.texels;
+    texel_light(lightmaps.get(patch.lightmap?)?, patch.texels)
+}
+
+fn texel_light(image: &LightmapImage, [x, y]: [u32; 2]) -> Option<Vec3> {
     let mut total = Vec3::ZERO;
     let mut count = 0.0;
     for y in y..(y + PATCH_TEXELS).min(image.height) {
@@ -251,6 +253,23 @@ impl WorldTriangles {
             }
         }
         Self { corners, vertices }
+    }
+
+    /// The normal and the light map's displayed colour where a ray along
+    /// `direction` meets a lit surface. Windows do not count.
+    pub(in crate::renderer) fn lit_surface(
+        &self,
+        scene: &RenderScene,
+        hit: &Hit,
+        direction: Vec3,
+    ) -> Option<(Vec3, Vec3)> {
+        let vertices = self.vertices[hit.triangle];
+        let ((surface, lightmap, texels), normal) =
+            reflected_patch(scene, vertices, hit.barycentric, direction)?;
+        if scene.surface_materials[surface].volumetric_source {
+            return None;
+        }
+        Some((normal, texel_light(&scene.lightmaps[lightmap?], texels)?))
     }
 }
 
@@ -354,7 +373,7 @@ fn cell_position(cell: usize, size: IVec3) -> IVec3 {
 }
 
 /// Evenly spread directions (a Fibonacci sphere).
-pub(super) fn ray_directions() -> [Vec3; RAYS] {
+pub(in crate::renderer) fn ray_directions() -> [Vec3; RAYS] {
     std::array::from_fn(|ray| {
         let y = 1.0 - (2.0 * ray as f32 + 1.0) / RAYS as f32;
         let angle = ray as f32 * 2.399_963_1;

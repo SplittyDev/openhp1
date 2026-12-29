@@ -138,7 +138,7 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
     let onward = -dot(toward, window.direction.xyz);
     let g = 0.4;
     let phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * onward, 1.5);
-    return vec4(light * window.beam.rgb * (step_length * BEAM_DENSITY * phase), 0.0);
+    return vec4(light * window.beam.rgb * (window.beam.w * step_length * BEAM_DENSITY * phase), 0.0);
 }
 
 fn brightness(color: vec3<f32>) -> f32 {

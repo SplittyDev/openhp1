@@ -593,6 +593,12 @@ and cast their picture into the room.
 - **Colour.** The average of a window's light map sets its light, because the
   level designers lit each window with the colour it should shine in. Clear glass
   casts that colour. Painted glass casts its paint's colours in white light.
+- **Strength.** Windows add to a room's light instead of replacing it. Once per
+  level, each window looks around from eight points in its light and compares
+  what all windows add to the surfaces it sees with what the light maps give
+  them. Above 15 percent of that authored light it holds back, down to a fifth
+  of its strength, so many windows or a dark room make each one weaker while a
+  lone window in a lit room keeps all of its light. The glass keeps its glow.
 - **Direction.** The original gives none. All windows cast straight ahead and 40
   degrees down, an artistic choice that puts the entrance hall's crest on the
   lower stairs.
@@ -621,6 +627,9 @@ the sky show no beams; only windows with glass do.
   sample reads the blurred window picture and the traced distances, which stop
   the beam at walls. Light between bright panes is reduced so that shafts stand
   out instead of filling the room with haze.
+- **Strength.** Beams use the strength their window keeps. They lie over the
+  picture, so they also fade with the room's authored light; otherwise they
+  would hide a dark room behind haze.
 - **Resolve.** A full-size pass averages four by four samples, which removes the
   dither, and leaves out samples at other depths, which keeps outlines sharp. It
   caps overlapping beams and adds the result after ambient occlusion and before

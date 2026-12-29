@@ -15,7 +15,9 @@ use openhp1_scene::{RenderScene, SurfaceMode, TextureImage, TransmissionMask, un
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
-use super::global_illumination::{Tracer, WorldTriangles, to_linear, world_fingerprint};
+use super::global_illumination::{
+    Tracer, WorldTriangles, ray_directions, to_linear, world_fingerprint,
+};
 
 /// The most windows a level lights, limited by the cells' eight-bit entries.
 /// Matches the array in `windows.wgsl`.
@@ -26,6 +28,14 @@ const DOWNWARD_DEGREES: f32 = 40.0;
 const RANGE: f32 = 2400.0;
 /// Light on a surface facing a clear window of full brightness.
 const CAST: f32 = 10.0;
+/// How much light windows may add to a room, compared with the light it has,
+/// before they hold back.
+const ADDED_LIGHT: f32 = 0.15;
+/// The least part of its light a window keeps.
+const LEAST_SHARE: f32 = 0.2;
+/// The light of a room in which beams show in full. They lie over the picture,
+/// so in a darker room they would hide more of it.
+const BEAM_ROOM_LIGHT: f32 = 0.4;
 /// Texels along each side of a window's picture.
 const PICTURE_SIZE: usize = 256;
 /// Texels along each side of a window's map of what stands in the way.
@@ -54,7 +64,7 @@ struct GpuWindow {
     color: [f32; 4],
     /// The way the light travels.
     direction: [f32; 4],
-    /// The linear light cast into the room.
+    /// The linear light cast into the room; `w` is how much of it beams show.
     cast: [f32; 4],
 }
 
@@ -83,6 +93,8 @@ struct Window {
     color: Vec3,
     /// The light cast into the room.
     cast: Vec3,
+    /// How much of that light shows in the air.
+    haze: f32,
     area: f32,
 }
 
@@ -180,7 +192,7 @@ impl Windows {
             (Vec3::INFINITY, Vec3::NEG_INFINITY),
             |(minimum, maximum), corner| (minimum.min(*corner), maximum.max(*corner)),
         );
-        let tracer = Tracer::new(world.corners);
+        let tracer = Tracer::new(world.corners.clone());
         let depths = (0..windows.len() * DEPTH_SIZE * DEPTH_SIZE)
             .into_par_iter()
             .map(|index| {
@@ -216,7 +228,57 @@ impl Windows {
             cells: Vec::new(),
         };
         result.cells = result.reached_cells();
+        let shares = result.shares(scene, &world, &tracer);
+        for (window, (share, haze)) in result.windows.iter_mut().zip(shares) {
+            window.cast *= share;
+            window.haze = haze;
+        }
         Some(result)
+    }
+
+    /// How much of its light each window keeps and shows in the air, so that windows add to the
+    /// light of a room instead of replacing it. From points in its light, each
+    /// window looks around and compares what all windows add to the surfaces
+    /// it sees with the light the level already has there.
+    fn shares(
+        &self,
+        scene: &RenderScene,
+        world: &WorldTriangles,
+        tracer: &Tracer,
+    ) -> Vec<(f32, f32)> {
+        const POINTS: usize = 8;
+        let directions = ray_directions();
+        self.windows
+            .par_iter()
+            .zip(self.depths.par_chunks_exact(DEPTH_SIZE * DEPTH_SIZE))
+            .map(|(window, depths)| {
+                let (mut added, mut authored) = (0.0, 0.0);
+                for point in 0..POINTS {
+                    let across = (point as f32 + 0.5) / POINTS as f32;
+                    let position = Vec2::new(across, (across * 3.0).fract());
+                    let texel = (position * DEPTH_SIZE as f32).as_uvec2();
+                    let depth = depths[texel.y as usize * DEPTH_SIZE + texel.x as usize];
+                    let along = (across * 5.0).fract() * 0.8 + 0.1;
+                    let origin = window.glass_point(position) + window.direction * depth * along;
+                    for &direction in &directions {
+                        let Some(hit) = tracer.trace(origin, direction, RANGE) else {
+                            continue;
+                        };
+                        let Some((normal, light)) = world.lit_surface(scene, &hit, direction)
+                        else {
+                            continue;
+                        };
+                        let place = origin + direction * hit.distance;
+                        added += brightness(self.light_at(place, normal));
+                        authored += brightness(to_linear(light * 2.0));
+                    }
+                }
+                (
+                    share(added, authored),
+                    haze(authored / (POINTS * directions.len()) as f32),
+                )
+            })
+            .collect()
     }
 
     fn beams(&self) -> Vec<BeamBox> {
@@ -357,6 +419,29 @@ fn falloff(distance: f32) -> f32 {
     1.0 - (distance / RANGE).min(1.0).powi(4)
 }
 
+/// The part of the windows' light that stays where they add `added` to the
+/// `authored` light of a room.
+fn share(added: f32, authored: f32) -> f32 {
+    let allowed = authored * ADDED_LIGHT;
+    if added <= allowed {
+        1.0
+    } else {
+        (allowed / added).powf(0.6).max(LEAST_SHARE)
+    }
+}
+
+/// The part of a window's light that shows in the air of a room with
+/// `authored` light.
+fn haze(authored: f32) -> f32 {
+    (authored / BEAM_ROOM_LIGHT)
+        .powf(0.75)
+        .clamp(LEAST_SHARE, 1.0)
+}
+
+fn brightness(color: Vec3) -> f32 {
+    color.element_sum() / 3.0
+}
+
 /// The way light falls from a window facing `normal`.
 fn light_direction(normal: Vec3) -> Vec3 {
     let level = Vec3::new(normal.x, 0.0, normal.z);
@@ -495,6 +580,7 @@ fn surface_window(scene: &RenderScene, surface: usize, triangles: &[[usize; 3]])
         maximum,
         color,
         cast: Vec3::ZERO,
+        haze: 1.0,
         area: triangles.iter().map(area).sum(),
     })
 }
@@ -800,7 +886,7 @@ impl WindowLight {
                     ],
                     color: window.color.extend(*layer as f32).to_array(),
                     direction: window.direction.extend(0.0).to_array(),
-                    cast: window.cast.extend(0.0).to_array(),
+                    cast: window.cast.extend(window.haze).to_array(),
                 };
             }
             cells.clone_from(&windows.cells);
@@ -1155,6 +1241,34 @@ mod tests {
     fn the_world_stops_window_light() {
         let windows = Windows::new(&room(true)).unwrap();
         assert_eq!(windows.light_at(landing(-60.0), Vec3::Y), Vec3::ZERO);
+    }
+
+    #[test]
+    fn windows_hold_back_in_a_dark_room() {
+        let strength = |level: u8| {
+            let mut scene = room(false);
+            // The window keeps its own light map.
+            scene.lightmaps.push(LightmapImage {
+                width: 1,
+                height: 1,
+                rgba: vec![level, level, level, 255],
+            });
+            let mesh = &mut scene.mesh;
+            for (lightmap, &surface) in mesh.vertex_lightmaps.iter_mut().zip(&mesh.vertex_surfaces)
+            {
+                *lightmap = Some(usize::from(surface == 2));
+            }
+            let window = &Windows::new(&scene).unwrap().windows[0];
+            (window.cast.max_element(), window.haze)
+        };
+        let (bright, dim, dark) = (strength(255), strength(60), strength(10));
+        assert!(
+            bright.0 > dim.0 && dim.0 > dark.0,
+            "{bright:?} {dim:?} {dark:?}"
+        );
+        assert!(bright.1 > dim.1 && dim.1 > dark.1);
+        assert!(dark.0 >= bright.0 * LEAST_SHARE * 0.99);
+        assert_eq!((share(0.1, 1.0), haze(1.0)), (1.0, 1.0));
     }
 
     #[test]
