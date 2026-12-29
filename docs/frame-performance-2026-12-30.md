@@ -76,17 +76,67 @@ skips; its slow frames are the skip, which runs up to 16 ticks per frame.
 - Pictures of a scene that grew in place are identical to a freshly built one
   in seven maps, two of them also in Classic.
 
+## Follow-up: single slow frames
+
+The first round left single HP2 frames of 25-40 ms. Their causes:
+
+1. **The first lookup of each function, state or property name** scanned the
+   whole export table once per class in the chain. `HGame.u` has over 10,000
+   exports. This was most of the cost when a cutscene captured or released the
+   player, when a vendor started talking, and at the first `MakeNoise`.
+   `Package::children` now indexes exports by their outer.
+2. **`Localize` read and searched its file on every call**, about 0.35 ms each.
+   Each file is now read once.
+3. **The first spoken line read the 94 MB dialogue package**, about 20 ms, half
+   of it a second copy. It is now read on another thread after the map loads,
+   without the copy.
+4. **Growing the geometry built every vertex and buffer in turn.** Vertices are
+   now updated in place, in parallel with the draw data.
+
+Time in ms of the slowest call of each kind, before and after:
+
+| Hitch | Before | After |
+| --- | --- | --- |
+| Cutscene captures the player | 47.3 | 16.8 |
+| Cutscene releases the player | 16.3 | 3.1 |
+| First spoken line | 28 | 5.7 |
+| Cutscene starts | 24.9 | 4.7 |
+| First footstep | 53.4 | 5.8 |
+| Vertex and buffer work when the geometry grows | 18 | 11.5-13 |
+
+These calls were timed with extra logging, which adds to both columns.
+
+Frame interval in ms, from builds of `52bdc07` and this change run in turn:
+
+| Scene | Build | Median | 95% | 99% | Longest | Over 25 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| HP2 Entry Hall | old | 16.7 | 17.7 | 18.0 | 41.1 | 5 |
+| | new | 16.7 | 17.6 | 17.9 | 25.2 | 1 |
+| HP2 Grand Staircase | old | 16.7 | 17.4 | 17.8 | 36.9 | 2 |
+| | new | 16.7 | 17.3 | 17.9 | 28.3 | 1 |
+
+A second run of each old build and of the new Grand Staircase agreed: 41.0,
+34.3 and 32.0 ms at the longest. The new build's two long Grand Staircase
+frames were waits for a window frame, not game work. Later Entry Hall runs had
+a hidden window and are left out.
+
+HP1 save 4 was not compared side by side. One run had a longest frame of
+19.6 ms, as before; two others had 14 frames over 25 ms, in unrelated stages,
+while other programs loaded the machine. HP1 save 3 still has its cutscene skip.
+
+The 43 old-against-new pictures and nine grown-against-fresh pictures are again
+identical.
+
 ## What remains
 
-- **Single frames of 25-40 ms in HP2** when a cutscene captures or releases the
-  player (`SendPlayerCaptureMessages` calls every `HPawn`), when dialogue loads
-  an object (`DynamicLoadObject`), and when a vendor starts talking
-  (`InterruptOtherVendorPopup`).
-- **The first `MakeNoise` after loading** the Grand Staircase save takes about
-  55 ms once.
-- **Growing the geometry** still adds 7-15 ms to its frame.
-- **An occasional 10-25 ms wait for a window frame** (`get_current_texture`).
-  It is absorbed unless the next tick is also long. The cause is not known.
+- **An occasional 10-25 ms wait for a window frame** (`get_current_texture`) is
+  now the main cause of frames over 25 ms. It appears in old and new builds.
+  Presenting with vertical sync did not remove it. A run at 800x600 had fewer,
+  but still one, so it may depend on GPU load or on other programs. The cause
+  is not known.
+- **Growing the geometry** in the Entry Hall still takes its frame to 23-25 ms.
+- **A cutscene capturing the player** still costs about one frame, spread over
+  many script calls.
 - **The Grand Staircase has little headroom.** Its runtime tick is 8 ms with no
   dominant function.
 - Presenting without vertical sync at a timer's 60 Hz can drift against the
