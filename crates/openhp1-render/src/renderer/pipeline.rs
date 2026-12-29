@@ -27,6 +27,7 @@ pub(super) fn create_pipeline(
     material: SurfaceMaterial,
     modern: bool,
     reflected: bool,
+    write_mask: wgpu::ColorWrites,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("OpenHP1 BSP pipeline"),
@@ -64,7 +65,7 @@ pub(super) fn create_pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
                 blend: blend_state(material.mode),
-                write_mask: color_write_mask(material.mode),
+                write_mask,
             })],
         }),
         multiview_mask: None,
@@ -321,6 +322,24 @@ pub(super) fn color_write_mask(mode: SurfaceMode) -> wgpu::ColorWrites {
     } else {
         wgpu::ColorWrites::ALL
     }
+}
+
+/// The channels a surface drawn into the 3D scene may write.
+///
+/// Retail does not consume destination alpha. Modern reserves it as the mark
+/// that separates geometry from fake-backdrop sky, so a blended surface in
+/// front of the sky must leave it alone, or ambient occlusion darkens the
+/// sky box's edges behind it.
+pub(super) fn scene_color_write_mask(mode: SurfaceMode, modern: bool) -> wgpu::ColorWrites {
+    if modern && mode_blends(mode) {
+        wgpu::ColorWrites::COLOR
+    } else {
+        color_write_mask(mode)
+    }
+}
+
+pub(super) fn mode_blends(mode: SurfaceMode) -> bool {
+    !matches!(mode, SurfaceMode::Opaque | SurfaceMode::DepthOnly)
 }
 
 pub(super) fn texture_bind_group(

@@ -182,7 +182,7 @@ impl Renderer {
                     None,
                     None,
                     None,
-                    ScenePass::Main,
+                    ScenePass::Overlay,
                 );
             }
             if let Some(modern) = &self.modern {

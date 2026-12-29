@@ -31,7 +31,8 @@ use lighting::ModernLighting;
 use modern::{HDR_FORMAT, ModernRenderer};
 pub use overlay::OverlayActor;
 #[cfg(test)]
-use pipeline::{blend_state, color_write_mask, depth_write_enabled, fragment_entry};
+use pipeline::{blend_state, depth_write_enabled, fragment_entry};
+use pipeline::{color_write_mask, mode_blends, scene_color_write_mask};
 use pipeline::{
     create_attachment_pipeline, create_pipeline, create_screen_pipeline,
     material_texture_bind_group, texture, texture_bind_group, write_texture_mips,
@@ -235,10 +236,14 @@ enum ScenePass {
     Sky,
     Portal,
     Reflection,
+    /// A `Canvas.DrawActor` layer, whose alpha is the coverage it
+    /// composites with.
+    Overlay,
 }
 
 pub struct Renderer {
     pipelines: [wgpu::RenderPipeline; PIPELINE_COUNT],
+    overlay_pipelines: [wgpu::RenderPipeline; PIPELINE_COUNT],
     reflected_pipelines: Option<[wgpu::RenderPipeline; PIPELINE_COUNT]>,
     attachment_pipelines: [wgpu::RenderPipeline; 20],
     backdrop_pipelines: [wgpu::RenderPipeline; 2],
@@ -936,36 +941,39 @@ impl Renderer {
             bind_group_layouts: &bind_group_layouts,
             immediate_size: 0,
         });
+        let scene_pipeline = |index: usize, reflected: bool, overlay: bool| {
+            let material = pipeline_material(index);
+            let write_mask = if overlay {
+                color_write_mask(material.mode)
+            } else {
+                scene_color_write_mask(material.mode, modern_enabled)
+            };
+            create_pipeline(
+                device,
+                scene_format,
+                &pipeline_layout,
+                &shader,
+                material,
+                modern_enabled,
+                reflected,
+                write_mask,
+            )
+        };
         let pipelines = reuse
             .as_ref()
             .map(|reuse| reuse.pipelines.clone())
+            .unwrap_or_else(|| std::array::from_fn(|index| scene_pipeline(index, false, false)));
+        let overlay_pipelines = reuse
+            .as_ref()
+            .map(|reuse| reuse.overlay_pipelines.clone())
             .unwrap_or_else(|| {
                 std::array::from_fn(|index| {
-                    let mode = match index / PIPELINES_PER_MODE {
-                        0 => SurfaceMode::Opaque,
-                        1 => SurfaceMode::Translucent,
-                        2 => SurfaceMode::Modulated,
-                        3 => SurfaceMode::AlphaBlended,
-                        4 => SurfaceMode::DepthOnly,
-                        5 => SurfaceMode::InverseAlphaOccluding,
-                        6 => SurfaceMode::InverseAlpha,
-                        _ => unreachable!(),
-                    };
-                    create_pipeline(
-                        device,
-                        scene_format,
-                        &pipeline_layout,
-                        &shader,
-                        SurfaceMaterial {
-                            mode,
-                            masked: index % 4 >= 2,
-                            two_sided: index % 2 != 0,
-                            unlit: index % PIPELINES_PER_MODE >= 4,
-                            ..Default::default()
-                        },
-                        modern_enabled,
-                        false,
-                    )
+                    // Only Modern's blended pipelines differ from the scene's.
+                    if modern_enabled && mode_blends(pipeline_material(index).mode) {
+                        scene_pipeline(index, false, true)
+                    } else {
+                        pipelines[index].clone()
+                    }
                 })
             });
         let attachment_entries = [
@@ -1004,35 +1012,7 @@ impl Renderer {
             reuse
                 .as_ref()
                 .and_then(|reuse| reuse.reflected_pipelines.clone())
-                .unwrap_or_else(|| {
-                    std::array::from_fn(|index| {
-                        let mode = match index / PIPELINES_PER_MODE {
-                            0 => SurfaceMode::Opaque,
-                            1 => SurfaceMode::Translucent,
-                            2 => SurfaceMode::Modulated,
-                            3 => SurfaceMode::AlphaBlended,
-                            4 => SurfaceMode::DepthOnly,
-                            5 => SurfaceMode::InverseAlphaOccluding,
-                            6 => SurfaceMode::InverseAlpha,
-                            _ => unreachable!(),
-                        };
-                        create_pipeline(
-                            device,
-                            scene_format,
-                            &pipeline_layout,
-                            &shader,
-                            SurfaceMaterial {
-                                mode,
-                                masked: index % 4 >= 2,
-                                two_sided: index % 2 != 0,
-                                unlit: index % PIPELINES_PER_MODE >= 4,
-                                ..Default::default()
-                            },
-                            modern_enabled,
-                            true,
-                        )
-                    })
-                })
+                .unwrap_or_else(|| std::array::from_fn(|index| scene_pipeline(index, true, false)))
         });
         let backdrop_pipelines = std::array::from_fn(|index| {
             create_screen_pipeline(
@@ -1196,6 +1176,7 @@ impl Renderer {
 
         Self {
             pipelines,
+            overlay_pipelines,
             reflected_pipelines,
             attachment_pipelines,
             backdrop_pipelines,
@@ -1417,6 +1398,7 @@ impl Renderer {
             texture_layout: self.texture_layout.clone(),
             lighting_layout: self.lighting_layout.clone(),
             pipelines: self.pipelines.clone(),
+            overlay_pipelines: self.overlay_pipelines.clone(),
             reflected_pipelines: self.reflected_pipelines.clone(),
             attachment_pipelines: self.attachment_pipelines.clone(),
         };
@@ -2285,12 +2267,13 @@ impl Renderer {
         scene_pass: ScenePass,
     ) -> usize {
         let mut draw_calls = 0;
-        let pipelines = if matches!(scene_pass, ScenePass::Reflection) {
-            self.reflected_pipelines
+        let pipelines = match scene_pass {
+            ScenePass::Reflection => self
+                .reflected_pipelines
                 .as_ref()
-                .expect("mirror pass requires reflected pipelines")
-        } else {
-            &self.pipelines
+                .expect("mirror pass requires reflected pipelines"),
+            ScenePass::Overlay => &self.overlay_pipelines,
+            ScenePass::Main | ScenePass::Sky | ScenePass::Portal => &self.pipelines,
         };
         let reflected = matches!(scene_pass, ScenePass::Reflection);
         pass.set_bind_group(0, camera_bind_group, &[]);
@@ -2493,6 +2476,28 @@ fn quantized_flash(flash: [f32; 4]) -> [f32; 4] {
     })
 }
 
+/// The material a scene pipeline index stands for; the inverse of
+/// `batch::pipeline_index`.
+fn pipeline_material(index: usize) -> SurfaceMaterial {
+    let mode = match index / PIPELINES_PER_MODE {
+        0 => SurfaceMode::Opaque,
+        1 => SurfaceMode::Translucent,
+        2 => SurfaceMode::Modulated,
+        3 => SurfaceMode::AlphaBlended,
+        4 => SurfaceMode::DepthOnly,
+        5 => SurfaceMode::InverseAlphaOccluding,
+        6 => SurfaceMode::InverseAlpha,
+        _ => unreachable!(),
+    };
+    SurfaceMaterial {
+        mode,
+        masked: index % 4 >= 2,
+        two_sided: index % 2 != 0,
+        unlit: index % PIPELINES_PER_MODE >= 4,
+        ..Default::default()
+    }
+}
+
 fn texture_filter(no_smooth: bool) -> wgpu::FilterMode {
     if no_smooth {
         wgpu::FilterMode::Nearest
@@ -2644,6 +2649,7 @@ struct ReusedGpu {
     texture_layout: wgpu::BindGroupLayout,
     lighting_layout: Option<wgpu::BindGroupLayout>,
     pipelines: [wgpu::RenderPipeline; PIPELINE_COUNT],
+    overlay_pipelines: [wgpu::RenderPipeline; PIPELINE_COUNT],
     reflected_pipelines: Option<[wgpu::RenderPipeline; PIPELINE_COUNT]>,
     attachment_pipelines: [wgpu::RenderPipeline; 20],
 }
@@ -3314,6 +3320,24 @@ mod tests {
             fragment_entry(SurfaceMode::Opaque, false, true, false),
             "fragment_unlit"
         );
+    }
+
+    #[test]
+    fn blended_surfaces_keep_the_modern_sky_mark() {
+        for index in 0..PIPELINE_COUNT {
+            assert_eq!(batch::pipeline_index(pipeline_material(index)), index);
+            let mode = pipeline_material(index).mode;
+            let blended = blend_state(mode).is_some();
+            let modern = scene_color_write_mask(mode, true);
+            assert_eq!(mode_blends(mode), blended, "{mode:?}");
+            if blended {
+                assert_eq!(modern, wgpu::ColorWrites::COLOR, "{mode:?}");
+            } else {
+                assert_eq!(modern, color_write_mask(mode), "{mode:?}");
+            }
+            // Classic and the canvas layers write what they always did.
+            assert_eq!(scene_color_write_mask(mode, false), color_write_mask(mode));
+        }
     }
 
     #[test]

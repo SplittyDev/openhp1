@@ -6,7 +6,10 @@ use openhp1_scene::{Corona, CoronaVisibility};
 
 use crate::{Camera, RenderScene, SurfaceMode, render_to_unreal, unreal_to_render};
 
-use super::{DEPTH_FORMAT, pipeline::blend_state};
+use super::{
+    DEPTH_FORMAT,
+    pipeline::{blend_state, scene_color_write_mask},
+};
 
 const CORONA_CACHE_CAPACITY: usize = 32;
 
@@ -395,7 +398,7 @@ fn corona_pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
                 blend: blend_state(SurfaceMode::Translucent),
-                write_mask: wgpu::ColorWrites::ALL,
+                write_mask: scene_color_write_mask(SurfaceMode::Translucent, modern),
             })],
         }),
         multiview_mask: None,

@@ -333,7 +333,10 @@ modern post pass provides:
   scattering, and fake-backdrop pixels are excluded so neither sky-box seams
   nor the air volume receive ambient occlusion: fake-backdrop fragments write
   zero alpha to the HDR scene, and the final denoise pass, which samples that
-  scene, writes full visibility there;
+  scene, writes full visibility there. Blended surfaces and coronas leave
+  that alpha alone, so a sprite in front of the sky does not bring the seams
+  back; only `Canvas.DrawActor` layers, whose alpha is their coverage,
+  blend it;
 - selectable FXAA or three-pass SMAA 1x after tone mapping, with SMAA enabled
   by default;
 - authored UE1 coronas drawn through the original persistent visibility cache;
