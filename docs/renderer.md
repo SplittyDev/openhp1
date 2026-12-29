@@ -103,11 +103,13 @@ on world BSP geometry.
    (`Renderer::drawn_actors`, then `LoadedScene::light_actors`), and for
    each actor `Canvas.DrawActor` draws (`LoadedScene::light_canvas_actor`).
    Hidden actors are skipped, because `SetupDynamics` rejects `bHidden`
-   actors. Viewers and load-time lighting still light every actor.
-   Posing shades the posed vertices with the actor's last gathered
-   lighting only for callers that do not relight after posing, such as the
-   viewer; the game shell poses without shading, since `light_actors`
-   rewrites every drawn actor's colours before the frame is rendered.
+   actors. Load-time lighting still lights every actor.
+   The game shell and the viewer pose without shading, since `light_actors`
+   rewrites every drawn actor's colours before the frame is rendered. A
+   caller that moves actors must run it every frame: without the fades, new
+   lights never appear, and a light whose radius ends within the actor
+   subtracts from its far vertices, whose negative totals clamp to full
+   brightness as saturated colours.
    Candidates are the lights cached for the actor last frame, then the model
    lights from the actor leaf's `iPermeating` run, then the dynamic lights
    whose sphere reaches that leaf. A candidate must share the actor's

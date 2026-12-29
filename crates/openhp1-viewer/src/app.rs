@@ -13,7 +13,7 @@ use openhp1_render::{
 };
 use openhp1_runtime::ScriptRuntime;
 use openhp1_scene::{
-    LoadedScene, SceneActor, SceneObjectId, apply_runtime_actions, initialize_runtime,
+    LoadedScene, Rotator, SceneActor, SceneObjectId, apply_runtime_actions, initialize_runtime,
     render_to_unreal,
 };
 
@@ -98,6 +98,7 @@ impl ViewerApp {
         renderer_settings: RendererSettings,
     ) -> Result<Self> {
         let runtime = initialize_runtime(&mut scene)?;
+        scene.light_actors(Vec3::ZERO, Rotator::default(), 0.0, None)?;
         let state = context
             .wgpu_render_state
             .clone()
@@ -179,6 +180,7 @@ impl ViewerApp {
             match LoadedScene::load(path, &openhp1_scene::GameProfile::HP1.settings()).and_then(
                 |mut scene| {
                     let runtime = initialize_runtime(&mut scene)?;
+                    scene.light_actors(Vec3::ZERO, Rotator::default(), 0.0, None)?;
                     Ok((scene, runtime))
                 },
             ) {
@@ -215,10 +217,9 @@ impl ViewerApp {
     }
 
     fn rebuild_renderer(&mut self, viewport_size: [u32; 2]) {
-        self.renderer = Renderer::new_with_settings(
+        self.renderer.change_settings(
             &self.state.device,
             &self.state.queue,
-            wgpu::TextureFormat::Rgba8Unorm,
             &self.scene.render,
             viewport_size,
             self.renderer_settings,
@@ -395,10 +396,20 @@ impl ViewerApp {
                                 &mut self.renderer_settings.volumetric_lighting,
                                 "Volumetrics",
                             );
+                        });
+                        ui.end_row();
+
+                        ui.label("Lighting");
+                        ui.vertical(|ui| {
                             ui.checkbox(
                                 &mut self.renderer_settings.global_illumination,
                                 "Bounced light",
                             );
+                            ui.checkbox(
+                                &mut self.renderer_settings.actor_pixel_lighting,
+                                "Actor pixel lighting",
+                            );
+                            ui.checkbox(&mut self.renderer_settings.actor_shadows, "Actor shadows");
                         });
                         ui.end_row();
                     }
@@ -875,7 +886,7 @@ impl ViewerApp {
         }
         let completed = match self
             .scene
-            .tick_animations_with_completions(delta_time, true)
+            .tick_animations_with_completions(delta_time, false)
         {
             Ok((true, completed)) => {
                 self.vertices_dirty = true;
@@ -961,6 +972,25 @@ impl ViewerApp {
         }
     }
 
+    /// Lights the drawn actors for this frame, as the game does. Lights fade
+    /// in and out as actors walk, so they must be gathered every frame.
+    fn light_actors(&mut self, delta_time: f32, viewport_size: [u32; 2]) {
+        let drawn = self
+            .renderer
+            .drawn_actors(&self.scene.render, &self.camera, viewport_size);
+        match self.scene.light_actors(
+            render_to_unreal(self.camera.position),
+            camera_rotation(&self.camera),
+            delta_time,
+            drawn.as_deref(),
+        ) {
+            Ok(changed) => self.vertices_dirty |= changed,
+            Err(error) => {
+                self.load_error = Some(format!("actor lighting failed: {error:#}"));
+            }
+        }
+    }
+
     fn update_vertices(&mut self) {
         self.vertices_dirty = false;
         let changed_lightmaps = self.scene.take_changed_lightmaps();
@@ -977,6 +1007,16 @@ impl ViewerApp {
             self.renderer
                 .reload_scene(&self.state.device, &self.state.queue, &self.scene.render);
         }
+    }
+}
+
+/// The camera's view as an Unreal rotation.
+fn camera_rotation(camera: &Camera) -> Rotator {
+    let units = |radians: f32| (radians * 65536.0 / std::f32::consts::TAU) as i32;
+    Rotator {
+        pitch: units(camera.pitch),
+        yaw: units(camera.yaw),
+        roll: units(camera.roll),
     }
 }
 
@@ -1047,6 +1087,7 @@ impl eframe::App for ViewerApp {
             }
             self.update_animations(delta_time);
             self.update_runtime(delta_time);
+            self.light_actors(delta_time, render_size);
             if self.vertices_dirty {
                 self.update_vertices();
             }
@@ -1196,7 +1237,17 @@ fn ray_triangle_distance(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec
 mod tests {
     use glam::Vec3;
 
-    use super::{FrameTiming, ray_triangle_distance};
+    use openhp1_render::{Camera, unreal_to_render};
+
+    use super::{FrameTiming, camera_rotation, ray_triangle_distance};
+
+    #[test]
+    fn camera_rotation_looks_along_the_camera() {
+        let toward = Vec3::new(3.0, -2.0, 1.5).normalize();
+        let camera = Camera::looking_at(Vec3::ZERO, unreal_to_render(toward), 100.0);
+        let [forward, ..] = camera_rotation(&camera).axes();
+        assert!((forward - toward).length() < 0.001, "{forward} {toward}");
+    }
 
     #[test]
     fn frame_timing_updates_only_after_half_a_second() {
