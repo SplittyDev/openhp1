@@ -227,6 +227,9 @@ impl GraphicsSettings {
         renderer.window_light = config(console, &names.modern, "WindowLight", "WindowLight")
             .and_then(|value| parse_bool(&value))
             .unwrap_or(renderer.window_light);
+        renderer.godrays = config(console, &names.modern, "Godrays", "Godrays")
+            .and_then(|value| parse_bool(&value))
+            .unwrap_or(renderer.godrays);
         if let Some(override_settings) = renderer_override {
             renderer = override_settings;
         }
@@ -392,6 +395,7 @@ impl GraphicsSettings {
                     self.renderer.global_illumination.to_string(),
                 ),
                 ("WindowLight", self.renderer.window_light.to_string()),
+                ("Godrays", self.renderer.godrays.to_string()),
             ],
         )?;
         console.remove_config_section(names.config, &names.legacy)

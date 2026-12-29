@@ -7,7 +7,7 @@ use crate::{
     ToneMapper, VolumetricDebugView, VolumetricTuning,
 };
 
-use super::display_gamma;
+use super::{display_gamma, window_beams::WindowBeams};
 
 mod aa;
 mod ao;
@@ -384,6 +384,7 @@ impl ModernRenderer {
         brightness: f32,
         contrast: f32,
         camera: &Camera,
+        beams: Option<&WindowBeams>,
     ) -> usize {
         let debug = self.volumetric_debug_view != VolumetricDebugView::Composite;
         let bloom = self.bloom && !debug;
@@ -429,6 +430,9 @@ impl ModernRenderer {
         let volumetric_passes = self.volumetrics.as_mut().map_or(0, |volumetrics| {
             volumetrics.render(encoder, &self.scene_view)
         });
+        let beam_passes = beams.filter(|_| !debug).map_or(0, |beams| {
+            beams.render(queue, encoder, &self.scene_view, camera, self.size)
+        });
         if bloom {
             draw_fullscreen(
                 encoder,
@@ -461,7 +465,12 @@ impl ModernRenderer {
             "OpenHP1 modern composite pass",
         );
         let aa_passes = self.aa.as_ref().map_or(0, |aa| aa.render(encoder, output));
-        volumetric_passes + ao_passes + usize::from(debug) + (if bloom { 4 } else { 1 }) + aa_passes
+        volumetric_passes
+            + beam_passes
+            + ao_passes
+            + usize::from(debug)
+            + (if bloom { 4 } else { 1 })
+            + aa_passes
     }
 }
 

@@ -23,6 +23,7 @@ mod overlay;
 mod pipeline;
 mod submission;
 mod target;
+mod window_beams;
 mod window_light;
 
 use crate::camera::{reflected_view, warp_view};
@@ -44,6 +45,7 @@ use pipeline::{
 };
 use submission::{SubmissionCommand, SubmissionGeometry, SubmissionPlan};
 use target::{DepthTarget, SampledTarget};
+use window_beams::WindowBeams;
 use window_light::WindowLight;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -54,6 +56,7 @@ const AUTO_UV_PER_SECOND: f32 = 64.0;
 const CHECKERBOARD_MEMORY_BYTES: usize = 2 * 2 * 4;
 const SCENE_SHADER: &str = concat!(
     include_str!("shaders/scene.wgsl"),
+    include_str!("shaders/windows.wgsl"),
     include_str!("shaders/window_light.wgsl"),
 );
 
@@ -303,6 +306,7 @@ pub struct Renderer {
     actor_shadows: Option<ActorShadows>,
     global_illumination: Option<GlobalIllumination>,
     window_light: Option<WindowLight>,
+    window_beams: Option<WindowBeams>,
     sky_target: Option<SampledTarget>,
     bounds: SceneBounds,
     sky_zone: Option<openhp1_scene::SkyZone>,
@@ -1227,7 +1231,7 @@ impl Renderer {
         let coronas = (!scene.coronas.is_empty()).then(|| {
             CoronaRenderer::new(device, scene_format, modern_enabled, scene, &texture_layout)
         });
-        let modern = modern_enabled.then(|| {
+        let mut modern = modern_enabled.then(|| {
             ModernRenderer::new(
                 (device, queue),
                 target_format,
@@ -1241,6 +1245,13 @@ impl Renderer {
             Some(previous) => previous.rebuilt(device, queue, scene),
             None => WindowLight::new(device, queue, scene, settings.window_light),
         });
+        let window_beams = window_light
+            .as_ref()
+            .filter(|_| settings.godrays)
+            .and_then(|light| WindowBeams::new(device, viewport_size, &depth.view, light));
+        if let Some(modern) = modern.as_mut().filter(|_| window_beams.is_some()) {
+            modern.set_window_shafts(scene, false);
+        }
         let global_illumination = window_light
             .as_ref()
             .map(|windows| match global_illumination {
@@ -1305,6 +1316,7 @@ impl Renderer {
             actor_shadows,
             global_illumination,
             window_light,
+            window_beams,
             sky_target,
             bounds,
             sky_zone: scene.sky_zone,
@@ -1384,10 +1396,11 @@ impl Renderer {
 
     /// Whether Modern volumetrics add synthetic-sun shafts through sky
     /// openings and classified windows. On by default; a game that authors
-    /// its own shafts turns them off. Classic is unaffected.
+    /// its own shafts turns them off. The beams of `godrays` replace them.
+    /// Classic is unaffected.
     pub fn set_window_shafts(&mut self, scene: &RenderScene, enabled: bool) {
         if let Some(modern) = &mut self.modern {
-            modern.set_window_shafts(scene, enabled);
+            modern.set_window_shafts(scene, enabled && self.window_beams.is_none());
         }
         self.window_shafts = enabled;
     }
@@ -1662,6 +1675,9 @@ impl Renderer {
             self.depth = DepthTarget::new(device, viewport_size, self.modern.is_some());
             if let Some(modern) = self.modern.as_mut() {
                 modern.resize(device, viewport_size, &self.depth.view);
+            }
+            if let Some(beams) = self.window_beams.as_mut() {
+                beams.resize(device, viewport_size, &self.depth.view);
             }
             if let Some(classic_display) = self.classic_display.as_mut() {
                 classic_display.resize(device, viewport_size);
@@ -2343,6 +2359,7 @@ impl Renderer {
                 display.brightness,
                 display.contrast,
                 camera,
+                self.window_beams.as_ref(),
             );
             draw_calls += self.flash.render(queue, encoder, target, flash);
         } else if let Some(classic_display) = &self.classic_display {
@@ -3123,6 +3140,7 @@ mod tests {
     fn shaders_are_valid_wgsl() {
         for shader in [
             SCENE_SHADER,
+            window_beams::SHADER,
             include_str!("shaders/corona.wgsl"),
             include_str!("shaders/flash.wgsl"),
         ] {

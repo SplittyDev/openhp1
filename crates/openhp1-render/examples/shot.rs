@@ -135,6 +135,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     settings.actor_pixel_lighting = !a.iter().any(|v| v == "--vertexlit");
     settings.global_illumination = !a.iter().any(|v| v == "--nogi");
     settings.window_light = !a.iter().any(|v| v == "--nowindows");
+    settings.godrays = !a.iter().any(|value| value == "--norays");
     settings.actor_shadows = !a.iter().any(|v| v == "--noshadows");
     if a.iter().any(|v| v == "--noao") {
         settings.ambient_occlusion = openhp1_render::AmbientOcclusion::Off;

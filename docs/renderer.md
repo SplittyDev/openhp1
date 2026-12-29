@@ -696,6 +696,27 @@ and cast their picture into the room. It is independent of
 - **Bounce.** Probe patches add the same light, computed on the CPU from coarse
   pictures. Changing `WindowLight` relights the probes without tracing again.
 
+### Godrays
+
+`Godrays` is a Modern enhancement without original counterpart. It shows the
+light of `WindowLight` in the air and needs that setting. While it is on, the
+window shafts of `VolumetricLighting` stay off.
+
+- **Boxes.** A window's light fills a box slanted along the light, as long as the
+  longest of its traced distances. Boxes outside the view are skipped.
+- **March.** The boxes draw additively at half resolution, far sides only, so
+  they also show from inside. Window coordinates are linear along a view ray, so
+  the part inside the box is exact and ten samples cover only that part. Each
+  sample reads the blurred window picture and the traced distances, which stop
+  the beam at walls. Light between bright panes is reduced so that shafts stand
+  out instead of filling the room with haze.
+- **Resolve.** A full-size pass averages four by four samples, which removes the
+  dither, and leaves out samples at other depths, which keeps outlines sharp. It
+  caps overlapping beams and adds the result after ambient occlusion and before
+  bloom.
+
+Actors and movers do not block beams, and mirrors do not show them.
+
 ## Verified maps
 
 `Quid_RavenA.unr` was visually verified on macOS through eframe's Metal-backed

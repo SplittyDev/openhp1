@@ -434,6 +434,10 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.label("Window light");
                     ui.checkbox(&mut settings.renderer.window_light, "");
                     ui.end_row();
+
+                    ui.label("Godrays");
+                    ui.checkbox(&mut settings.renderer.godrays, "");
+                    ui.end_row();
                 }
             }
         });

@@ -19,7 +19,7 @@ use super::global_illumination::{Tracer, WorldTriangles, to_linear, world_finger
 use super::modern::aperture_mask;
 
 /// The most windows a level lights, limited by the cells' eight-bit entries.
-/// Matches the array in `window_light.wgsl`.
+/// Matches the array in `windows.wgsl`.
 const MAX_WINDOWS: usize = 255;
 /// How far light falls below the horizon, so that it lands in the room.
 const DOWNWARD_DEGREES: f32 = 40.0;
@@ -32,9 +32,9 @@ const PICTURE_SIZE: usize = 256;
 /// Texels along each side of a window's map of what stands in the way.
 const DEPTH_SIZE: usize = 64;
 /// How far behind the first surface still counts as lit. Matches
-/// `WINDOW_DEPTH_BIAS` in `window_light.wgsl`.
+/// `WINDOW_DEPTH_BIAS` in `windows.wgsl`.
 const DEPTH_BIAS: f32 = 10.0;
-/// The brightness of the glass itself. Matches `WINDOW_GLOW` in `window_light.wgsl`.
+/// The brightness of the glass itself. Matches `WINDOW_GLOW` in `windows.wgsl`.
 const GLOW: f32 = 5.0;
 const MIN_CELL: f32 = 96.0;
 const MAX_CELLS: usize = 1 << 20;
@@ -115,6 +115,20 @@ struct Picture {
     /// How colourful the glass is, from zero to one.
     saturation: f32,
     levels: Vec<Vec<Vec4>>,
+}
+
+/// The box a window's light fills, slanted along the light.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(super) struct BeamBox {
+    /// A corner of the window; `w` is how far its light reaches.
+    pub(super) corner: [f32; 4],
+    /// Along one edge of the window; `w` is the window's index.
+    pub(super) across: [f32; 4],
+    /// Along the other edge, such that the box is right-handed.
+    pub(super) along: [f32; 4],
+    /// The way the light travels.
+    pub(super) direction: [f32; 4],
 }
 
 /// The CPU side, also read by the light probes.
@@ -204,6 +218,30 @@ impl Windows {
         };
         result.cells = result.reached_cells();
         Some(result)
+    }
+
+    fn beams(&self) -> Vec<BeamBox> {
+        self.windows
+            .iter()
+            .zip(self.depths.chunks_exact(DEPTH_SIZE * DEPTH_SIZE))
+            .enumerate()
+            .filter(|(_, (window, _))| window.cast.max_element() > 0.0)
+            .map(|(index, (window, depths))| {
+                let corner = window.glass_point(Vec2::ZERO);
+                let mut across = window.glass_point(Vec2::X) - corner;
+                let mut along = window.glass_point(Vec2::Y) - corner;
+                if across.cross(along).dot(window.direction) < 0.0 {
+                    std::mem::swap(&mut across, &mut along);
+                }
+                let reach = depths.iter().copied().fold(0.0, f32::max);
+                BeamBox {
+                    corner: corner.extend(reach).to_array(),
+                    across: across.extend(index as f32).to_array(),
+                    along: along.extend(0.0).to_array(),
+                    direction: window.direction.extend(0.0).to_array(),
+                }
+            })
+            .collect()
     }
 
     fn cell_at(&self, point: Vec3) -> Option<usize> {
@@ -771,6 +809,11 @@ impl WindowLight {
 
     pub(super) fn enabled(&self) -> bool {
         self.fingerprint.is_some()
+    }
+
+    /// Every window's beam, or none when off.
+    pub(super) fn beams(&self) -> Vec<BeamBox> {
+        self.windows.as_ref().map_or_else(Vec::new, Windows::beams)
     }
 
     /// The windows' linear light on a surface at `point` facing `normal`.

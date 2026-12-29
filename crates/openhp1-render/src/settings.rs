@@ -243,6 +243,8 @@ pub struct RendererSettings {
     pub global_illumination: bool,
     /// Makes windows glow and cast their coloured light into the room.
     pub window_light: bool,
+    /// Shows soft beams of window light in the air. Needs `window_light`.
+    pub godrays: bool,
 }
 
 impl Default for RendererSettings {
@@ -260,6 +262,7 @@ impl Default for RendererSettings {
             actor_shadows: true,
             global_illumination: true,
             window_light: true,
+            godrays: true,
         }
     }
 }
@@ -315,6 +318,7 @@ mod tests {
         assert!(RendererSettings::default().actor_shadows);
         assert!(RendererSettings::default().global_illumination);
         assert!(RendererSettings::default().window_light);
+        assert!(RendererSettings::default().godrays);
         assert!(!RendererSettings::default().detail_textures);
         assert!(!RendererSettings::default().crt_effect);
         assert_eq!(

@@ -2360,6 +2360,20 @@ impl GameUi {
                     self.graphics.renderer.window_light = !self.graphics.renderer.window_light;
                     self.action = Some(Action::ApplyGraphics(self.graphics));
                 }
+                if option_checkbox(
+                    ui,
+                    scale,
+                    205.0,
+                    410.0,
+                    &self.textures.checkbox_off,
+                    &self.textures.checkbox_on,
+                    "Godrays",
+                    LABEL,
+                    self.graphics.renderer.godrays,
+                ) {
+                    self.graphics.renderer.godrays = !self.graphics.renderer.godrays;
+                    self.action = Some(Action::ApplyGraphics(self.graphics));
+                }
             }
         }
 
