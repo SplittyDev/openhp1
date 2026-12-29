@@ -120,7 +120,8 @@ fn window_air_light(position: vec3<f32>) -> vec3<f32> {
         let reach = depth / WINDOW_RANGE;
         light += window.beam.rgb
             * textureSampleLevel(window_pictures, window_sampler, uv, i32(window.color.w), level).rgb
-            * (inside.x * inside.y * window_open(i32(index), texel, depth) * (1.0 - reach * reach));
+            * (inside.x * inside.y * window_open(i32(index), texel, depth)
+                * window_unshadowed(window, uv, depth) * (1.0 - reach * reach));
     }
     return light;
 }

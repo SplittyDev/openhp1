@@ -27,6 +27,8 @@ const BEAM_SOFTNESS = 3.0;
 const BEAM_LIMIT = 1.0;
 // Rays mix a picture's colours towards grey; this deepens them again.
 const BEAM_SATURATION = 1.1;
+// How much deeper than the light it takes an object's shadow in a beam looks.
+const BEAM_SHADOW_DEPTH = 2.0;
 
 struct BeamVertex {
     @builtin(position) position: vec4<f32>,
@@ -112,6 +114,8 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
     let offset = dither(half_pixel);
     let mean = brightness(textureSampleLevel(window_pictures, window_sampler, uv_start, i32(window.color.w), 8.0).rgb);
     var light = vec3(0.0);
+    // The same light without objects in its way.
+    var clear = 0.0;
     for (var index = 0; index < BEAM_SAMPLES; index++) {
         let along = span.x + (f32(index) + offset) * step_length;
         let uv = uv_start + uv_slope * along;
@@ -132,8 +136,13 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
         // Beams leave the glass itself clear and fade out towards where they
         // land.
         let fade = smoothstep(0.0, 60.0, depth) * smoothstep(0.0, 0.35, left) * (0.4 + 0.6 * left);
-        light += picture * (weight * window_open(i32(input.window), texel, depth) * fade * contrast);
+        let lit = picture * (weight * window_open(i32(input.window), texel, depth) * fade * contrast);
+        clear += brightness(lit);
+        if clear > 0.0 {
+            light += lit * window_unshadowed(window, uv, depth);
+        }
     }
+    light *= pow(brightness(light) / max(clear, 0.000001), BEAM_SHADOW_DEPTH);
     // Dust scatters light mostly onwards, so beams show best against it.
     let onward = -dot(toward, window.direction.xyz);
     let g = 0.4;

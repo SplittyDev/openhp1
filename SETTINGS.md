@@ -181,7 +181,7 @@ These settings apply when `Renderer=Modern`.
 | `Bloom` | `false` | `true`, `false` | Turns the soft glow around bright areas off or on. |
 | `VolumetricLighting` | `false` | `true`, `false` | Shows the fog that a few levels place around their lights. For light in the air around windows and lamps, see `Godrays`, `Dust` and `LampGlow`. |
 | `ActorPixelLighting` | `true` | `true`, `false` | Lights characters and objects smoothly at every pixel. When false, light is calculated only at the corners of their polygons, as in the original. |
-| `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. |
+| `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. With `WindowLight` on, they also block the light of windows, which breaks up the beams of `Godrays`. |
 | `GlobalIllumination` | `true` | `true`, `false` | Adds the light that walls, floors and ceilings reflect, so shaded corners pick up the colour of lit surfaces nearby. Loading a level takes a little longer, by well under a second on a recent computer. |
 | `WindowLight` | `true` | `true`, `false` | Makes windows glow and cast their coloured light onto walls, floors and characters. With `GlobalIllumination` on, that light also bounces around the room. Has no effect in HP2, whose windows have no authored masks. |
 | `Godrays` | `true` | `true`, `false` | Shows soft beams of light in the air in front of windows. Needs `WindowLight`. |

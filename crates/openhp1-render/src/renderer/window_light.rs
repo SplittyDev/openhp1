@@ -7,14 +7,15 @@
 //! as is the short list of windows that reach each cell of a grid. A pixel
 //! then looks up its cell and projects itself back onto those few windows.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, mem::offset_of};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use openhp1_scene::{RenderScene, SurfaceMode, TextureImage, TransmissionMask, unreal_to_render};
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
+use super::DEPTH_FORMAT;
 use super::global_illumination::{
     Tracer, WorldTriangles, ray_directions, to_linear, world_fingerprint,
 };
@@ -25,7 +26,7 @@ const MAX_WINDOWS: usize = 255;
 /// How far light falls below the horizon, so that it lands in the room.
 const DOWNWARD_DEGREES: f32 = 40.0;
 /// The distance at which a window's light has faded out.
-const RANGE: f32 = 2400.0;
+pub(super) const RANGE: f32 = 2400.0;
 /// Light on a surface facing a clear window of full brightness.
 const CAST: f32 = 10.0;
 /// How much light windows may add to a room, compared with the light it has,
@@ -45,6 +46,13 @@ const DEPTH_SIZE: usize = 64;
 const DEPTH_BIAS: f32 = 10.0;
 /// The brightness of the glass itself. Matches `WINDOW_GLOW` in `windows.wgsl`.
 const GLOW: f32 = 5.0;
+/// How many windows' light actors block at once.
+pub(super) const SHADOW_SLOTS: usize = 16;
+/// Texels along each side of a window's map of the actors in its light.
+const SHADOW_SIZE: u32 = 512;
+/// The part of that map beyond each edge of the window, for its soft border.
+/// Matches `WINDOW_SHADOW_MARGIN` in `windows.wgsl`.
+const SHADOW_MARGIN: f32 = 0.1;
 const MIN_CELL: f32 = 96.0;
 const MAX_CELLS: usize = 1 << 20;
 const WINDOWS_PER_CELL: usize = 4;
@@ -62,10 +70,14 @@ struct GpuWindow {
     bounds: [f32; 4],
     /// The linear light of the glass; `w` is the picture's layer.
     color: [f32; 4],
-    /// The way the light travels.
+    /// The way the light travels; `w` is one plus the window's layer of the
+    /// actor shadow maps, or zero without one.
     direction: [f32; 4],
     /// The linear light cast into the room; `w` is how much of it beams show.
     cast: [f32; 4],
+    /// The box in the window's actor shadow map, as its texture coordinates
+    /// and depth, that holds the actors. Nothing before or beside it is shaded.
+    blockers: [[f32; 4]; 2],
 }
 
 #[repr(C)]
@@ -105,6 +117,21 @@ impl Window {
             Vec2::new(self.u.dot(point), self.v.dot(point)),
             self.depth.dot(point),
         )
+    }
+
+    /// Maps a point to clip space across the window, with the distance along
+    /// the light as its depth.
+    fn shadow_projection(&self) -> Mat4 {
+        let scale = 2.0 * (1.0 - 2.0 * SHADOW_MARGIN) / (self.maximum - self.minimum);
+        let middle = (self.minimum + self.maximum) * 0.5;
+        Mat4::from_cols(
+            (self.u - middle.x * Vec4::W) * scale.x,
+            // The first row of a texture is the top of the view.
+            (self.v - middle.y * Vec4::W) * -scale.y,
+            self.depth / RANGE,
+            Vec4::W,
+        )
+        .transpose()
     }
 
     /// The point of the glass at `position`, from zero to one across its
@@ -845,6 +872,12 @@ pub(super) struct WindowLight {
     pub(super) picture_view: wgpu::TextureView,
     pub(super) depth_view: wgpu::TextureView,
     pub(super) sampler: wgpu::Sampler,
+    /// Depth maps of the actors in the light of some windows.
+    pub(super) shadow_texture: wgpu::Texture,
+    pub(super) shadow_view: wgpu::TextureView,
+    pub(super) shadow_sampler: wgpu::Sampler,
+    /// The windows that use those maps, in order.
+    shadowed: Vec<(usize, [Vec3; 2])>,
     /// The windows for shaders that light the air, at the scene shader's
     /// bindings.
     pub(super) air_layout: wgpu::BindGroupLayout,
@@ -887,6 +920,7 @@ impl WindowLight {
                     color: window.color.extend(*layer as f32).to_array(),
                     direction: window.direction.extend(0.0).to_array(),
                     cast: window.cast.extend(window.haze).to_array(),
+                    blockers: [[0.0; 4]; 2],
                 };
             }
             cells.clone_from(&windows.cells);
@@ -896,7 +930,7 @@ impl WindowLight {
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("OpenHP1 windows"),
             contents: bytemuck::bytes_of(&*gpu),
-            usage: wgpu::BufferUsages::UNIFORM,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let texture = |label, size: [u32; 3], levels, dimension, format, data: &[u8]| {
             device.create_texture_with_data(
@@ -969,6 +1003,33 @@ impl WindowLight {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let (layers, side) = if windows.is_some() {
+            (SHADOW_SLOTS as u32, SHADOW_SIZE)
+        } else {
+            (1, 1)
+        };
+        let shadow_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("OpenHP1 window shadow maps"),
+            size: wgpu::Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_view = shadow_texture.create_view(&array);
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("OpenHP1 window shadow sampler"),
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let air_layout = air_layout(device);
         let air = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("OpenHP1 windows in the air"),
@@ -994,6 +1055,14 @@ impl WindowLight {
                     binding: 19,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 20,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 21,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
             ],
         });
         Self {
@@ -1004,6 +1073,10 @@ impl WindowLight {
             picture_view,
             depth_view,
             sampler,
+            shadow_texture,
+            shadow_view,
+            shadow_sampler,
+            shadowed: Vec::new(),
             air_layout,
             air,
         }
@@ -1012,7 +1085,7 @@ impl WindowLight {
     /// Follows a rebuild of the renderer, tracing again only for another
     /// static world.
     pub(super) fn rebuilt(
-        self,
+        mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &RenderScene,
@@ -1020,7 +1093,46 @@ impl WindowLight {
         if self.enabled() && self.fingerprint != Some(world_fingerprint(scene)) {
             return Self::new(device, queue, scene, true);
         }
+        self.set_shadows(queue, std::iter::empty());
         self
+    }
+
+    /// Gives `windows` the layers of the actor shadow maps in order, with the
+    /// clip-space box each one's actors fill, and takes them from all others.
+    pub(super) fn set_shadows(
+        &mut self,
+        queue: &wgpu::Queue,
+        windows: impl Iterator<Item = (usize, [Vec3; 2])>,
+    ) {
+        let windows = windows.collect::<Vec<_>>();
+        if windows == self.shadowed {
+            return;
+        }
+        let write = |window: usize, field: usize, data: &[u8]| {
+            let offset = offset_of!(GpuWindows, windows) + window * size_of::<GpuWindow>() + field;
+            queue.write_buffer(&self.buffer, offset as u64, data);
+        };
+        let layer = offset_of!(GpuWindow, direction) + 3 * size_of::<f32>();
+        for &(window, _) in &self.shadowed {
+            write(window, layer, bytemuck::bytes_of(&0.0_f32));
+        }
+        for (index, &(window, clip)) in windows.iter().enumerate() {
+            write(window, layer, bytemuck::bytes_of(&(index as f32 + 1.0)));
+            write(
+                window,
+                offset_of!(GpuWindow, blockers),
+                bytemuck::bytes_of(&blocker_box(clip)),
+            );
+        }
+        self.shadowed = windows;
+    }
+
+    /// Maps world points to clip space of a window's actor shadow map.
+    pub(super) fn shadow_projection(&self, window: usize) -> Mat4 {
+        self.windows
+            .as_ref()
+            .and_then(|windows| windows.windows.get(window))
+            .map_or(Mat4::IDENTITY, Window::shadow_projection)
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -1050,8 +1162,28 @@ impl WindowLight {
                 + size_of_val(windows.cells.as_slice())
                 + size_of_val(windows.depths.as_slice())
                 + windows.pictures.len() * mip_bytes()
+                + SHADOW_SLOTS * (SHADOW_SIZE * SHADOW_SIZE) as usize * size_of::<f32>()
         })
     }
+}
+
+/// A clip-space box as texture coordinates and depth, with room for filtering.
+fn blocker_box([minimum, maximum]: [Vec3; 2]) -> [[f32; 4]; 2] {
+    let texel = 1.0 / SHADOW_SIZE as f32;
+    [
+        [
+            minimum.x * 0.5 + 0.5 - texel,
+            0.5 - maximum.y * 0.5 - texel,
+            minimum.z,
+            0.0,
+        ],
+        [
+            maximum.x * 0.5 + 0.5 + texel,
+            0.5 - minimum.y * 0.5 + texel,
+            maximum.z,
+            0.0,
+        ],
+    ]
 }
 
 fn air_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -1098,6 +1230,17 @@ fn air_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 binding: 19,
                 visibility,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            texture(
+                20,
+                wgpu::TextureSampleType::Depth,
+                wgpu::TextureViewDimension::D2Array,
+            ),
+            wgpu::BindGroupLayoutEntry {
+                binding: 21,
+                visibility,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                 count: None,
             },
         ],
@@ -1269,6 +1412,34 @@ mod tests {
         assert!(bright.1 > dim.1 && dim.1 > dark.1);
         assert!(dark.0 >= bright.0 * LEAST_SHARE * 0.99);
         assert_eq!((share(0.1, 1.0), haze(1.0)), (1.0, 1.0));
+    }
+
+    #[test]
+    fn shadow_maps_lie_across_the_window() {
+        let windows = Windows::new(&room(false)).unwrap();
+        let window = &windows.windows[0];
+        let projection = window.shadow_projection();
+        for (uv, distance) in [(Vec2::new(0.25, 0.75), 300.0), (Vec2::new(0.9, 0.1), 0.0)] {
+            let point = window.glass_point(uv) + window.direction * distance;
+            let clip = projection.project_point3(point);
+            let place = Vec2::new(clip.x, -clip.y) * 0.5 + 0.5;
+            let expected = SHADOW_MARGIN + uv * (1.0 - 2.0 * SHADOW_MARGIN);
+            assert!(place.distance(expected) < 1.0e-3, "{place} {expected}");
+            assert!((clip.z - distance / RANGE).abs() < 1.0e-4);
+        }
+        let shader = include_str!("../shaders/windows.wgsl");
+        assert!(shader.contains(&format!("const WINDOW_SHADOW_MARGIN = {SHADOW_MARGIN:?};")));
+        assert!(shader.contains(&format!("const WINDOW_RANGE = {RANGE:?};")));
+    }
+
+    #[test]
+    fn blocker_boxes_hold_the_actors_shadows() {
+        let clip = [Vec3::new(-0.5, 0.0, 0.1), Vec3::new(0.0, 0.5, 0.2)];
+        let [low, high] = blocker_box(clip);
+        // Clip space points up and texture coordinates down.
+        assert!(low[0] < 0.25 && low[1] < 0.25 && low[2] <= 0.1);
+        assert!(high[0] > 0.5 && high[1] > 0.5 && high[2] >= 0.2);
+        assert!(low[0] > 0.24 && high[1] < 0.51);
     }
 
     #[test]

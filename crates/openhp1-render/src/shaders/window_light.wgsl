@@ -59,9 +59,24 @@ fn window_light(input: VertexOutput) -> vec3<f32> {
         let left = 1.0 - reach * reach * reach * reach;
         light += window.beam.rgb * window_picture(window, uv, edge)
             * window_visibility(window, i32(index), uv, edge, depth)
+            * window_soft_shadow(window, uv, scale, depth)
             * (inside.x * inside.y * facing * left);
     }
     return light;
+}
+
+// The shadow of actors, softer farther from the glass.
+fn window_soft_shadow(window: Window, uv: vec2<f32>, scale: vec2<f32>, depth: f32) -> f32 {
+    if window.direction.w == 0.0 {
+        return 1.0;
+    }
+    let step = scale * (1.0 + depth * 0.004);
+    var open = 0.0;
+    for (var corner = 0u; corner < 4u; corner++) {
+        let side = vec2(f32(corner & 1u), f32(corner >> 1u)) * 2.0 - vec2(1.0);
+        open += 0.25 * window_unshadowed(window, uv + side * step * 0.6, depth);
+    }
+    return open;
 }
 
 // The window's picture blurred over `edge`. Several samples of a finer copy

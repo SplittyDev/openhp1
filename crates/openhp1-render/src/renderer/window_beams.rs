@@ -347,7 +347,7 @@ fn begin_pass<'a>(
 }
 
 /// Whether any of a box may be on screen.
-fn in_view(beam: &BeamBox, view_projection: &Mat4) -> bool {
+pub(super) fn in_view(beam: &BeamBox, view_projection: &Mat4) -> bool {
     let vector = |value: [f32; 4]| Vec3::new(value[0], value[1], value[2]);
     let (across, along) = (vector(beam.across), vector(beam.along));
     let light = vector(beam.direction) * beam.corner[3];

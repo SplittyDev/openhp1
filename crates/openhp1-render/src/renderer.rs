@@ -28,6 +28,7 @@ mod target;
 mod window_beams;
 mod window_dust;
 mod window_light;
+mod window_shadow;
 
 use crate::camera::{reflected_view, warp_view};
 use actor_shadow::ActorShadows;
@@ -53,6 +54,7 @@ use target::{DepthTarget, SampledTarget};
 use window_beams::WindowBeams;
 use window_dust::WindowDust;
 use window_light::WindowLight;
+use window_shadow::WindowShadows;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MAX_WARP_PORTAL_DEPTH: usize = 3;
@@ -312,6 +314,7 @@ pub struct Renderer {
     actor_shadows: Option<ActorShadows>,
     global_illumination: Option<GlobalIllumination>,
     window_light: Option<WindowLight>,
+    window_shadows: Option<WindowShadows>,
     window_beams: Option<WindowBeams>,
     window_dust: Option<WindowDust>,
     lamp_reach: Option<LampReach>,
@@ -1288,11 +1291,20 @@ impl Renderer {
                     windows,
                 ),
             });
-        let actor_shadows =
-            modern_enabled.then(|| match reuse.and_then(|reuse| reuse.actor_shadows) {
-                Some(shadows) => shadows.rebuilt(device, scene),
-                None => ActorShadows::new(device, &texture_layout, scene, settings.actor_shadows),
+        let (reused_shadows, reused_window_shadows) = reuse
+            .map(|reuse| (reuse.actor_shadows, reuse.window_shadows))
+            .unwrap_or_default();
+        let window_shadows = window_light
+            .as_ref()
+            .filter(|light| settings.actor_shadows && light.shines())
+            .and_then(|light| match reused_window_shadows {
+                Some(shadows) => Some(shadows.rebuilt(device, scene, light)),
+                None => WindowShadows::new(device, &texture_layout, scene, light),
             });
+        let actor_shadows = modern_enabled.then(|| match reused_shadows {
+            Some(shadows) => shadows.rebuilt(device, scene),
+            None => ActorShadows::new(device, &texture_layout, scene, settings.actor_shadows),
+        });
         let lighting = lighting_layout
             .as_ref()
             .zip(actor_shadows.as_ref())
@@ -1340,6 +1352,7 @@ impl Renderer {
             actor_shadows,
             global_illumination,
             window_light,
+            window_shadows,
             window_beams,
             window_dust,
             lamp_reach,
@@ -1501,6 +1514,9 @@ impl Renderer {
         if let Some(shadows) = &mut self.actor_shadows {
             shadows.update_scene(scene);
         }
+        if let Some(shadows) = &mut self.window_shadows {
+            shadows.update_scene(scene);
+        }
         if let Some(dust) = &mut self.window_dust {
             dust.update(scene);
         }
@@ -1544,6 +1560,7 @@ impl Renderer {
             reflected_pipelines: self.reflected_pipelines.clone(),
             attachment_pipelines: self.attachment_pipelines.clone(),
             actor_shadows: self.actor_shadows.take(),
+            window_shadows: self.window_shadows.take(),
         };
         self.rebuild(device, queue, scene, Some(reuse));
     }
@@ -1877,6 +1894,18 @@ impl Renderer {
                 camera,
                 &main_frustum,
                 self.auto_uv / AUTO_UV_PER_SECOND,
+                &self.submission,
+                [&self.vertex_buffer, &self.dynamic_vertex_buffer],
+                &self.material_bind_groups,
+            );
+        }
+        if let (Some(shadows), Some(light)) = (&mut self.window_shadows, &mut self.window_light) {
+            draw_calls += shadows.render(
+                queue,
+                encoder,
+                light,
+                camera,
+                &camera.view_projection(aspect),
                 &self.submission,
                 [&self.vertex_buffer, &self.dynamic_vertex_buffer],
                 &self.material_bind_groups,
@@ -2910,6 +2939,7 @@ struct ReusedGpu {
     reflected_pipelines: Option<[wgpu::RenderPipeline; PIPELINE_COUNT]>,
     attachment_pipelines: [wgpu::RenderPipeline; 20],
     actor_shadows: Option<ActorShadows>,
+    window_shadows: Option<WindowShadows>,
 }
 
 /// Vertex index spans changed this frame. Spans closer than

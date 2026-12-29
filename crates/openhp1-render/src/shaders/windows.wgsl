@@ -10,9 +10,13 @@ struct Window {
     bounds: vec4<f32>,
     // `w` is the picture's layer.
     color: vec4<f32>,
+    // `w` is one plus the layer of `window_shadows`, or zero without one.
     direction: vec4<f32>,
     // Light cast into the room; `w` is how much of it beams show.
     beam: vec4<f32>,
+    // The box that holds the actors in the shadow map: coordinates and depth.
+    blockers_low: vec4<f32>,
+    blockers_high: vec4<f32>,
 };
 
 struct Windows {
@@ -31,6 +35,11 @@ const WINDOW_GLOW = 5.0;
 // How fast the light's edges soften with distance from the glass.
 const WINDOW_SPREAD = 0.03;
 
+// The part of an actor shadow map beyond each edge of its window.
+const WINDOW_SHADOW_MARGIN = 0.1;
+// How far behind an actor's surface its own shadow begins.
+const WINDOW_SHADOW_BIAS = 4.0;
+
 @group(2) @binding(15)
 var<uniform> window_grid: Windows;
 
@@ -46,6 +55,34 @@ var window_depths: texture_2d_array<f32>;
 
 @group(2) @binding(19)
 var window_sampler: sampler;
+
+// Depth of the actors in the light of the nearest windows.
+@group(2) @binding(20)
+var window_shadows: texture_depth_2d_array;
+
+@group(2) @binding(21)
+var window_shadow_sampler: sampler_comparison;
+
+// How much of the window's light passes the actors on its way to `depth`.
+fn window_unshadowed(window: Window, uv: vec2<f32>, depth: f32) -> f32 {
+    if window.direction.w == 0.0 {
+        return 1.0;
+    }
+    let across = (uv - window.bounds.xy) / (window.bounds.zw - window.bounds.xy);
+    let place = mix(vec2(WINDOW_SHADOW_MARGIN), vec2(1.0 - WINDOW_SHADOW_MARGIN), across);
+    let reached = (depth - WINDOW_SHADOW_BIAS) / WINDOW_RANGE;
+    if reached < window.blockers_low.z || any(place < window.blockers_low.xy)
+        || any(place > window.blockers_high.xy) {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(
+        window_shadows,
+        window_shadow_sampler,
+        place,
+        i32(window.direction.w) - 1,
+        reached,
+    );
+}
 
 // Keeps a sample of a window's picture at `level` inside the window. Pictures
 // repeat, so one across the edge would show glass from the opposite side.

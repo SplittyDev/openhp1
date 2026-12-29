@@ -202,6 +202,15 @@ impl SubmissionGeometry {
         }
     }
 
+    /// The current bounds of every actor that is not hidden.
+    pub(super) fn actor_bounds(&self) -> impl Iterator<Item = (usize, (Vec3, Vec3))> + '_ {
+        self.actor_submissions
+            .iter()
+            .zip(&self.actor_bounds)
+            .filter_map(|(actor, bounds)| Some((actor.actor_index, (*bounds)?)))
+            .filter(|(_, (minimum, maximum))| minimum != maximum)
+    }
+
     /// The centre of each scene actor's current bounds, by actor index.
     pub(super) fn actor_centers(&self) -> Vec<Option<Vec3>> {
         let mut centers = Vec::new();

@@ -605,13 +605,25 @@ and cast their picture into the room.
 - **Bake.** Once per level the CPU traces 64 by 64 rays from each window through
   the static world and stores where they stop. It also lists the windows that
   reach each cell of a world grid, up to four, preferring those that fill most of
-  the cell. Movers and actors receive window light but do not block it yet.
+  the cell. Movers and actors receive window light, and block it as described
+  below.
 - **Shading.** The scene shader looks up its cell, projects the pixel back onto
   those windows, and samples the picture blurred in proportion to distance. The
   result is linear light added beside the bounced light, so it scales the surface
   colour. The glass itself adds light by its mask.
 - **Bounce.** Probe patches add the same light, computed on the CPU from coarse
   pictures. Changing `WindowLight` relights the probes without tracing again.
+
+#### Objects in the light
+
+With `ActorShadows`, actors and movers block window light on surfaces, in beams
+and on dust (`renderer/window_shadow.rs`). Every frame, each window whose beam
+is in view is checked against the bounds of the actors that cast shadows, and
+those in its light are drawn into a 512-texel depth map. The light is parallel,
+so the map lies flat across the window. The 16 windows whose blocking actors are
+nearest to the camera get a map; the others shine past their actors. Shaders
+skip the map outside the box its actors fill. Surfaces average four samples,
+wider apart farther from the glass.
 
 ### Godrays
 
@@ -635,7 +647,11 @@ the sky show no beams; only windows with glass do.
   caps overlapping beams and adds the result after ambient occlusion and before
   bloom.
 
-Actors and movers do not block beams, and mirrors do not show them.
+Objects break beams up into shafts. Each view ray compares the light it
+gathered with what it would gather without objects, and darkens the result by
+the square of that share (`BEAM_SHADOW_DEPTH`), since a plain sum leaves the
+shadow of a thin object too faint to see. Air that nothing shades is unchanged.
+Mirrors do not show beams.
 
 ### Dust
 
@@ -659,7 +675,7 @@ through the air of levels with windows. It needs `WindowLight`, but not
 - **Drawing.** Motes draw additively after the beams and before bloom, hidden by
   the depth buffer. Unlit motes draw nothing.
 
-Actors and movers do not shade dust, and mirrors do not show it.
+Objects shade dust as they shade beams. Mirrors do not show dust.
 
 ### Lamp glow
 

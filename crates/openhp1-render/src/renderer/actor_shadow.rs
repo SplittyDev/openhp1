@@ -72,10 +72,11 @@ struct GpuSlot {
     padding: u32,
 }
 
-struct Face {
-    uniform: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
-    view: wgpu::TextureView,
+/// One depth map that casters are drawn into.
+pub(super) struct Face {
+    pub(super) uniform: wgpu::Buffer,
+    pub(super) bind_group: wgpu::BindGroup,
+    pub(super) view: wgpu::TextureView,
     /// Whether the face holds any depth, so an empty one is cleared once.
     filled: bool,
 }
@@ -321,7 +322,7 @@ impl ActorShadows {
 
 /// The lighting of a scene actor that blocks light: a lit mesh, but not a
 /// moving brush, which is part of the light-mapped world.
-fn caster(scene: &RenderScene, actor: usize) -> Option<&openhp1_scene::ActorLighting> {
+pub(super) fn caster(scene: &RenderScene, actor: usize) -> Option<&openhp1_scene::ActorLighting> {
     let actor = scene.actor_lighting.get(actor)?.as_ref()?;
     let light_mapped = scene
         .mesh
@@ -464,7 +465,7 @@ fn face_view_projection(position: Vec3, radius: f32, face: usize) -> Mat4 {
         * glam::camera::rh::view::look_to_mat4(position, direction, up)
 }
 
-fn index_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+pub(super) fn index_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("OpenHP1 actor shadow indices"),
         size: (count * size_of::<u32>()) as u64,
@@ -473,7 +474,7 @@ fn index_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     })
 }
 
-fn face_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+pub(super) fn face_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("OpenHP1 actor shadow face layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
@@ -489,7 +490,7 @@ fn face_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-fn face(
+pub(super) fn face(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     texture: &wgpu::Texture,
@@ -525,7 +526,7 @@ fn face(
 }
 
 /// The pipelines for opaque and masked casters.
-fn pipelines(
+pub(super) fn pipelines(
     device: &wgpu::Device,
     face_layout: &wgpu::BindGroupLayout,
     texture_layout: &wgpu::BindGroupLayout,
