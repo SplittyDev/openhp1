@@ -639,6 +639,10 @@ the sky show no beams; only windows with glass do.
   sample reads the blurred window picture and the traced distances, which stop
   the beam at walls. Light between bright panes is reduced so that shafts stand
   out instead of filling the room with haze.
+- **Small openings.** A pane much brighter than its surroundings, averaged over
+  64 world units (`BEAM_OPENING`), is a small opening and makes a weaker beam.
+  Otherwise the little clear panes beside the entrance hall's stained glass
+  outshine it. The glass and its light on surfaces are unchanged.
 - **Strength.** Beams use the strength their window keeps. They lie over the
   picture, so they also fade with the room's authored light; otherwise they
   would hide a dark room behind haze.

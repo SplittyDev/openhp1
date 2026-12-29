@@ -27,6 +27,10 @@ const BEAM_SOFTNESS = 3.0;
 const BEAM_LIMIT = 1.0;
 // Rays mix a picture's colours towards grey; this deepens them again.
 const BEAM_SATURATION = 1.1;
+// Openings smaller than this, in world units, make weaker beams.
+const BEAM_OPENING = 64.0;
+// How deeply an opening of that size stands out from what surrounds it.
+const BEAM_OPENING_SHARE = 0.6;
 // How much deeper than the light it takes an object's shadow in a beam looks.
 const BEAM_SHADOW_DEPTH = 2.0;
 
@@ -112,6 +116,7 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
     }
     let step_length = (span.y - span.x) / f32(BEAM_SAMPLES);
     let offset = dither(half_pixel);
+    let opening = log2(max(scale.x, scale.y) * BEAM_OPENING * WINDOW_PICTURE_SIZE);
     let mean = brightness(textureSampleLevel(window_pictures, window_sampler, uv_start, i32(window.color.w), 8.0).rgb);
     var light = vec3(0.0);
     // The same light without objects in its way.
@@ -132,11 +137,20 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
         let picture = textureSampleLevel(window_pictures, window_sampler, uv, i32(window.color.w), level).rgb;
         // Bright panes make shafts; the dim light between them would be fog.
         let contrast = min(brightness(picture) / max(mean, 0.001), 2.5);
+        // Little glass near a bright pane means that the opening is small.
+        let near = brightness(textureSampleLevel(
+            window_pictures,
+            window_sampler,
+            uv,
+            i32(window.color.w),
+            max(opening, level),
+        ).rgb);
+        let size = min(near / max(brightness(picture) * BEAM_OPENING_SHARE, 0.0001), 1.0);
         let left = 1.0 - depth / input.reach;
         // Beams leave the glass itself clear and fade out towards where they
         // land.
         let fade = smoothstep(0.0, 60.0, depth) * smoothstep(0.0, 0.35, left) * (0.4 + 0.6 * left);
-        let lit = picture * (weight * window_open(i32(input.window), texel, depth) * fade * contrast);
+        let lit = picture * (weight * window_open(i32(input.window), texel, depth) * fade * contrast * size * size);
         clear += brightness(lit);
         if clear > 0.0 {
             light += lit * window_unshadowed(window, uv, depth);
