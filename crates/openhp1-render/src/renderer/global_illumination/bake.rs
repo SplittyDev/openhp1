@@ -37,6 +37,7 @@ pub(super) struct Patch {
     pub(super) texels: [u32; 2],
     /// The surface's average texture colour, as displayed.
     pub(super) color: Vec3,
+    pub(super) position: Vec3,
     pub(super) normal: Vec3,
     /// The probe whose light it also reflects.
     pub(super) probe: u32,
@@ -121,6 +122,7 @@ impl Bake {
                                                 .and_then(|texture| scene.textures.get(texture))
                                                 .map_or(Vec3::ZERO, average_color)
                                         }),
+                                        position,
                                         normal,
                                         probe: grid.nearest(position + normal * grid.spacing * 0.5),
                                     });
@@ -219,13 +221,13 @@ fn average_color(texture: &TextureImage) -> Vec3 {
 }
 
 /// The static world's solid triangles, in render space.
-struct WorldTriangles {
-    corners: Vec<[Vec3; 3]>,
+pub(in crate::renderer) struct WorldTriangles {
+    pub(in crate::renderer) corners: Vec<[Vec3; 3]>,
     vertices: Vec<[usize; 3]>,
 }
 
 impl WorldTriangles {
-    fn new(scene: &RenderScene) -> Self {
+    pub(in crate::renderer) fn new(scene: &RenderScene) -> Self {
         let mesh = &scene.mesh;
         let mut corners = Vec::new();
         let mut vertices = Vec::new();

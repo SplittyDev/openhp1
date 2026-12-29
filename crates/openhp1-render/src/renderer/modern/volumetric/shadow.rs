@@ -886,7 +886,10 @@ fn aperture_layer(image: &TextureImage, authored: Option<&TransmissionMask>) -> 
     layer
 }
 
-fn aperture_mask(image: &TextureImage, authored: Option<&TransmissionMask>) -> Vec<u8> {
+pub(in crate::renderer) fn aperture_mask(
+    image: &TextureImage,
+    authored: Option<&TransmissionMask>,
+) -> Vec<u8> {
     if let Some(mask) = authored.filter(|mask| {
         mask.width > 0
             && mask.height > 0

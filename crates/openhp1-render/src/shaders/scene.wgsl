@@ -378,7 +378,7 @@ fn fragment_modern_mirror(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     if input.attachment_flags.y != 0u {
         let light = apply_realtime_light_display(input, vec4(0.5, 0.5, 0.5, 1.0)).rgb
-            + indirect_light(input) * 0.5;
+            + added_light(input) * 0.5;
         return vec4(color.rgb * light * 2.0, color.a);
     }
     return color;
@@ -539,7 +539,7 @@ fn fragment_modern_attachment_light(input: VertexOutput) -> @location(0) vec4<f3
     clip_to_portal(input);
     // The modulating blend doubles this and scales the linear base colour.
     let light = apply_realtime_light_display(input, vec4(0.5, 0.5, 0.5, 1.0));
-    return vec4(light.rgb + indirect_light(input) * 0.5, light.a);
+    return vec4(light.rgb + added_light(input) * 0.5, light.a);
 }
 
 fn detail_source(input: VertexOutput, threshold: f32, uv_scale: f32) -> vec4<f32> {
@@ -642,7 +642,7 @@ fn apply_modern_vertex_light(input: VertexOutput, color: vec4<f32>) -> vec4<f32>
 
 fn apply_realtime_light(input: VertexOutput, color: vec4<f32>) -> vec4<f32> {
     let display_color = apply_realtime_light_display(input, color);
-    let reflected = srgb_to_linear(color.rgb) * indirect_light(input);
+    let reflected = srgb_to_linear(color.rgb) * added_light(input);
     return vec4(srgb_to_linear(display_color.rgb) + reflected, display_color.a);
 }
 
@@ -871,6 +871,11 @@ fn actor_light(input: VertexOutput) -> vec3<f32> {
     }
     // The original's unsigned compare turns a negative total into one.
     return select(min(color, vec3(1.0)), vec3(1.0), color < vec3(0.0));
+}
+
+// Light that Modern adds to the original's.
+fn added_light(input: VertexOutput) -> vec3<f32> {
+    return indirect_light(input) + window_light(input);
 }
 
 // Light the static world reflects onto this pixel, as linear light that

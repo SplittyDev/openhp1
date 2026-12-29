@@ -669,6 +669,33 @@ The bake is kept across scene and geometry reloads and settings changes,
 recognised by a fingerprint of the static world. Only another level or turning
 the setting on bakes again.
 
+### Window light
+
+`WindowLight` is a Modern enhancement without original counterpart. Windows glow
+and cast their picture into the room. It is independent of
+`VolumetricLighting`, which draws beams in the air.
+
+- **Windows.** Any static surface whose material is a `volumetric_source`, except
+  backdrops, is a window. Pieces the BSP cut from one window are joined again
+  where they continue the same texture. A scene without transmission masks has no
+  window light, which leaves HP2 to its authored `LightRay` cards.
+- **Colour.** The average of a window's light map sets its light, because the
+  level designers lit each window with the colour it should shine in. Clear glass
+  casts that colour. Painted glass casts its paint's colours in white light.
+- **Direction.** The original gives none. All windows cast straight ahead and 40
+  degrees down, an artistic choice that puts the entrance hall's crest on the
+  lower stairs.
+- **Bake.** Once per level the CPU traces 64 by 64 rays from each window through
+  the static world and stores where they stop. It also lists the windows that
+  reach each cell of a world grid, up to four, preferring those that fill most of
+  the cell. Movers and actors receive window light but do not block it yet.
+- **Shading.** The scene shader looks up its cell, projects the pixel back onto
+  those windows, and samples the picture blurred in proportion to distance. The
+  result is linear light added beside the bounced light, so it scales the surface
+  colour. The glass itself adds light by its mask.
+- **Bounce.** Probe patches add the same light, computed on the CPU from coarse
+  pictures. Changing `WindowLight` relights the probes without tracing again.
+
 ## Verified maps
 
 `Quid_RavenA.unr` was visually verified on macOS through eframe's Metal-backed

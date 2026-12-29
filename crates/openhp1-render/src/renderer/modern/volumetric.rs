@@ -20,6 +20,7 @@ mod shadow;
 use froxel::FroxelVolume;
 use point_shadow::{MAX_POINT_SHADOWS, PointShadowRenderer, fixture_energy_scales, point_fixtures};
 use shadow::DirectionalShadow;
+pub(in crate::renderer) use shadow::aperture_mask;
 
 const SHADER: &str = concat!(
     include_str!("../../shaders/modern/volumetric_noise.wgsl"),

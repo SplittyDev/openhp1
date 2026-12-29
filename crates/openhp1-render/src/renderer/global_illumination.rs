@@ -18,6 +18,10 @@ use openhp1_scene::{LightmapImage, RenderScene};
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
+pub(super) use bake::WorldTriangles;
+pub(super) use trace::Tracer;
+
+use super::window_light::WindowLight;
 use bake::{Bake, DISTANCE_SPACINGS, DISTANCE_TILE, NO_PATCH, NO_PROBE, Patch, RAYS};
 
 /// How strongly reflected light shows. The levels' authored light already
@@ -54,6 +58,8 @@ struct Probes {
     bake: Bake,
     /// Each patch's reflected light from light maps alone.
     direct: Vec<Vec3>,
+    /// Each patch's reflected or, for glass, given window light.
+    window: Vec<Vec3>,
     /// Each patch's colour as linear reflectance.
     reflectance: Vec<Vec3>,
     /// The patches each light map lights.
@@ -67,7 +73,11 @@ struct Probes {
 }
 
 impl Probes {
-    fn new(bake: Bake, lightmaps: &[LightmapImage]) -> Self {
+    fn new(
+        bake: Bake,
+        lightmaps: &[LightmapImage],
+        window: impl Fn(Vec3, Vec3) -> Vec3 + Sync,
+    ) -> Self {
         let mut lit_by = vec![Vec::new(); lightmaps.len()];
         for (index, patch) in bake.patches.iter().enumerate() {
             if let Some(lightmap) = patch.lightmap {
@@ -76,6 +86,7 @@ impl Probes {
         }
         let mut probes = Self {
             direct: vec![Vec3::ZERO; bake.patches.len()],
+            window: vec![Vec3::ZERO; bake.patches.len()],
             reflectance: bake.patches.iter().map(|p| to_linear(p.color)).collect(),
             lit_by,
             values: vec![[[0.0; 4]; 6]; bake.probes.len()],
@@ -84,11 +95,25 @@ impl Probes {
             ray_weights: ray_weights(),
             bake,
         };
+        probes.light_windows(window);
         probes.relight_all(lightmaps);
         for _ in 0..INITIAL_BOUNCES {
             probes.refresh(probes.values.len(), 1.0);
         }
         probes
+    }
+
+    /// Takes every patch's window light from `window`, which gives the light
+    /// on a surface at a position facing a normal.
+    fn light_windows(&mut self, window: impl Fn(Vec3, Vec3) -> Vec3 + Sync) {
+        self.window = self
+            .bake
+            .patches
+            .par_iter()
+            .zip(&self.reflectance)
+            .map(|(patch, reflectance)| window(patch.position, patch.normal) * reflectance)
+            .collect();
+        self.pending = self.values.len();
     }
 
     /// Takes every patch's light from the scene's light maps.
@@ -155,7 +180,7 @@ impl Probes {
                 continue;
             }
             let patch = hit as usize;
-            let mut light = self.direct[patch];
+            let mut light = self.direct[patch] + self.window[patch];
             let Patch { probe, normal, .. } = &self.bake.patches[patch];
             if let Some(received) = self.values.get(*probe as usize) {
                 light += self.reflectance[patch] * directional(received, *normal);
@@ -205,7 +230,7 @@ fn direct_light(patch: &Patch, lightmaps: &[LightmapImage]) -> Vec3 {
     })
 }
 
-fn to_linear(color: Vec3) -> Vec3 {
+pub(super) fn to_linear(color: Vec3) -> Vec3 {
     let convert = |value: f32| {
         if value <= 0.04045 {
             value / 12.92
@@ -217,7 +242,7 @@ fn to_linear(color: Vec3) -> Vec3 {
 }
 
 /// Identifies the static world a bake belongs to.
-fn world_fingerprint(scene: &RenderScene) -> u64 {
+pub(super) fn world_fingerprint(scene: &RenderScene) -> u64 {
     let mesh = &scene.mesh;
     let mut hasher = std::hash::DefaultHasher::new();
     mesh.triangle_nodes.len().hash(&mut hasher);
@@ -243,6 +268,8 @@ pub(super) struct GlobalIllumination {
     probes: Option<Probes>,
     /// The static world the probes belong to, or `None` when off.
     fingerprint: Option<u64>,
+    /// Whether the probes gather window light.
+    windows: bool,
     last_time: Option<f32>,
     pub(super) grid_buffer: wgpu::Buffer,
     pub(super) probe_buffer: wgpu::Buffer,
@@ -256,9 +283,14 @@ impl GlobalIllumination {
         queue: &wgpu::Queue,
         scene: &RenderScene,
         enabled: bool,
+        windows: &WindowLight,
     ) -> Self {
         let probes = enabled
-            .then(|| Probes::new(Bake::new(scene), &scene.lightmaps))
+            .then(|| {
+                Probes::new(Bake::new(scene), &scene.lightmaps, |point, normal| {
+                    windows.light_at(point, normal)
+                })
+            })
             .filter(|probes| !probes.values.is_empty());
         let bake = probes.as_ref().map(|probes| &probes.bake);
         let rows = bake
@@ -315,6 +347,7 @@ impl GlobalIllumination {
         Self {
             probes,
             fingerprint: enabled.then(|| world_fingerprint(scene)),
+            windows: windows.enabled(),
             last_time: None,
             grid_buffer,
             probe_buffer,
@@ -330,13 +363,18 @@ impl GlobalIllumination {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &RenderScene,
+        windows: &WindowLight,
     ) -> Self {
         if self.enabled() && self.fingerprint != Some(world_fingerprint(scene)) {
-            return Self::new(device, queue, scene, true);
+            return Self::new(device, queue, scene, true, windows);
         }
         if let Some(probes) = &mut self.probes {
+            if self.windows != windows.enabled() {
+                probes.light_windows(|point, normal| windows.light_at(point, normal));
+            }
             probes.relight_all(&scene.lightmaps);
         }
+        self.windows = windows.enabled();
         self
     }
 
@@ -512,7 +550,11 @@ mod tests {
 
     fn box_probes(grey: u8) -> Probes {
         let scene = lit_box(grey);
-        Probes::new(Bake::with_open(&scene, |_| true), &scene.lightmaps)
+        Probes::new(
+            Bake::with_open(&scene, |_| true),
+            &scene.lightmaps,
+            |_, _| Vec3::ZERO,
+        )
     }
 
     /// The average of the eight probes around the middle of the box, so

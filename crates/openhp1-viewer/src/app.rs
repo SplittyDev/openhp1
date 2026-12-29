@@ -405,6 +405,7 @@ impl ViewerApp {
                                 &mut self.renderer_settings.global_illumination,
                                 "Bounced light",
                             );
+                            ui.checkbox(&mut self.renderer_settings.window_light, "Window light");
                             ui.checkbox(
                                 &mut self.renderer_settings.actor_pixel_lighting,
                                 "Actor pixel lighting",

@@ -1,0 +1,938 @@
+//! Light that falls through the static world's windows, for the Modern
+//! renderer.
+//!
+//! Each window glows and casts its picture into the room along one direction,
+//! sharp beside the glass and softer farther away. Windows and walls do not
+//! move, so what stands in the way of each window is traced once per level,
+//! as is the short list of windows that reach each cell of a grid. A pixel
+//! then looks up its cell and projects itself back onto those few windows.
+
+use std::collections::HashMap;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Vec2, Vec3, Vec4};
+use openhp1_scene::{RenderScene, SurfaceMode, TextureImage, TransmissionMask, unreal_to_render};
+use rayon::prelude::*;
+use wgpu::util::DeviceExt;
+
+use super::global_illumination::{Tracer, WorldTriangles, to_linear, world_fingerprint};
+use super::modern::aperture_mask;
+
+/// The most windows a level lights, limited by the cells' eight-bit entries.
+/// Matches the array in `window_light.wgsl`.
+const MAX_WINDOWS: usize = 255;
+/// How far light falls below the horizon, so that it lands in the room.
+const DOWNWARD_DEGREES: f32 = 40.0;
+/// The distance at which a window's light has faded out.
+const RANGE: f32 = 2400.0;
+/// Light on a surface facing a clear window of full brightness.
+const CAST: f32 = 10.0;
+/// Texels along each side of a window's picture.
+const PICTURE_SIZE: usize = 256;
+/// Texels along each side of a window's map of what stands in the way.
+const DEPTH_SIZE: usize = 64;
+/// How far behind the first surface still counts as lit. Matches
+/// `WINDOW_DEPTH_BIAS` in `window_light.wgsl`.
+const DEPTH_BIAS: f32 = 10.0;
+/// The brightness of the glass itself. Matches `WINDOW_GLOW` in `window_light.wgsl`.
+const GLOW: f32 = 5.0;
+const MIN_CELL: f32 = 96.0;
+const MAX_CELLS: usize = 1 << 20;
+const WINDOWS_PER_CELL: usize = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GpuWindow {
+    /// The window's texture coordinates at a point, projected back along the
+    /// light, are `u · (point, 1)` and `v · (point, 1)`.
+    u: [f32; 4],
+    v: [f32; 4],
+    /// The distance from the glass along the light is `depth · (point, 1)`.
+    depth: [f32; 4],
+    /// The least and greatest texture coordinates of the window.
+    bounds: [f32; 4],
+    /// The linear light of the glass; `w` is the picture's layer.
+    color: [f32; 4],
+    /// The way the light travels.
+    direction: [f32; 4],
+    /// The linear light cast into the room.
+    cast: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuWindows {
+    /// The grid's corner; `w` is the size of a cell.
+    origin: [f32; 4],
+    /// Cells along each axis; `w` is zero without windows.
+    size: [f32; 4],
+    windows: [GpuWindow; MAX_WINDOWS],
+}
+
+/// One window: neighbouring surfaces that continue the same texture.
+#[derive(Clone, Debug)]
+struct Window {
+    texture: usize,
+    normal: Vec3,
+    direction: Vec3,
+    u: Vec4,
+    v: Vec4,
+    depth: Vec4,
+    minimum: Vec2,
+    maximum: Vec2,
+    /// The light of the glass itself.
+    color: Vec3,
+    /// The light cast into the room.
+    cast: Vec3,
+    area: f32,
+}
+
+impl Window {
+    fn coordinates(&self, point: Vec3) -> (Vec2, f32) {
+        let point = point.extend(1.0);
+        (
+            Vec2::new(self.u.dot(point), self.v.dot(point)),
+            self.depth.dot(point),
+        )
+    }
+
+    /// The point of the glass at `position`, from zero to one across its
+    /// bounds.
+    fn glass_point(&self, position: Vec2) -> Vec3 {
+        let uv = self.minimum + (self.maximum - self.minimum) * position;
+        // The two texture gradients in the plane, and the plane itself, meet
+        // at one point.
+        let rows =
+            glam::Mat3::from_cols(self.u.truncate(), self.v.truncate(), self.depth.truncate())
+                .transpose();
+        rows.inverse() * Vec3::new(uv.x - self.u.w, uv.y - self.v.w, -self.depth.w)
+    }
+}
+
+/// A window texture's light: colour multiplied by transmission, linear, with
+/// the transmission in `w`, and its halved copies.
+struct Picture {
+    /// How colourful the glass is, from zero to one.
+    saturation: f32,
+    levels: Vec<Vec<Vec4>>,
+}
+
+/// The CPU side, also read by the light probes.
+struct Windows {
+    windows: Vec<Window>,
+    /// Each window's layer of `pictures`.
+    layers: Vec<usize>,
+    pictures: Vec<Picture>,
+    /// [`DEPTH_SIZE`] squared distances per window.
+    depths: Vec<f32>,
+    origin: Vec3,
+    cell: f32,
+    size: [usize; 3],
+    /// Up to four windows per cell, counted from one.
+    cells: Vec<[u8; WINDOWS_PER_CELL]>,
+}
+
+impl Windows {
+    fn new(scene: &RenderScene) -> Option<Self> {
+        let mut windows = find_windows(scene);
+        if windows.is_empty() {
+            return None;
+        }
+        let mut pictures = Vec::new();
+        let mut by_texture = HashMap::new();
+        let layers: Vec<usize> = windows
+            .iter()
+            .map(|window| {
+                *by_texture.entry(window.texture).or_insert_with(|| {
+                    pictures.push(Picture::new(
+                        &scene.textures[window.texture],
+                        scene.transmission_masks.get(&window.texture),
+                    ));
+                    pictures.len() - 1
+                })
+            })
+            .collect();
+        // Clear glass casts the authored light's colour. Painted glass casts
+        // its own, which that light already matches.
+        for (window, &layer) in windows.iter_mut().zip(&layers) {
+            let picture: &Picture = &pictures[layer];
+            let painted = ((picture.saturation - 0.45) / 0.3).clamp(0.0, 1.0);
+            window.cast = window
+                .color
+                .lerp(Vec3::splat(window.color.max_element()), painted)
+                * picture.strength();
+        }
+        let world = WorldTriangles::new(scene);
+        let (minimum, maximum) = world.corners.iter().flatten().fold(
+            (Vec3::INFINITY, Vec3::NEG_INFINITY),
+            |(minimum, maximum), corner| (minimum.min(*corner), maximum.max(*corner)),
+        );
+        let tracer = Tracer::new(world.corners);
+        let depths = (0..windows.len() * DEPTH_SIZE * DEPTH_SIZE)
+            .into_par_iter()
+            .map(|index| {
+                let window = &windows[index / (DEPTH_SIZE * DEPTH_SIZE)];
+                let texel = index % (DEPTH_SIZE * DEPTH_SIZE);
+                let position = Vec2::new(
+                    (texel % DEPTH_SIZE) as f32 + 0.5,
+                    (texel / DEPTH_SIZE) as f32 + 0.5,
+                ) / DEPTH_SIZE as f32;
+                let origin = window.glass_point(position) + window.direction;
+                tracer
+                    .trace(origin, window.direction, RANGE)
+                    .map_or(RANGE, |hit| hit.distance + 1.0)
+            })
+            .collect::<Vec<_>>();
+        let mut cell = MIN_CELL;
+        let size = loop {
+            let size = ((maximum - minimum) / cell + 1.0).ceil().as_uvec3();
+            let size = size.to_array().map(|size| size.max(1) as usize);
+            if size.iter().product::<usize>() <= MAX_CELLS {
+                break size;
+            }
+            cell *= 1.1;
+        };
+        let mut result = Self {
+            windows,
+            layers,
+            pictures,
+            depths,
+            origin: minimum - 0.5 * cell,
+            cell,
+            size,
+            cells: Vec::new(),
+        };
+        result.cells = result.reached_cells();
+        Some(result)
+    }
+
+    fn cell_at(&self, point: Vec3) -> Option<usize> {
+        let cell = ((point - self.origin) / self.cell).floor();
+        let [x, y, z] = cell.to_array();
+        let [width, height, depth] = self.size;
+        (cell.min_element() >= 0.0
+            && (x as usize) < width
+            && (y as usize) < height
+            && (z as usize) < depth)
+            .then(|| (z as usize * height + y as usize) * width + x as usize)
+    }
+
+    /// Follows each window's light through the grid. Where more windows meet
+    /// than a cell holds, those that fill most of it stay.
+    fn reached_cells(&self) -> Vec<[u8; WINDOWS_PER_CELL]> {
+        const SAMPLES: usize = 28;
+        let reached = self
+            .windows
+            .par_iter()
+            .enumerate()
+            .map(|(index, window)| {
+                let mut reached = HashMap::<usize, f32>::new();
+                let depths = &self.depths[index * DEPTH_SIZE * DEPTH_SIZE..];
+                for sample in 0..SAMPLES * SAMPLES {
+                    // A little past the edges, where the soft border falls.
+                    let position =
+                        (Vec2::new((sample % SAMPLES) as f32, (sample / SAMPLES) as f32)
+                            / (SAMPLES - 1) as f32)
+                            * 1.2
+                            - 0.1;
+                    let texel = (position * DEPTH_SIZE as f32)
+                        .clamp(Vec2::ZERO, Vec2::splat(DEPTH_SIZE as f32 - 1.0));
+                    let depth =
+                        depths[texel.y as usize * DEPTH_SIZE + texel.x as usize] + DEPTH_BIAS;
+                    let glass = window.glass_point(position);
+                    let step = self.cell * 0.25;
+                    for distance in 0..=(depth / step).ceil() as usize {
+                        let distance = (distance as f32 * step).min(depth);
+                        let point = glass + window.direction * distance;
+                        // The glass itself matters most to its own cell.
+                        let weight = if distance < step { 100.0 } else { 1.0 };
+                        for offset in [
+                            Vec3::ZERO,
+                            Vec3::X,
+                            Vec3::NEG_X,
+                            Vec3::Y,
+                            Vec3::NEG_Y,
+                            Vec3::Z,
+                            Vec3::NEG_Z,
+                        ] {
+                            if let Some(cell) = self.cell_at(point + offset * 10.0) {
+                                *reached.entry(cell).or_default() += weight;
+                            }
+                        }
+                    }
+                }
+                reached
+            })
+            .collect::<Vec<_>>();
+        let mut ranked = HashMap::<usize, Vec<(f32, usize)>>::new();
+        for (index, reached) in reached.into_iter().enumerate() {
+            for (cell, weight) in reached {
+                ranked.entry(cell).or_default().push((weight, index));
+            }
+        }
+        let mut cells = vec![[0; WINDOWS_PER_CELL]; self.size.iter().product()];
+        for (cell, mut windows) in ranked {
+            windows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            for (slot, (_, index)) in cells[cell].iter_mut().zip(windows) {
+                *slot = index as u8 + 1;
+            }
+        }
+        cells
+    }
+
+    /// The windows' light on a surface at `point` facing `normal`, coarsely.
+    /// Matches `window_light` in `window_light.wgsl`.
+    fn light_at(&self, point: Vec3, normal: Vec3) -> Vec3 {
+        let Some(cell) = self.cell_at(point) else {
+            return Vec3::ZERO;
+        };
+        let mut light = Vec3::ZERO;
+        for index in self.cells[cell].iter().take_while(|&&index| index != 0) {
+            let index = usize::from(index - 1);
+            let window = &self.windows[index];
+            let (uv, depth) = window.coordinates(point);
+            let position = (uv - window.minimum) / (window.maximum - window.minimum);
+            if position.min_element() < 0.0 || position.max_element() > 1.0 {
+                continue;
+            }
+            let picture = &self.pictures[self.layers[index]];
+            if depth.abs() < 1.5 && normal.dot(window.normal) > 0.95 {
+                // The probes see the glass by the light it gives.
+                light += window.color * picture.average().truncate() * GLOW;
+                continue;
+            }
+            let facing = -normal.dot(window.direction);
+            let texel = (position * DEPTH_SIZE as f32).min(Vec2::splat(DEPTH_SIZE as f32 - 1.0));
+            let blocked = self.depths[index * DEPTH_SIZE * DEPTH_SIZE
+                + texel.y as usize * DEPTH_SIZE
+                + texel.x as usize];
+            if facing <= 0.0 || depth <= 1.0 || depth > blocked + DEPTH_BIAS {
+                continue;
+            }
+            light += window.cast * picture.coarse(uv).truncate() * facing * falloff(depth);
+        }
+        light
+    }
+}
+
+/// How much light is left `distance` from the glass. Matches `window_light.wgsl`.
+fn falloff(distance: f32) -> f32 {
+    1.0 - (distance / RANGE).min(1.0).powi(4)
+}
+
+/// The way light falls from a window facing `normal`.
+fn light_direction(normal: Vec3) -> Vec3 {
+    let level = Vec3::new(normal.x, 0.0, normal.z);
+    if level.length() < 0.3 {
+        return normal;
+    }
+    let (down, along) = DOWNWARD_DEGREES.to_radians().sin_cos();
+    level.normalize() * along + Vec3::NEG_Y * down
+}
+
+fn find_windows(scene: &RenderScene) -> Vec<Window> {
+    let mesh = &scene.mesh;
+    // Only a game whose windows have authored masks casts window light.
+    if scene.transmission_masks.is_empty() {
+        return Vec::new();
+    }
+    let mut surfaces = HashMap::<usize, Vec<[usize; 3]>>::new();
+    for (indices, &surface) in mesh
+        .indices
+        .chunks_exact(3)
+        .zip(&mesh.triangle_surfaces)
+        .take(mesh.triangle_nodes.len())
+    {
+        if scene
+            .surface_materials
+            .get(surface)
+            .is_some_and(|material| {
+                material.volumetric_source && material.mode != SurfaceMode::Backdrop
+            })
+        {
+            surfaces
+                .entry(surface)
+                .or_default()
+                .push([0, 1, 2].map(|corner| indices[corner] as usize));
+        }
+    }
+    let mut surfaces = surfaces.into_iter().collect::<Vec<_>>();
+    surfaces.sort_by_key(|(surface, _)| *surface);
+    let mut windows = Vec::<Window>::new();
+    for (surface, triangles) in surfaces {
+        let Some(window) = surface_window(scene, surface, &triangles) else {
+            continue;
+        };
+        // The BSP splits windows; the pieces continue one picture.
+        let neighbour = windows.iter_mut().find(|other| {
+            other.texture == window.texture
+                && other.normal.dot(window.normal) > 0.999
+                && (other.u - window.u).truncate().length() < 1.0e-4
+                && (other.v - window.v).truncate().length() < 1.0e-4
+                && (other.u.w - window.u.w).abs() < 0.02
+                && (other.v.w - window.v.w).abs() < 0.02
+                && (other.depth - window.depth).w.abs() < 1.0
+                && other.minimum.cmple(window.maximum + 0.02).all()
+                && window.minimum.cmple(other.maximum + 0.02).all()
+        });
+        match neighbour {
+            Some(other) => {
+                let area = other.area + window.area;
+                other.color = (other.color * other.area + window.color * window.area) / area;
+                other.area = area;
+                other.minimum = other.minimum.min(window.minimum);
+                other.maximum = other.maximum.max(window.maximum);
+            }
+            None => windows.push(window),
+        }
+    }
+    for window in &mut windows {
+        window.color = window_color(window.color);
+    }
+    windows.sort_by(|a, b| b.area.total_cmp(&a.area));
+    windows.truncate(MAX_WINDOWS);
+    windows
+}
+
+/// The window one surface forms. Its colour is still the light map's.
+fn surface_window(scene: &RenderScene, surface: usize, triangles: &[[usize; 3]]) -> Option<Window> {
+    let mesh = &scene.mesh;
+    let texture = scene.surface_materials[surface].texture?;
+    let image = scene.textures.get(texture)?;
+    let texels = Vec2::new(image.logical_width as f32, image.logical_height as f32);
+    let corners = |triangle: &[usize; 3]| {
+        triangle.map(|vertex| {
+            (
+                unreal_to_render(mesh.positions[vertex]),
+                mesh.texture_coordinates[vertex] / texels,
+            )
+        })
+    };
+    let area = |triangle: &[usize; 3]| {
+        let [a, b, c] = corners(triangle).map(|(position, _)| position);
+        (b - a).cross(c - a).length() * 0.5
+    };
+    let largest = triangles
+        .iter()
+        .max_by(|a, b| area(a).total_cmp(&area(b)))?;
+    let normal = unreal_to_render(*mesh.normals.get(largest[0])?).normalize_or_zero();
+    let [(a, a_uv), (b, b_uv), (c, c_uv)] = corners(largest);
+    let across = (b - a).cross(c - a);
+    if normal == Vec3::ZERO || across.length() < 1.0 {
+        return None;
+    }
+    let direction = light_direction(normal);
+    let slope = normal.dot(direction);
+    // The texture gradients in the plane, tilted to stay constant along the
+    // light.
+    let row = |first: f32, second: f32, start: f32| {
+        let gradient = (first * (c - a).cross(across) + second * across.cross(b - a))
+            / across.length_squared();
+        let row = gradient - normal * (gradient.dot(direction) / slope);
+        row.extend(start - row.dot(a))
+    };
+    let u = row(b_uv.x - a_uv.x, c_uv.x - a_uv.x, a_uv.x);
+    let v = row(b_uv.y - a_uv.y, c_uv.y - a_uv.y, a_uv.y);
+    let depth = normal / slope;
+    let coordinates = || triangles.iter().flat_map(corners).map(|(_, uv)| uv);
+    let minimum = coordinates().fold(Vec2::INFINITY, Vec2::min);
+    let maximum = coordinates().fold(Vec2::NEG_INFINITY, Vec2::max);
+    if (maximum - minimum).min_element() < 0.01 {
+        return None;
+    }
+    let lightmap = mesh.vertex_lightmaps[largest[0]].and_then(|index| scene.lightmaps.get(index));
+    let color = lightmap.map_or(Vec3::ZERO, |image| {
+        let total = image.rgba.chunks_exact(4).fold(Vec3::ZERO, |total, texel| {
+            total + Vec3::new(texel[0].into(), texel[1].into(), texel[2].into())
+        });
+        total / (255.0 * (image.rgba.len() / 4).max(1) as f32)
+    });
+    Some(Window {
+        texture,
+        normal,
+        direction,
+        u,
+        v,
+        depth: depth.extend(-depth.dot(a)),
+        minimum,
+        maximum,
+        color,
+        cast: Vec3::ZERO,
+        area: triangles.iter().map(area).sum(),
+    })
+}
+
+/// The light a window gives, from the average of its light map. The level
+/// designers lit each window with the colour it should shine in, such as blue
+/// moonlight.
+fn window_color(lightmap: Vec3) -> Vec3 {
+    let brightest = lightmap.max_element();
+    if brightest <= 0.0 {
+        return Vec3::ZERO;
+    }
+    to_linear(lightmap / brightest) * (brightest * 2.0).clamp(0.5, 1.0)
+}
+
+impl Picture {
+    fn new(image: &TextureImage, mask: Option<&TransmissionMask>) -> Self {
+        let transmission = Transmission::new(image, mask);
+        let mut texels = (0..PICTURE_SIZE * PICTURE_SIZE)
+            .map(|index| {
+                let position = Vec2::new(
+                    (index % PICTURE_SIZE) as f32 + 0.5,
+                    (index / PICTURE_SIZE) as f32 + 0.5,
+                ) / PICTURE_SIZE as f32;
+                let x = (position.x * image.width as f32) as usize;
+                let y = (position.y * image.height as f32) as usize;
+                let start = (y * image.width as usize + x) * 4;
+                let color = image
+                    .rgba
+                    .get(start..start + 3)
+                    .map_or(Vec3::ZERO, |texel| {
+                        Vec3::new(texel[0].into(), texel[1].into(), texel[2].into()) / 255.0
+                    });
+                let through = transmission.at(position);
+                // Deep blue and red paint is dark; even it out against yellow
+                // and white, which would drown it.
+                let color = to_linear(color);
+                let depth = color.max_element().max(0.01).sqrt();
+                (color / depth * through).extend(through)
+            })
+            .collect::<Vec<_>>();
+        // Painted glass is dark. Light through it is as bright as through
+        // any other window and keeps the colours' proportions.
+        let colorful = texels
+            .iter()
+            .map(|texel| texel.truncate().max_element() - texel.truncate().min_element());
+        let bright = texels.iter().map(|texel| texel.truncate().max_element());
+        let saturation = colorful.sum::<f32>() / bright.sum::<f32>().max(1.0e-3);
+        let total = texels.iter().sum::<Vec4>();
+        let average = total.truncate() / total.w.max(1.0e-3);
+        let scale = 0.6 / average.max_element().max(0.02);
+        for texel in &mut texels {
+            // Colours mix towards grey as the picture blurs, so they start
+            // out deeper than the paint.
+            let color = texel.truncate();
+            let grey = Vec3::splat(color.element_sum() / 3.0);
+            *texel = ((grey + (color - grey) * (1.0 + 0.5 * saturation)) * scale)
+                .clamp(Vec3::ZERO, Vec3::ONE)
+                .extend(texel.w);
+        }
+        let mut levels = vec![texels];
+        let mut size = PICTURE_SIZE;
+        while size > 1 {
+            let finer = &levels[levels.len() - 1];
+            let half = size / 2;
+            let coarser = (0..half * half)
+                .map(|index| {
+                    let start = index / half * 2 * size + index % half * 2;
+                    (finer[start]
+                        + finer[start + 1]
+                        + finer[start + size]
+                        + finer[start + size + 1])
+                        * 0.25
+                })
+                .collect();
+            levels.push(coarser);
+            size = half;
+        }
+        Self { saturation, levels }
+    }
+
+    fn average(&self) -> Vec4 {
+        self.levels[self.levels.len() - 1][0]
+    }
+
+    /// The strength of the light this picture casts. Leading would leave
+    /// little of it, so windows make up for part of what they block.
+    fn strength(&self) -> f32 {
+        CAST / self.average().w.max(0.3).sqrt()
+    }
+
+    /// The light around `uv`, from a copy eight texels across.
+    fn coarse(&self, uv: Vec2) -> Vec4 {
+        const LEVEL: usize = PICTURE_SIZE.ilog2() as usize - 3;
+        let texel = (uv - uv.floor()) * 8.0;
+        self.levels[LEVEL][(texel.y as usize).min(7) * 8 + (texel.x as usize).min(7)]
+    }
+
+    /// Every level as sRGB colour with linear transmission.
+    fn encoded(&self) -> impl Iterator<Item = u8> + '_ {
+        self.levels.iter().flatten().flat_map(|texel| {
+            let color = texel.truncate().to_array().map(to_display);
+            let byte = |value: f32| (value * 255.0).round() as u8;
+            [
+                byte(color[0]),
+                byte(color[1]),
+                byte(color[2]),
+                byte(texel.w),
+            ]
+        })
+    }
+}
+
+/// How much light each point of a window texture lets through.
+struct Transmission {
+    size: [usize; 2],
+    values: Vec<u8>,
+}
+
+impl Transmission {
+    fn new(image: &TextureImage, mask: Option<&TransmissionMask>) -> Self {
+        match mask.filter(|mask| {
+            !mask.values.is_empty() && mask.values.len() == (mask.width * mask.height) as usize
+        }) {
+            Some(mask) => Self {
+                size: [mask.width as usize, mask.height as usize],
+                values: mask.values.clone(),
+            },
+            None => {
+                let values = aperture_mask(image, None);
+                let size = values.len().isqrt();
+                Self {
+                    size: [size, size],
+                    values,
+                }
+            }
+        }
+    }
+
+    fn at(&self, position: Vec2) -> f32 {
+        let [width, height] = self.size;
+        let x = ((position.x * width as f32) as usize).min(width - 1);
+        let y = ((position.y * height as f32) as usize).min(height - 1);
+        f32::from(self.values[y * width + x]) / 255.0
+    }
+}
+
+fn to_display(value: f32) -> f32 {
+    if value <= 0.003_130_8 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+pub(super) struct WindowLight {
+    /// `None` when off or in a level without windows; the bindings then hold
+    /// placeholders.
+    windows: Option<Windows>,
+    /// The static world the windows belong to, or `None` when off.
+    fingerprint: Option<u64>,
+    pub(super) buffer: wgpu::Buffer,
+    pub(super) cell_view: wgpu::TextureView,
+    pub(super) picture_view: wgpu::TextureView,
+    pub(super) depth_view: wgpu::TextureView,
+    pub(super) sampler: wgpu::Sampler,
+}
+
+impl WindowLight {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+        enabled: bool,
+    ) -> Self {
+        let windows = enabled.then(|| Windows::new(scene)).flatten();
+        let mut gpu = Box::new(GpuWindows::zeroed());
+        let mut size = [1; 3];
+        let mut cells = vec![[0; WINDOWS_PER_CELL]];
+        let mut pictures = vec![0; mip_bytes()];
+        let mut depths = vec![0.0; DEPTH_SIZE * DEPTH_SIZE];
+        if let Some(windows) = &windows {
+            size = windows.size.map(|size| size as u32);
+            gpu.origin = windows.origin.extend(windows.cell).to_array();
+            gpu.size = [size[0] as f32, size[1] as f32, size[2] as f32, 1.0];
+            for ((gpu, window), layer) in gpu
+                .windows
+                .iter_mut()
+                .zip(&windows.windows)
+                .zip(&windows.layers)
+            {
+                *gpu = GpuWindow {
+                    u: window.u.to_array(),
+                    v: window.v.to_array(),
+                    depth: window.depth.to_array(),
+                    bounds: [
+                        window.minimum.x,
+                        window.minimum.y,
+                        window.maximum.x,
+                        window.maximum.y,
+                    ],
+                    color: window.color.extend(*layer as f32).to_array(),
+                    direction: window.direction.extend(0.0).to_array(),
+                    cast: window.cast.extend(0.0).to_array(),
+                };
+            }
+            cells.clone_from(&windows.cells);
+            pictures = windows.pictures.iter().flat_map(Picture::encoded).collect();
+            depths.clone_from(&windows.depths);
+        }
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("OpenHP1 windows"),
+            contents: bytemuck::bytes_of(&*gpu),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let texture = |label, size: [u32; 3], levels, dimension, format, data: &[u8]| {
+            device.create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: size[2],
+                    },
+                    mip_level_count: levels,
+                    sample_count: 1,
+                    dimension,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                data,
+            )
+        };
+        let array = wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        };
+        let cell_view = texture(
+            "OpenHP1 window cells",
+            size,
+            1,
+            wgpu::TextureDimension::D3,
+            wgpu::TextureFormat::Rgba8Uint,
+            bytemuck::cast_slice(&cells),
+        )
+        .create_view(&Default::default());
+        let picture_size = PICTURE_SIZE as u32;
+        let picture_view = texture(
+            "OpenHP1 window pictures",
+            [
+                picture_size,
+                picture_size,
+                (pictures.len() / mip_bytes()) as u32,
+            ],
+            picture_size.ilog2() + 1,
+            wgpu::TextureDimension::D2,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            &pictures,
+        )
+        .create_view(&array);
+        let depth_size = DEPTH_SIZE as u32;
+        let depth_view = texture(
+            "OpenHP1 window depths",
+            [
+                depth_size,
+                depth_size,
+                (depths.len() / (DEPTH_SIZE * DEPTH_SIZE)) as u32,
+            ],
+            1,
+            wgpu::TextureDimension::D2,
+            wgpu::TextureFormat::R32Float,
+            bytemuck::cast_slice(&depths),
+        )
+        .create_view(&array);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("OpenHP1 window picture sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            windows,
+            fingerprint: enabled.then(|| world_fingerprint(scene)),
+            buffer,
+            cell_view,
+            picture_view,
+            depth_view,
+            sampler,
+        }
+    }
+
+    /// Follows a rebuild of the renderer, tracing again only for another
+    /// static world.
+    pub(super) fn rebuilt(
+        self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+    ) -> Self {
+        if self.enabled() && self.fingerprint != Some(world_fingerprint(scene)) {
+            return Self::new(device, queue, scene, true);
+        }
+        self
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.fingerprint.is_some()
+    }
+
+    /// The windows' linear light on a surface at `point` facing `normal`.
+    pub(super) fn light_at(&self, point: Vec3, normal: Vec3) -> Vec3 {
+        self.windows
+            .as_ref()
+            .map_or(Vec3::ZERO, |windows| windows.light_at(point, normal))
+    }
+
+    pub(super) fn memory_bytes(&self) -> usize {
+        self.windows.as_ref().map_or(0, |windows| {
+            size_of::<GpuWindows>()
+                + size_of_val(windows.cells.as_slice())
+                + size_of_val(windows.depths.as_slice())
+                + windows.pictures.len() * mip_bytes()
+        })
+    }
+}
+
+/// The size of one encoded picture with all its levels.
+fn mip_bytes() -> usize {
+    (0..=PICTURE_SIZE.ilog2())
+        .map(|level| (PICTURE_SIZE >> level).pow(2) * 4)
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use openhp1_scene::{LightmapImage, SurfaceMaterial, TriangleMesh, render_to_unreal};
+
+    use super::*;
+
+    const HEIGHT: f32 = 400.0;
+
+    /// Adds a square from `corner` along `across` and `along`.
+    fn add_square(
+        mesh: &mut TriangleMesh,
+        surface: usize,
+        corner: Vec3,
+        across: Vec3,
+        along: Vec3,
+        normal: Vec3,
+        texture_start: f32,
+    ) {
+        let first = mesh.positions.len() as u32;
+        for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            mesh.positions
+                .push(render_to_unreal(corner + across * u + along * v));
+            mesh.normals.push(render_to_unreal(normal));
+            mesh.texture_coordinates
+                .push(Vec2::new(texture_start + u, v * 2.0));
+            mesh.lightmap_coordinates.push(Vec2::ONE);
+            mesh.vertex_lightmaps.push(Some(0));
+            mesh.vertex_surfaces.push(surface);
+        }
+        mesh.indices
+            .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+        mesh.triangle_surfaces.extend([surface; 2]);
+        mesh.triangle_nodes.extend([0; 2]);
+    }
+
+    /// A floor below a window facing +X. The window's half towards -Z is red
+    /// and the other blue, and the BSP cut it between them.
+    fn room(blocked: bool) -> RenderScene {
+        let mut mesh = TriangleMesh::default();
+        let (across, along) = (Vec3::Z * 100.0, Vec3::Y * 200.0);
+        for half in 0..2 {
+            let corner = Vec3::new(0.0, HEIGHT, 100.0 * (half as f32 - 1.0));
+            add_square(&mut mesh, half, corner, across, along, Vec3::X, half as f32);
+        }
+        let mut floor = |height: f32| {
+            let corner = Vec3::new(1.0, height, -900.0);
+            let (across, along) = (Vec3::X * 1800.0, Vec3::Z * 1800.0);
+            add_square(&mut mesh, 2, corner, across, along, Vec3::Y, 0.0);
+        };
+        floor(0.0);
+        if blocked {
+            floor(HEIGHT * 0.5);
+        }
+        let window = SurfaceMaterial {
+            texture: Some(0),
+            volumetric_source: true,
+            ..Default::default()
+        };
+        RenderScene {
+            lightmaps: vec![LightmapImage {
+                width: 1,
+                height: 1,
+                rgba: vec![128, 128, 128, 255],
+            }],
+            textures: vec![TextureImage {
+                width: 2,
+                height: 2,
+                logical_width: 2,
+                logical_height: 2,
+                rgba: [[200, 0, 0, 255], [0, 0, 200, 255]].repeat(2).concat(),
+                mips: Vec::new(),
+            }],
+            surface_materials: vec![window, window, SurfaceMaterial::default()],
+            transmission_masks: HashMap::from([(
+                0,
+                TransmissionMask {
+                    width: 1,
+                    height: 1,
+                    values: vec![255],
+                },
+            )]),
+            mesh,
+            realtime_lightmaps: Vec::new(),
+            dynamic_lights: Vec::new(),
+            light_animation: Default::default(),
+            coronas: Vec::new(),
+            corona_visibility: Default::default(),
+            actor_submissions: Vec::new(),
+            warp_portals: Vec::new(),
+            sky_zone: None,
+            vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
+        }
+    }
+
+    /// Where the light from the window's middle meets the floor, at `z`.
+    fn landing(z: f32) -> Vec3 {
+        let distance = (HEIGHT + 100.0) / DOWNWARD_DEGREES.to_radians().tan();
+        Vec3::new(distance, 0.0, z)
+    }
+
+    #[test]
+    fn a_window_casts_its_picture_onto_the_floor() {
+        let windows = Windows::new(&room(false)).unwrap();
+        assert_eq!(windows.windows.len(), 1);
+        let window = &windows.windows[0];
+        let (uv, _) = window.coordinates(landing(0.0));
+        assert!(uv.distance(Vec2::new(0.5, 0.5)) < 0.01, "{uv}");
+        assert!(
+            window
+                .glass_point(Vec2::splat(0.5))
+                .distance(Vec3::new(0.0, 500.0, 0.0))
+                < 0.1
+        );
+
+        let red = windows.light_at(landing(-60.0), Vec3::Y);
+        let blue = windows.light_at(landing(60.0), Vec3::Y);
+        assert!(red.x > 0.5 && red.z < 0.01, "{red}");
+        assert!(blue.z > 0.5 && blue.x < 0.01, "{blue}");
+        // Beside the light, and on a surface facing away.
+        assert_eq!(windows.light_at(landing(300.0), Vec3::Y), Vec3::ZERO);
+        assert_eq!(windows.light_at(landing(-60.0), Vec3::X), Vec3::ZERO);
+        // The glass itself.
+        assert!(windows.light_at(Vec3::new(0.0, 500.0, 50.0), Vec3::X).z > 0.5);
+    }
+
+    #[test]
+    fn the_world_stops_window_light() {
+        let windows = Windows::new(&room(true)).unwrap();
+        assert_eq!(windows.light_at(landing(-60.0), Vec3::Y), Vec3::ZERO);
+    }
+
+    #[test]
+    fn games_without_window_masks_cast_no_window_light() {
+        let mut scene = room(false);
+        scene.transmission_masks.clear();
+        assert!(Windows::new(&scene).is_none());
+    }
+}

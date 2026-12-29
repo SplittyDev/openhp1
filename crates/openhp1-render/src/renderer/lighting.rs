@@ -9,6 +9,7 @@ use super::{
     atlas::{AtlasRectangle, build_lightmap_atlas},
     global_illumination::GlobalIllumination,
     pipeline::texture,
+    window_light::WindowLight,
 };
 
 #[repr(C)]
@@ -134,6 +135,37 @@ impl ModernLighting {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
+                    binding: 15,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                texture_layout_entry(
+                    16,
+                    wgpu::TextureSampleType::Uint,
+                    wgpu::TextureViewDimension::D3,
+                ),
+                texture_layout_entry(
+                    17,
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D2Array,
+                ),
+                texture_layout_entry(
+                    18,
+                    wgpu::TextureSampleType::Float { filterable: false },
+                    wgpu::TextureViewDimension::D2Array,
+                ),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 19,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
                     binding: 14,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
@@ -196,6 +228,7 @@ impl ModernLighting {
         scene: &RenderScene,
         shadows: &ActorShadows,
         indirect: &GlobalIllumination,
+        windows: &WindowLight,
     ) -> Self {
         let visibility_images = visibility_images(scene);
         let atlas =
@@ -296,6 +329,26 @@ impl ModernLighting {
                     resource: wgpu::BindingResource::TextureView(&indirect.cell_view),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: windows.buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: wgpu::BindingResource::TextureView(&windows.cell_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::TextureView(&windows.picture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: wgpu::BindingResource::TextureView(&windows.depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 19,
+                    resource: wgpu::BindingResource::Sampler(&windows.sampler),
+                },
+                wgpu::BindGroupEntry {
                     binding: 14,
                     resource: wgpu::BindingResource::TextureView(&indirect.distance_view),
                 },
@@ -326,7 +379,8 @@ impl ModernLighting {
                 + LIGHT_RANDOMS * size_of::<f32>()
                 + size_of_val(actors.as_slice())
                 + size_of_val(actor_lights.as_slice())
-                + indirect.memory_bytes(),
+                + indirect.memory_bytes()
+                + windows.memory_bytes(),
             actors,
             actor_lights,
             lightmaps,
@@ -420,6 +474,23 @@ fn changed_blocks<T: Pod>(current: &[T], next: &[T], block: usize) -> Vec<Range<
         }
     }
     changed
+}
+
+fn texture_layout_entry(
+    binding: u32,
+    sample_type: wgpu::TextureSampleType,
+    view_dimension: wgpu::TextureViewDimension,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension,
+            multisampled: false,
+        },
+        count: None,
+    }
 }
 
 fn storage_layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {

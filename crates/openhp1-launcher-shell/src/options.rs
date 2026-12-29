@@ -430,6 +430,10 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.label("Bounced light");
                     ui.checkbox(&mut settings.renderer.global_illumination, "");
                     ui.end_row();
+
+                    ui.label("Window light");
+                    ui.checkbox(&mut settings.renderer.window_light, "");
+                    ui.end_row();
                 }
             }
         });

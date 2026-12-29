@@ -177,6 +177,7 @@ fn report_text(graphics: &Graphics, issue: &str, captured: Duration) -> String {
         settings.global_illumination
     )
     .unwrap();
+    writeln!(report, "- Window light: `{}`", settings.window_light).unwrap();
     writeln!(report, "- CRT effect: `{}`", settings.crt_effect).unwrap();
     writeln!(
         report,

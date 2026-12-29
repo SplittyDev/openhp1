@@ -23,6 +23,7 @@ mod overlay;
 mod pipeline;
 mod submission;
 mod target;
+mod window_light;
 
 use crate::camera::{reflected_view, warp_view};
 use actor_shadow::ActorShadows;
@@ -43,6 +44,7 @@ use pipeline::{
 };
 use submission::{SubmissionCommand, SubmissionGeometry, SubmissionPlan};
 use target::{DepthTarget, SampledTarget};
+use window_light::WindowLight;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MAX_WARP_PORTAL_DEPTH: usize = 3;
@@ -50,8 +52,10 @@ const PIPELINES_PER_MODE: usize = 8;
 const PIPELINE_COUNT: usize = 56;
 const AUTO_UV_PER_SECOND: f32 = 64.0;
 const CHECKERBOARD_MEMORY_BYTES: usize = 2 * 2 * 4;
-#[cfg(test)]
-const SCENE_SHADER: &str = include_str!("shaders/scene.wgsl");
+const SCENE_SHADER: &str = concat!(
+    include_str!("shaders/scene.wgsl"),
+    include_str!("shaders/window_light.wgsl"),
+);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RenderStats {
@@ -298,6 +302,7 @@ pub struct Renderer {
     lighting: Option<ModernLighting>,
     actor_shadows: Option<ActorShadows>,
     global_illumination: Option<GlobalIllumination>,
+    window_light: Option<WindowLight>,
     sky_target: Option<SampledTarget>,
     bounds: SceneBounds,
     sky_zone: Option<openhp1_scene::SkyZone>,
@@ -505,6 +510,7 @@ impl Renderer {
             settings,
             None,
             None,
+            None,
         )
     }
 
@@ -523,6 +529,10 @@ impl Renderer {
             .global_illumination
             .take()
             .filter(|previous| previous.enabled() == settings.global_illumination);
+        let window_light = self
+            .window_light
+            .take()
+            .filter(|previous| previous.enabled() == settings.window_light);
         *self = Self::build(
             device,
             queue,
@@ -532,6 +542,7 @@ impl Renderer {
             settings,
             None,
             global_illumination,
+            window_light,
         );
     }
 
@@ -549,6 +560,7 @@ impl Renderer {
         settings: RendererSettings,
         reuse: Option<ReusedGpu>,
         global_illumination: Option<GlobalIllumination>,
+        window_light: Option<WindowLight>,
     ) -> Self {
         let modern_enabled = settings.mode == RendererMode::Modern;
         let scene_format = if modern_enabled {
@@ -983,7 +995,10 @@ impl Renderer {
             &lightmap_sampler,
             &material_bindings,
         );
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/scene.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("OpenHP1 scene shader"),
+            source: wgpu::ShaderSource::Wgsl(SCENE_SHADER.into()),
+        });
         let lighting_layout = match reuse.as_ref() {
             Some(reuse) => reuse.lighting_layout.clone(),
             None => modern_enabled.then(|| ModernLighting::layout(device)),
@@ -1222,10 +1237,22 @@ impl Renderer {
                 scene,
             )
         });
-        let global_illumination = modern_enabled.then(|| match global_illumination {
+        let window_light = modern_enabled.then(|| match window_light {
             Some(previous) => previous.rebuilt(device, queue, scene),
-            None => GlobalIllumination::new(device, queue, scene, settings.global_illumination),
+            None => WindowLight::new(device, queue, scene, settings.window_light),
         });
+        let global_illumination = window_light
+            .as_ref()
+            .map(|windows| match global_illumination {
+                Some(previous) => previous.rebuilt(device, queue, scene, windows),
+                None => GlobalIllumination::new(
+                    device,
+                    queue,
+                    scene,
+                    settings.global_illumination,
+                    windows,
+                ),
+            });
         let actor_shadows =
             modern_enabled.then(|| match reuse.and_then(|reuse| reuse.actor_shadows) {
                 Some(shadows) => shadows.rebuilt(device, scene),
@@ -1235,8 +1262,9 @@ impl Renderer {
             .as_ref()
             .zip(actor_shadows.as_ref())
             .zip(global_illumination.as_ref())
-            .map(|((layout, shadows), indirect)| {
-                ModernLighting::new(device, queue, layout, scene, shadows, indirect)
+            .zip(window_light.as_ref())
+            .map(|(((layout, shadows), indirect), windows)| {
+                ModernLighting::new(device, queue, layout, scene, shadows, indirect, windows)
             });
         if let Some(lighting) = &lighting {
             stats.lightmap_memory_bytes += lighting.memory_bytes();
@@ -1276,6 +1304,7 @@ impl Renderer {
             lighting,
             actor_shadows,
             global_illumination,
+            window_light,
             sky_target,
             bounds,
             sky_zone: scene.sky_zone,
@@ -1493,6 +1522,7 @@ impl Renderer {
         reuse: Option<ReusedGpu>,
     ) {
         let global_illumination = self.global_illumination.take();
+        let window_light = self.window_light.take();
         let auto_uv = self.auto_uv;
         let mut renderer = Self::build(
             device,
@@ -1503,6 +1533,7 @@ impl Renderer {
             self.settings,
             reuse,
             global_illumination,
+            window_light,
         );
         renderer.auto_uv = auto_uv;
         renderer.set_window_shafts(scene, self.window_shafts);
@@ -3091,7 +3122,7 @@ mod tests {
     #[test]
     fn shaders_are_valid_wgsl() {
         for shader in [
-            include_str!("shaders/scene.wgsl"),
+            SCENE_SHADER,
             include_str!("shaders/corona.wgsl"),
             include_str!("shaders/flash.wgsl"),
         ] {

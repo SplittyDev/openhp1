@@ -134,6 +134,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     settings.actor_pixel_lighting = !a.iter().any(|v| v == "--vertexlit");
     settings.global_illumination = !a.iter().any(|v| v == "--nogi");
+    settings.window_light = !a.iter().any(|v| v == "--nowindows");
     settings.actor_shadows = !a.iter().any(|v| v == "--noshadows");
     if a.iter().any(|v| v == "--noao") {
         settings.ambient_occlusion = openhp1_render::AmbientOcclusion::Off;
@@ -192,6 +193,27 @@ fn main() -> Result<(), Box<dyn Error>> {
             SIZE,
             mode,
             None,
+        );
+    }
+    if a.iter().any(|v| v == "--time") {
+        const FRAMES: u32 = 200;
+        let start = std::time::Instant::now();
+        for _ in 0..FRAMES {
+            render_frame(
+                &device,
+                &queue,
+                &mut renderer,
+                &view,
+                &camera,
+                SIZE,
+                mode,
+                None,
+            );
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        }
+        eprintln!(
+            "{:.2} ms per frame",
+            start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES)
         );
     }
     let size = (SIZE[0] * SIZE[1] * 4) as u64;

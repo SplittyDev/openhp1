@@ -16,6 +16,7 @@ mod volumetric;
 use aa::AaRenderer;
 use ao::AoRenderer;
 use volumetric::VolumetricRenderer;
+pub(super) use volumetric::aperture_mask;
 
 pub(super) const COMPOSITE_SHADER: &str = concat!(
     include_str!("../shaders/modern/fullscreen.wgsl"),

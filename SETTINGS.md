@@ -76,6 +76,7 @@ VolumetricLighting=false
 ActorPixelLighting=true
 ActorShadows=true
 GlobalIllumination=true
+WindowLight=true
 ```
 
 ## `[OpenHP1.GameData]`
@@ -179,9 +180,10 @@ These settings apply when `Renderer=Modern`.
 | `ActorPixelLighting` | `true` | `true`, `false` | Lights characters and objects smoothly at every pixel. When false, light is calculated only at the corners of their polygons, as in the original. |
 | `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. |
 | `GlobalIllumination` | `true` | `true`, `false` | Adds the light that walls, floors and ceilings reflect, so shaded corners pick up the colour of lit surfaces nearby. Loading a level takes a little longer, by well under a second on a recent computer. |
+| `WindowLight` | `true` | `true`, `false` | Makes windows glow and cast their coloured light onto walls, floors and characters. With `GlobalIllumination` on, that light also bounces around the room. Has no effect in HP2, whose windows have no authored masks. |
 
-`Bloom`, `VolumetricLighting`, `ActorPixelLighting`, `ActorShadows` and
-`GlobalIllumination` also accept `1`, `on`, `0`, and `off`.
+`Bloom`, `VolumetricLighting`, `ActorPixelLighting`, `ActorShadows`,
+`GlobalIllumination` and `WindowLight` also accept `1`, `on`, `0`, and `off`.
 `ToneMapper=Classic` is accepted as an older name for `Reinhard`, and
 `AmbientOcclusion=GTAO` is accepted as a shorter name for `XeGTAO`. Older shared
 `Brightness` and `Contrast` values are used for the selected tone mapper when

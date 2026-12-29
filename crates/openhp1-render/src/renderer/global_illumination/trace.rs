@@ -5,12 +5,12 @@ use glam::Vec3;
 const LEAF_TRIANGLES: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Hit {
+pub(in crate::renderer) struct Hit {
     /// The triangle's index in the list the tracer was built from.
-    pub(super) triangle: usize,
-    pub(super) distance: f32,
+    pub(in crate::renderer) triangle: usize,
+    pub(in crate::renderer) distance: f32,
     /// Weights of the triangle's second and third vertices.
-    pub(super) barycentric: [f32; 2],
+    pub(in crate::renderer) barycentric: [f32; 2],
 }
 
 struct Node {
@@ -23,14 +23,14 @@ struct Node {
     count: usize,
 }
 
-pub(super) struct Tracer {
+pub(in crate::renderer) struct Tracer {
     triangles: Vec<[Vec3; 3]>,
     order: Vec<usize>,
     nodes: Vec<Node>,
 }
 
 impl Tracer {
-    pub(super) fn new(triangles: Vec<[Vec3; 3]>) -> Self {
+    pub(in crate::renderer) fn new(triangles: Vec<[Vec3; 3]>) -> Self {
         let mut tracer = Self {
             order: (0..triangles.len()).collect(),
             triangles,
@@ -76,7 +76,12 @@ impl Tracer {
     }
 
     /// The nearest triangle, of either facing, within `limit` of `origin`.
-    pub(super) fn trace(&self, origin: Vec3, direction: Vec3, limit: f32) -> Option<Hit> {
+    pub(in crate::renderer) fn trace(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        limit: f32,
+    ) -> Option<Hit> {
         let inverse = direction.recip();
         let entry = |node: &Node, nearest: f32| {
             let near = (node.minimum - origin) * inverse;
