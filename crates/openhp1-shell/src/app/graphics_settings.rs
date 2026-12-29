@@ -205,6 +205,17 @@ impl GraphicsSettings {
         )
         .and_then(|value| parse_bool(&value))
         .unwrap_or(renderer.volumetric_lighting);
+        renderer.actor_pixel_lighting = config(
+            console,
+            &names.modern,
+            "ActorPixelLighting",
+            "ActorPixelLighting",
+        )
+        .and_then(|value| parse_bool(&value))
+        .unwrap_or(renderer.actor_pixel_lighting);
+        renderer.actor_shadows = config(console, &names.modern, "ActorShadows", "ActorShadows")
+            .and_then(|value| parse_bool(&value))
+            .unwrap_or(renderer.actor_shadows);
         if let Some(override_settings) = renderer_override {
             renderer = override_settings;
         }
@@ -360,6 +371,11 @@ impl GraphicsSettings {
                     "VolumetricLighting",
                     self.renderer.volumetric_lighting.to_string(),
                 ),
+                (
+                    "ActorPixelLighting",
+                    self.renderer.actor_pixel_lighting.to_string(),
+                ),
+                ("ActorShadows", self.renderer.actor_shadows.to_string()),
             ],
         )?;
         console.remove_config_section(names.config, &names.legacy)

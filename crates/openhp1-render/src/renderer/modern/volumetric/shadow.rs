@@ -1518,6 +1518,7 @@ mod tests {
                 rotation: Default::default(),
             }),
             vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
         }
     }
 

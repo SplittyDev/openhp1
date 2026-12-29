@@ -57,32 +57,37 @@ pub struct VertexLighting {
 
 /// One light the light manager keeps for an actor this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ActorLightSlot {
-    location: Vec3,
-    radius: f32,
+pub struct ActorLightSlot {
+    pub key: ActorLightKey,
+    pub location: Vec3,
+    pub radius: f32,
     /// `1 / max(1, radius - LightRadiusInner * radius / 256)`.
-    inverse_range: f32,
+    pub inverse_range: f32,
     /// The light's colour, scaled by its fade and negated when dark.
-    color: Vec3,
-    dark: bool,
-    source: u8,
+    pub color: Vec3,
+    pub dark: bool,
+    /// `LightSource`: 1 is `LD_Plane`, 2 is `LD_Ambient`.
+    pub source: u8,
     /// An `LD_Plane` light's direction, as the shading reads it.
-    direction: Vec3,
+    pub direction: Vec3,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// An actor's lighting for a frame, in Unreal space. [`Self::color`] shades
+/// one vertex with it; the Modern renderer evaluates the same terms per
+/// pixel.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActorVertexLighting {
-    ambient: Vec3,
-    unlit_ambient: Vec3,
-    scale_glow: f32,
+    pub ambient: Vec3,
+    pub unlit_ambient: Vec3,
+    pub scale_glow: f32,
     /// `2 * ScaleGlow`.
-    incidence_scale: f32,
+    pub incidence_scale: f32,
     /// `2 * ScaleGlow == 1.4` selects wrapped incidence.
-    wrapped: bool,
-    specular: f32,
-    specular_threshold: f32,
-    eye: Vec3,
-    slots: Vec<ActorLightSlot>,
+    pub wrapped: bool,
+    pub specular: f32,
+    pub specular_threshold: f32,
+    pub eye: Vec3,
+    pub slots: Vec<ActorLightSlot>,
 }
 
 /// A dynamic light offered to actor lighting this frame.
@@ -701,6 +706,7 @@ impl VertexLighting {
                 * fade;
             let forward = light.rotation.axes()[0];
             slots.push(ActorLightSlot {
+                key: candidate.key,
                 location: light.location,
                 radius,
                 inverse_range: 1.0 / if range <= 1.0 { 1.0 } else { range },

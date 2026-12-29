@@ -679,8 +679,10 @@ impl LoadedScene {
             } => {
                 let target = &mut self.render.mesh.vertex_colors
                     [vertices.start..vertices.start + colors.len()];
-                let changed = target != colors.as_slice();
+                let mut changed = target != colors.as_slice();
                 target.copy_from_slice(&colors);
+                changed |=
+                    self.record_actor_lighting(actor_index, vertices, actor_unlit, &lighting);
                 if let Some(animation) = self
                     .animations
                     .iter_mut()

@@ -235,6 +235,10 @@ pub struct RendererSettings {
     pub antialiasing: Antialiasing,
     pub bloom: bool,
     pub volumetric_lighting: bool,
+    /// Lights actors per pixel instead of per vertex.
+    pub actor_pixel_lighting: bool,
+    /// Lets actors cast shadows from the lights around them.
+    pub actor_shadows: bool,
 }
 
 impl Default for RendererSettings {
@@ -248,6 +252,8 @@ impl Default for RendererSettings {
             antialiasing: Antialiasing::Smaa,
             bloom: false,
             volumetric_lighting: false,
+            actor_pixel_lighting: true,
+            actor_shadows: true,
         }
     }
 }
@@ -299,6 +305,8 @@ mod tests {
         );
         assert!(!RendererSettings::default().bloom);
         assert!(!RendererSettings::default().volumetric_lighting);
+        assert!(RendererSettings::default().actor_pixel_lighting);
+        assert!(RendererSettings::default().actor_shadows);
         assert!(!RendererSettings::default().detail_textures);
         assert!(!RendererSettings::default().crt_effect);
         assert_eq!(

@@ -37,7 +37,7 @@ impl ViewFrustum {
 
     /// Whether the box lies wholly outside one plane, so no pixel of it can
     /// be drawn.
-    fn excludes(&self, minimum: Vec3, maximum: Vec3) -> bool {
+    pub(super) fn excludes(&self, minimum: Vec3, maximum: Vec3) -> bool {
         self.planes.iter().any(|plane| {
             let normal = plane.truncate();
             let farthest = Vec3::select(normal.cmpge(Vec3::ZERO), maximum, minimum);
@@ -95,6 +95,22 @@ pub(super) struct SubmissionGeometry {
     surface_bindings: Vec<usize>,
     resolved_portals: Vec<usize>,
     has_sky_zone: bool,
+}
+
+/// Triangles of a shadow caster that share a texture.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ShadowBatch {
+    pub(super) indices: Range<u32>,
+    pub(super) binding: usize,
+    pub(super) masked: bool,
+}
+
+/// An actor that blocks light, with its render-space bounds.
+#[derive(Clone, Debug)]
+pub(super) struct ShadowCaster {
+    pub(super) actor_index: usize,
+    pub(super) bounds: (Vec3, Vec3),
+    pub(super) batches: Vec<ShadowBatch>,
 }
 
 struct NodeGeometry {
@@ -184,6 +200,80 @@ impl SubmissionGeometry {
                 drawn[actor.actor_index] = true;
             }
         }
+    }
+
+    /// The centre of each scene actor's current bounds, by actor index.
+    pub(super) fn actor_centers(&self) -> Vec<Option<Vec3>> {
+        let mut centers = Vec::new();
+        for (actor, bounds) in self.actor_submissions.iter().zip(&self.actor_bounds) {
+            if centers.len() <= actor.actor_index {
+                centers.resize(actor.actor_index + 1, None);
+            }
+            centers[actor.actor_index] = bounds
+                .filter(|(minimum, maximum)| minimum != maximum)
+                .map(|(minimum, maximum)| (minimum + maximum) * 0.5);
+        }
+        centers
+    }
+
+    /// The opaque, lit triangles of every actor marked in `casters`, whose
+    /// indices are appended to `indices`. A hidden actor's collapsed copy has
+    /// no extent and is left out.
+    pub(super) fn shadow_casters(
+        &self,
+        casters: &[bool],
+        indices: &mut Vec<u32>,
+    ) -> Vec<ShadowCaster> {
+        let mut result = Vec::new();
+        for (actor, bounds) in self.actor_submissions.iter().zip(&self.actor_bounds) {
+            let Some(bounds) = bounds.filter(|(minimum, maximum)| minimum != maximum) else {
+                continue;
+            };
+            if !casters.get(actor.actor_index).copied().unwrap_or(false) {
+                continue;
+            }
+            let mut batches: Vec<ShadowBatch> = Vec::new();
+            let triangles = self
+                .indices
+                .get(actor.indices.clone())
+                .unwrap_or_default()
+                .chunks_exact(3);
+            let surfaces = self
+                .triangle_surfaces
+                .get(actor.indices.start / 3..)
+                .unwrap_or_default();
+            for (triangle, &surface) in triangles.zip(surfaces) {
+                let (Some(material), Some(&binding)) = (
+                    self.materials.get(surface).filter(|material| {
+                        material.mode == SurfaceMode::Opaque && !material.unlit && !material.mirror
+                    }),
+                    self.surface_bindings.get(surface),
+                ) else {
+                    continue;
+                };
+                let start = indices.len() as u32;
+                indices.extend_from_slice(triangle);
+                let end = indices.len() as u32;
+                match batches.last_mut() {
+                    Some(batch) if batch.binding == binding && batch.indices.end == start => {
+                        batch.indices.end = end;
+                    }
+                    _ => batches.push(ShadowBatch {
+                        indices: start..end,
+                        binding,
+                        masked: material.masked,
+                    }),
+                }
+            }
+            if !batches.is_empty() {
+                result.push(ShadowCaster {
+                    actor_index: actor.actor_index,
+                    bounds,
+                    batches,
+                });
+            }
+        }
+        result
     }
 
     /// Plans one pass. With a frustum, actors whose current bounds lie wholly
@@ -709,6 +799,7 @@ mod tests {
             warp_portals: Vec::new(),
             sky_zone: None,
             vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
         }
     }
 

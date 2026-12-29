@@ -101,6 +101,30 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    let direction = (target - eye).normalize();
+    scene.light_actors(
+        eye,
+        openhp1_scene::Rotator {
+            pitch: (direction.z.asin() * 65536.0 / std::f32::consts::TAU) as i32,
+            yaw: (direction.y.atan2(direction.x) * 65536.0 / std::f32::consts::TAU) as i32,
+            ..Default::default()
+        },
+        1.0,
+        None,
+    )?;
+    if a.iter().any(|v| v == "--actors") {
+        for (actor, lighting) in scene.actors.iter().zip(&scene.render.actor_lighting) {
+            if let Some(lighting) = lighting {
+                eprintln!(
+                    "{} {} unlit={} lights={}",
+                    actor.name,
+                    actor.location,
+                    lighting.unlit,
+                    lighting.lighting.slots.len()
+                );
+            }
+        }
+    }
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
@@ -108,9 +132,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         mode,
         ..Default::default()
     };
+    settings.actor_pixel_lighting = !a.iter().any(|v| v == "--vertexlit");
+    settings.actor_shadows = !a.iter().any(|v| v == "--noshadows");
     if a.iter().any(|v| v == "--noao") {
         settings.ambient_occlusion = openhp1_render::AmbientOcclusion::Off;
     }
+    // Starts without gathered lights and rebuilds, as a spawn does mid-game.
+    let reload = a.iter().any(|v| v == "--reload");
+    let gathered = reload.then(|| std::mem::take(&mut scene.render.actor_lighting));
     let mut renderer = Renderer::new_with_settings(
         &device,
         &queue,
@@ -119,6 +148,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         SIZE,
         settings,
     );
+    if let Some(gathered) = gathered {
+        scene.render.actor_lighting = gathered;
+        if !renderer.update_scene(&queue, &scene.render) {
+            eprintln!("update_scene asked for a rebuild");
+        }
+        renderer.reload_geometry(&device, &queue, &scene.render);
+    }
     let camera = Camera::looking_at(unreal_to_render(eye), unreal_to_render(target), 30000.0);
     let output = device.create_texture(&wgpu::TextureDescriptor {
         label: None,

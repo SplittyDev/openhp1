@@ -836,6 +836,7 @@ mod tests {
             warp_portals: Vec::new(),
             sky_zone: None,
             vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
         };
         let texture_colors = source_texture_colors(&scene);
         let fixtures = point_fixtures(&scene, &texture_colors);

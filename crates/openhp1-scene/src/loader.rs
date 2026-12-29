@@ -90,6 +90,8 @@ pub struct LoadedScene {
     /// Actors whose lighting includes a dynamic light.
     /// Each actor's light manager cache: the lights it kept and their fades.
     actor_light_caches: HashMap<usize, openhp1_map::ActorLightCache>,
+    /// The scene actor of each of the map package's exports.
+    map_export_actors: HashMap<usize, usize>,
     /// The frame each actor's lights were last gathered in.
     actor_light_frames: HashMap<usize, u32>,
     /// The frame actor lighting is gathered for.
@@ -499,6 +501,12 @@ impl LoadedScene {
                 "map has fake backdrops but no BSP SkyZoneInfo"
             );
         }
+        let map_export_actors = actors
+            .iter()
+            .enumerate()
+            .filter(|(_, actor)| actor.id.package == actor_render.map.summary().source.as_ref())
+            .map(|(index, actor)| (actor.id.export_index, index))
+            .collect();
         let mut scene = Self {
             path,
             levels,
@@ -517,6 +525,7 @@ impl LoadedScene {
                 warp_portals,
                 sky_zone,
                 vertex_opacities: Vec::new(),
+                actor_lighting: Vec::new(),
             },
             points: actor_render.model.points.len(),
             nodes: actor_render.model.nodes.len(),
@@ -549,6 +558,7 @@ impl LoadedScene {
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: HashMap::new(),
             actor_light_caches: HashMap::new(),
+            map_export_actors,
             actor_light_frames: HashMap::new(),
             actor_lighting_view: ActorLightingView::default(),
             dynamic_actor_lights: Vec::new(),
@@ -8678,6 +8688,7 @@ mod tests {
                 warp_portals: Vec::new(),
                 sky_zone: None,
                 vertex_opacities: Vec::new(),
+                actor_lighting: Vec::new(),
             },
             points: 0,
             nodes: 0,
@@ -8735,6 +8746,7 @@ mod tests {
             dynamic_lightmap_surfaces: None,
             dynamic_base_lightmaps: Default::default(),
             actor_light_caches: Default::default(),
+            map_export_actors: Default::default(),
             actor_light_frames: Default::default(),
             actor_lighting_view: Default::default(),
             dynamic_actor_lights: Default::default(),

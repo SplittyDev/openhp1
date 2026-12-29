@@ -164,6 +164,13 @@ fn report_text(graphics: &Graphics, issue: &str, captured: Duration) -> String {
     .unwrap();
     writeln!(report, "- Anti-aliasing: `{:?}`", settings.antialiasing).unwrap();
     writeln!(report, "- Bloom: `{}`", settings.bloom).unwrap();
+    writeln!(
+        report,
+        "- Actor pixel lighting: `{}`",
+        settings.actor_pixel_lighting
+    )
+    .unwrap();
+    writeln!(report, "- Actor shadows: `{}`", settings.actor_shadows).unwrap();
     writeln!(report, "- CRT effect: `{}`", settings.crt_effect).unwrap();
     writeln!(
         report,

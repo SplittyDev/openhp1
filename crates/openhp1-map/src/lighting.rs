@@ -15,8 +15,9 @@ pub use lightmap::{
     DynamicLightmapSurface, LightVisibility, LightmapImage, MoverLightSource, SurfaceFrame,
 };
 pub use vertex::{
-    ActorLightCache, ActorLightKey, ActorLightingFrame, ActorVertexLighting, DynamicActorLight,
-    LitActor, VertexLighting, bsp_leaf_at, bsp_sphere_leaves, bsp_zone_at, bsp_zone_at_checked,
+    ActorLightCache, ActorLightKey, ActorLightSlot, ActorLightingFrame, ActorVertexLighting,
+    DynamicActorLight, LitActor, VertexLighting, bsp_leaf_at, bsp_sphere_leaves, bsp_zone_at,
+    bsp_zone_at_checked,
 };
 
 /// The light properties of one actor named by a light map's light list.

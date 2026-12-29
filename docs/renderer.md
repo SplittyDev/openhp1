@@ -584,7 +584,8 @@ not a source port of a RetroArch shader.
 
 Modern BSP lighting follows runtime light brightness, position, and spotlight
 rotation changes through `RenderScene`; the volumetric instances follow those
-same runtime changes. Mesh actors retain the existing CPU vertex-lighting path.
+same runtime changes. Mesh actors are lit as described in
+[Actor lighting and shadows](#actor-lighting-and-shadows).
 The volumetric pass is camera-depth-aware and sunlight shafts use
 direction-specific shadow maps. A bounded set of nearby local lights uses cube
 shadow maps over the same opaque scene geometry, including BSP and actor meshes.
@@ -593,6 +594,45 @@ implemented. Future GI and
 reflection captures should remain
 renderer-owned resources built from `RenderScene`; package references and BSP
 serialization details must not cross into the renderer.
+
+### Actor lighting and shadows
+
+These are Modern enhancements, not original behavior. Each has its own setting,
+and Classic uses neither.
+
+With `ActorPixelLighting`, Modern evaluates `FLightManager::LightAndFog` for
+every pixel of a lit mesh actor instead of every vertex. The inputs are the
+ones the vertex path uses: the scene keeps each actor's last gathered lights,
+fades, ambient, specular terms and eye in `RenderScene::actor_lighting`, and
+the lighting bind group carries them in fixed slots of eight lights per actor.
+Pixel-lit vertices keep their mesh normal's own length, which the shader restores
+after interpolation. Two-sided meshes such as HP2's robes leave near-zero
+normals where opposite faces cancel (see [mesh-format.md](mesh-format.md)), and
+normalizing those lights the cloth in blotches.
+Unlit and environment-mapped materials, sprites, particles and
+`Canvas.DrawActor` actors keep their vertex colours. So does any actor the scene
+has not gathered yet, which includes everything in a viewer that never calls
+`LoadedScene::light_actors`.
+
+With `ActorShadows`, up to eight lights cast shadows of actors onto BSP and
+mover surfaces:
+
+- The authored visibility masks already hold the static world's shadows, so the
+  cube maps contain only lit mesh actors. Moving brushes, unlit actors, and
+  translucent, faded or hidden ones do not cast.
+- Candidate lights are those the light manager kept for each actor, which have
+  already passed its line check. They are ranked by their strength at the actor
+  and its distance from the camera. A light fades over a quarter second as it
+  gains or loses its slot, and slots survive geometry rebuilds.
+- A light within 16 units of an actor's bounds is treated as part of it, so a
+  torch does not block its own light. An actor also never blocks a light it
+  emits.
+- A light's shadow scales only that light's contribution. Actors do not yet
+  receive these shadows.
+
+wgpu's first texture row is the top of the view. The cube-face up vectors
+commonly listed for OpenGL therefore need a vertical flip, which
+`actor_shadow.rs` applies and tests with off-axis directions.
 
 ## Verified maps
 

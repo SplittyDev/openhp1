@@ -19,8 +19,8 @@ pub use bsp::{
 pub use error::{Error, Result};
 pub use level::{Level, ReachSpec, world_model_export};
 pub use lighting::{
-    ActorLightCache, ActorLightKey, ActorLightingFrame, ActorVertexLighting, AuthoredLight,
-    AuthoredLightmap, BrushLightmap, DYNAMIC_LIGHT_VISIBILITY, DynamicActorLight,
+    ActorLightCache, ActorLightKey, ActorLightSlot, ActorLightingFrame, ActorVertexLighting,
+    AuthoredLight, AuthoredLightmap, BrushLightmap, DYNAMIC_LIGHT_VISIBILITY, DynamicActorLight,
     DynamicLightmapSurface, LightActor, LightAnimation, LightRandoms, LightVisibility,
     LightmapImage, LitActor, MoverLightSource, SurfaceFrame, VertexLighting, bsp_leaf_at,
     bsp_sphere_leaves, bsp_zone_at, bsp_zone_at_checked, default_light_falloff, effect_is_animated,

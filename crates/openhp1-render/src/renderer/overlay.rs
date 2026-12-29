@@ -115,6 +115,9 @@ impl Renderer {
                         position: unreal_to_render(*position).to_array(),
                         // Keep the opacity the scene upload packed.
                         vertex_color: [red, green, blue, vertex.vertex_color[3]],
+                        // The frame's lighting records are already in use, so
+                        // the canvas actor keeps its own lit colours.
+                        actor_lighting: u32::MAX,
                         ..vertex.dynamic_part()
                     }
                 },

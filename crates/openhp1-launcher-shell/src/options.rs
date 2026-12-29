@@ -418,6 +418,14 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.label("Volumetric lighting");
                     ui.checkbox(&mut settings.renderer.volumetric_lighting, "");
                     ui.end_row();
+
+                    ui.label("Per-pixel character lighting");
+                    ui.checkbox(&mut settings.renderer.actor_pixel_lighting, "");
+                    ui.end_row();
+
+                    ui.label("Character shadows");
+                    ui.checkbox(&mut settings.renderer.actor_shadows, "");
+                    ui.end_row();
                 }
             }
         });

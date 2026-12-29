@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = arguments
         .first()
         .ok_or(
-            "usage: modern_benchmark <map path> [--baseline] [--classic] [--portal] [--retina] [--updates]",
+            "usage: modern_benchmark <map path> [--baseline] [--classic] [--portal] [--retina] [--updates] [--vertexlit] [--noshadows]",
         )?;
     let portal_view = arguments.iter().any(|value| value == "--portal");
     let baseline = arguments.iter().any(|value| value == "--baseline");
@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         SIZE
     };
-    let scene = LoadedScene::load(path.into(), &openhp1_scene::GameProfile::HP1.settings())?;
+    let mut scene = LoadedScene::load(path.into(), &openhp1_scene::GameProfile::HP1.settings())?;
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -57,6 +57,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         settings.bloom = false;
         settings.volumetric_lighting = false;
     }
+    settings.actor_pixel_lighting = !arguments.iter().any(|value| value == "--vertexlit");
+    settings.actor_shadows = !arguments.iter().any(|value| value == "--noshadows");
+    // Gathers the lights that per-pixel actor lighting and shadows read.
+    scene.light_actors(Vec3::ZERO, Default::default(), 1.0, None)?;
     let mut renderer = Renderer::new_with_settings(
         &device,
         &queue,

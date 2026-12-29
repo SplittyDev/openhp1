@@ -11,6 +11,7 @@ use crate::{
     render_to_unreal, unreal_to_render,
 };
 
+mod actor_shadow;
 mod atlas;
 mod batch;
 mod classic;
@@ -23,6 +24,7 @@ mod submission;
 mod target;
 
 use crate::camera::{reflected_view, warp_view};
+use actor_shadow::ActorShadows;
 use atlas::{AtlasRectangle, build_lightmap_atlas, lightmap_patch};
 use batch::{MaterialBinding, attachment_enabled, material_bindings, mirror_geometries};
 use classic::ClassicDisplay;
@@ -66,8 +68,11 @@ struct Vertex {
     has_lightmap: f32,
     vertex_color: [u8; 4],
     normal: [f32; 3],
-    environment_map: f32,
-    coplanar_yield: f32,
+    /// `VERTEX_*` bits.
+    flags: u32,
+    /// The scene actor whose gathered lighting shades the vertex per pixel,
+    /// or `u32::MAX` to use `vertex_color`.
+    actor_lighting: u32,
     lighting_coordinates: [f32; 2],
     lighting_index: u32,
     uv_effect_scale: [f32; 2],
@@ -103,8 +108,11 @@ struct DynamicVertex {
     position: [f32; 3],
     vertex_color: [u8; 4],
     normal: [f32; 3],
-    environment_map: f32,
-    coplanar_yield: f32,
+    /// `VERTEX_*` bits.
+    flags: u32,
+    /// The scene actor whose gathered lighting shades the vertex per pixel,
+    /// or `u32::MAX` to use `vertex_color`.
+    actor_lighting: u32,
 }
 
 impl Vertex {
@@ -129,8 +137,8 @@ impl Vertex {
             position: self.position,
             vertex_color: self.vertex_color,
             normal: self.normal,
-            environment_map: self.environment_map,
-            coplanar_yield: self.coplanar_yield,
+            flags: self.flags,
+            actor_lighting: self.actor_lighting,
         }
     }
 }
@@ -153,9 +161,19 @@ const DYNAMIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_
     0 => Float32x3,
     5 => Unorm8x4,
     6 => Float32x3,
-    7 => Float32,
-    15 => Float32
+    7 => Uint32,
+    15 => Uint32
 ];
+
+/// Derive texture coordinates from the reflected view direction.
+const VERTEX_ENVIRONMENT_MAP: u32 = 1;
+/// Lose depth ties to the world surface on the same plane.
+const VERTEX_COPLANAR_YIELD: u32 = 2;
+
+fn vertex_flags(material: SurfaceMaterial) -> u32 {
+    u32::from(material.environment_map) * VERTEX_ENVIRONMENT_MAP
+        + u32::from(material.behind_coplanar_world) * VERTEX_COPLANAR_YIELD
+}
 
 /// The scene shader's vertex buffers: static fields in slot 0 and per-frame
 /// fields in slot 1. Shader locations match the single-buffer layout.
@@ -274,6 +292,7 @@ pub struct Renderer {
     coronas: Option<CoronaRenderer>,
     modern: Option<ModernRenderer>,
     lighting: Option<ModernLighting>,
+    actor_shadows: Option<ActorShadows>,
     sky_target: Option<SampledTarget>,
     bounds: SceneBounds,
     sky_zone: Option<openhp1_scene::SkyZone>,
@@ -631,8 +650,8 @@ impl Renderer {
                     )
                     .normalize_or_zero()
                     .to_array(),
-                    environment_map: f32::from(material.environment_map),
-                    coplanar_yield: f32::from(material.behind_coplanar_world),
+                    flags: vertex_flags(material),
+                    actor_lighting: u32::MAX,
                     lighting_coordinates,
                     lighting_index: lightmap_index
                         .filter(|&index| index < scene.realtime_lightmaps.len())
@@ -665,6 +684,9 @@ impl Renderer {
                 }
             })
             .collect();
+        if modern_enabled {
+            refresh_scene_vertices(&mut vertices, scene, settings.actor_pixel_lighting);
+        }
         apply_vertex_opacities(&mut vertices, scene, &mut DirtyVertexSpans::default());
         let bounds = scene_bounds(&vertices);
         let (material_bindings, surface_bindings) =
@@ -1166,9 +1188,15 @@ impl Renderer {
                 scene,
             )
         });
+        let actor_shadows =
+            modern_enabled.then(|| match reuse.and_then(|reuse| reuse.actor_shadows) {
+                Some(shadows) => shadows.rebuilt(device, scene),
+                None => ActorShadows::new(device, &texture_layout, scene, settings.actor_shadows),
+            });
         let lighting = lighting_layout
             .as_ref()
-            .map(|layout| ModernLighting::new(device, queue, layout, scene));
+            .zip(actor_shadows.as_ref())
+            .map(|(layout, shadows)| ModernLighting::new(device, queue, layout, scene, shadows));
         if let Some(lighting) = &lighting {
             stats.lightmap_memory_bytes += lighting.memory_bytes();
         }
@@ -1205,6 +1233,7 @@ impl Renderer {
             coronas,
             modern,
             lighting,
+            actor_shadows,
             sky_target,
             bounds,
             sky_zone: scene.sky_zone,
@@ -1237,7 +1266,11 @@ impl Renderer {
         if mesh.positions.len() != self.vertices.len() {
             return false;
         }
-        let mut dirty = refresh_scene_vertices(&mut self.vertices, scene);
+        let mut dirty = refresh_scene_vertices(
+            &mut self.vertices,
+            scene,
+            self.lighting.is_some() && self.settings.actor_pixel_lighting,
+        );
         apply_vertex_opacities(&mut self.vertices, scene, &mut dirty);
         for mirror in &mut self.mirrors {
             let Some(plane) = mirror_plane(scene, &self.vertices, mirror.surface) else {
@@ -1365,6 +1398,9 @@ impl Renderer {
         if let Some(coronas) = &mut self.coronas {
             coronas.update_scene(scene);
         }
+        if let Some(shadows) = &mut self.actor_shadows {
+            shadows.update_scene(scene);
+        }
         self.lighting
             .as_mut()
             .is_none_or(|lighting| lighting.update(queue, scene))
@@ -1401,6 +1437,7 @@ impl Renderer {
             overlay_pipelines: self.overlay_pipelines.clone(),
             reflected_pipelines: self.reflected_pipelines.clone(),
             attachment_pipelines: self.attachment_pipelines.clone(),
+            actor_shadows: self.actor_shadows.take(),
         };
         self.rebuild(device, queue, scene, Some(reuse));
     }
@@ -1707,6 +1744,18 @@ impl Renderer {
         }
         let main_frustum =
             submission::ViewFrustum::from_view_projection(camera.view_projection(aspect));
+        if let Some(shadows) = &mut self.actor_shadows {
+            draw_calls += shadows.render(
+                queue,
+                encoder,
+                camera,
+                &main_frustum,
+                self.auto_uv / AUTO_UV_PER_SECOND,
+                &self.submission,
+                [&self.vertex_buffer, &self.dynamic_vertex_buffer],
+                &self.material_bind_groups,
+            );
+        }
         let main_plan = self.submission.plan(
             camera.position,
             Some(&main_frustum),
@@ -2574,25 +2623,80 @@ fn display_gamma(brightness: f32) -> f32 {
 /// Rebuilds the per-frame vertex fields from `scene` and reports which
 /// vertices changed. Each vertex depends only on its own scene data, so the
 /// walk runs in parallel chunks with an identical result.
-fn refresh_scene_vertices(vertices: &mut [Vertex], scene: &RenderScene) -> DirtyVertexSpans {
+fn refresh_scene_vertices(
+    vertices: &mut [Vertex],
+    scene: &RenderScene,
+    actor_pixel_lighting: bool,
+) -> DirtyVertexSpans {
     use rayon::prelude::*;
+    let actors = if actor_pixel_lighting {
+        PixelLitActors::new(scene)
+    } else {
+        PixelLitActors::default()
+    };
     const CHUNK: usize = 4 * 1024;
     let spans = vertices
         .par_chunks_mut(CHUNK)
         .enumerate()
         .flat_map_iter(|(index, slice)| {
             let mut dirty = DirtyVertexSpans::default();
-            refresh_vertex_chunk(slice, index * CHUNK, scene, &mut dirty);
+            refresh_vertex_chunk(slice, index * CHUNK, scene, &actors, &mut dirty);
             dirty.spans
         })
         .collect();
     DirtyVertexSpans { spans }
 }
 
+/// Vertex ranges of the actors shaded per pixel, in ascending order.
+#[derive(Default)]
+struct PixelLitActors {
+    ranges: Vec<(std::ops::Range<usize>, u32)>,
+}
+
+impl PixelLitActors {
+    fn new(scene: &RenderScene) -> Self {
+        let mut ranges = scene
+            .actor_lighting
+            .iter()
+            .enumerate()
+            .filter_map(|(actor, lighting)| {
+                let lighting = lighting.as_ref().filter(|lighting| !lighting.unlit)?;
+                Some((lighting.vertices.clone(), actor as u32))
+            })
+            .collect::<Vec<_>>();
+        ranges.sort_unstable_by_key(|(range, _)| range.start);
+        Self { ranges }
+    }
+
+    /// The actor that owns `vertex`, or `u32::MAX`.
+    fn at(&self, vertex: usize) -> u32 {
+        let next = self
+            .ranges
+            .partition_point(|(range, _)| range.start <= vertex);
+        next.checked_sub(1)
+            .map(|index| &self.ranges[index])
+            .filter(|(range, _)| range.contains(&vertex))
+            .map_or(u32::MAX, |(_, actor)| *actor)
+    }
+}
+
+/// Actor lighting shades with the normal's own length: opposite faces of a
+/// two-sided mesh cancel at their shared vertices, and normalizing what is
+/// left would light them from an arbitrary direction.
+fn vertex_normal(normal: Vec3, pixel_lit: bool) -> [f32; 3] {
+    let normal = unreal_to_render(normal);
+    if pixel_lit {
+        normal.to_array()
+    } else {
+        normal.normalize_or_zero().to_array()
+    }
+}
+
 fn refresh_vertex_chunk(
     vertices: &mut [Vertex],
     start: usize,
     scene: &RenderScene,
+    actors: &PixelLitActors,
     dirty: &mut DirtyVertexSpans,
 ) {
     let mesh = &scene.mesh;
@@ -2610,11 +2714,17 @@ fn refresh_vertex_chunk(
             mesh.vertex_colors.get(index).copied().unwrap_or(Vec3::ONE),
             material.opacity,
         );
-        updated.normal = unreal_to_render(mesh.normals.get(index).copied().unwrap_or(Vec3::ZERO))
-            .normalize_or_zero()
-            .to_array();
-        updated.environment_map = f32::from(material.environment_map);
-        updated.coplanar_yield = f32::from(material.behind_coplanar_world);
+        updated.flags = vertex_flags(material);
+        updated.actor_lighting =
+            if material.unlit || material.environment_map || vertex.lighting_index != u32::MAX {
+                u32::MAX
+            } else {
+                actors.at(index)
+            };
+        updated.normal = vertex_normal(
+            mesh.normals.get(index).copied().unwrap_or(Vec3::ZERO),
+            updated.actor_lighting != u32::MAX,
+        );
         if bytemuck::bytes_of(&updated) != bytemuck::bytes_of(vertex) {
             *vertex = updated;
             dirty.mark(index);
@@ -2652,6 +2762,7 @@ struct ReusedGpu {
     overlay_pipelines: [wgpu::RenderPipeline; PIPELINE_COUNT],
     reflected_pipelines: Option<[wgpu::RenderPipeline; PIPELINE_COUNT]>,
     attachment_pipelines: [wgpu::RenderPipeline; 20],
+    actor_shadows: Option<ActorShadows>,
 }
 
 /// Vertex index spans changed this frame. Spans closer than
@@ -2885,6 +2996,21 @@ mod tests {
     }
 
     #[test]
+    fn pixel_lit_vertices_name_their_actor_and_keep_cancelled_normals_short() {
+        let actors = PixelLitActors {
+            ranges: vec![(4..8, 7), (10..12, 2)],
+        };
+        let owners = [3, 4, 7, 8, 10, 11, 12].map(|vertex| actors.at(vertex));
+        assert_eq!(owners, [u32::MAX, 7, 7, u32::MAX, 2, 2, u32::MAX]);
+        assert_eq!(PixelLitActors::default().at(0), u32::MAX);
+
+        let cancelled = Vec3::new(0.0, 0.0, 0.001);
+        let length = |pixel_lit| Vec3::from(vertex_normal(cancelled, pixel_lit)).length();
+        assert!(length(true) < 0.01);
+        assert!((length(false) - 1.0).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn dirty_vertex_spans_merge_nearby_and_out_of_order_marks() {
         let mut dirty = DirtyVertexSpans::default();
         for index in [10, 11, 12, 50, 500, 30] {
@@ -3001,8 +3127,8 @@ mod tests {
                 has_lightmap: 0.0,
                 vertex_color: [255; 4],
                 normal: [0.0, 1.0, 0.0],
-                environment_map: 0.0,
-                coplanar_yield: 0.0,
+                flags: 0,
+                actor_lighting: u32::MAX,
                 lighting_coordinates: [0.0; 2],
                 lighting_index: u32::MAX,
                 uv_effect_scale: [0.0; 2],
@@ -3019,8 +3145,8 @@ mod tests {
                 has_lightmap: 0.0,
                 vertex_color: [255; 4],
                 normal: [0.0, 1.0, 0.0],
-                environment_map: 0.0,
-                coplanar_yield: 0.0,
+                flags: 0,
+                actor_lighting: u32::MAX,
                 lighting_coordinates: [0.0; 2],
                 lighting_index: u32::MAX,
                 uv_effect_scale: [0.0; 2],
@@ -3115,6 +3241,7 @@ mod tests {
             warp_portals: vec![],
             sky_zone: None,
             vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
         };
 
         let (bindings, surfaces) = material_bindings(&scene, 4, true);
@@ -3142,6 +3269,7 @@ mod tests {
                     warp_portals: vec![],
                     sky_zone: None,
                     vertex_opacities: Vec::new(),
+                    actor_lighting: Vec::new(),
                 },
                 3,
                 true,
@@ -3252,6 +3380,7 @@ mod tests {
             warp_portals: vec![],
             sky_zone: None,
             vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
         };
 
         let (_, surfaces) = material_bindings(&scene, 0, false);
@@ -3705,8 +3834,8 @@ mod tests {
             has_lightmap: 0.0,
             vertex_color: [255; 4],
             normal: [0.0, 1.0, 0.0],
-            environment_map: 0.0,
-            coplanar_yield: 0.0,
+            flags: 0,
+            actor_lighting: u32::MAX,
             lighting_coordinates: [0.0; 2],
             lighting_index: u32::MAX,
             uv_effect_scale: [0.0; 2],

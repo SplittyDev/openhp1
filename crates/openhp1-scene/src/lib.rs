@@ -12,13 +12,14 @@ pub use actor::{SceneActor, SceneActorAnimation, SceneActorRenderRange, SceneObj
 pub use coordinates::{render_to_unreal, unreal_to_render};
 pub use loader::LoadedScene;
 pub use openhp1_map::{
-    BspNode, LightAnimation, LightVisibility, LightmapImage, Rotator, SkyZone, TriangleMesh,
+    ActorLightKey, ActorLightSlot, ActorVertexLighting, BspNode, LightAnimation, LightVisibility,
+    LightmapImage, Rotator, SkyZone, TriangleMesh,
 };
 pub use openhp1_package::{GameProfile, GameSettings};
 pub use render::{
-    ActorSubmission, Corona, CoronaVisibility, RenderLight, RenderLightmap, RenderScene,
-    SurfaceMaterial, SurfaceMode, TextureImage, TextureMipImage, TransmissionMask, VertexOpacity,
-    WarpCoordinates, WarpPortal,
+    ActorLighting, ActorSubmission, Corona, CoronaVisibility, RenderLight, RenderLightmap,
+    RenderScene, SurfaceMaterial, SurfaceMode, TextureImage, TextureMipImage, TransmissionMask,
+    VertexOpacity, WarpCoordinates, WarpPortal,
 };
 pub use runtime::{
     apply_runtime_actions, apply_runtime_actions_with, initialize_runtime, initialize_runtime_with,

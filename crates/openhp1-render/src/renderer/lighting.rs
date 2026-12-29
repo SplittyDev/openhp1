@@ -1,10 +1,11 @@
 use std::{mem::size_of, ops::Range};
 
 use bytemuck::{Pod, Zeroable};
-use openhp1_scene::{LightmapImage, RenderScene};
+use openhp1_scene::{ActorLighting, LightmapImage, RenderScene, unreal_to_render};
 use wgpu::util::DeviceExt;
 
 use super::{
+    actor_shadow::ActorShadows,
     atlas::{AtlasRectangle, build_lightmap_atlas},
     pipeline::texture,
 };
@@ -26,6 +27,35 @@ struct GpuLight {
     effect: [u32; 4],
     animation: [i32; 4],
 }
+
+/// An actor's gathered lighting: the terms `FLightManager::LightAndFog`
+/// shades every vertex with, in render space.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuActor {
+    /// `w` is `2 * ScaleGlow`.
+    ambient: [f32; 4],
+    /// `w` is the specular scale.
+    eye: [f32; 4],
+    /// The specular threshold, whether incidence wraps, and the light count.
+    params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuActorLight {
+    position_radius: [f32; 4],
+    /// `w` is the falloff's inverse range.
+    color: [f32; 4],
+    /// `w` is `LightSource`.
+    direction: [f32; 4],
+    /// Whether the light darkens, and its shadow identity.
+    flags: [u32; 4],
+}
+
+/// Lights kept per actor. The light manager shades with at most three plus
+/// those still fading out. Matches `ACTOR_LIGHTS` in `scene.wgsl`.
+const ACTOR_LIGHTS: usize = 8;
 
 /// The light manager's two random tables.
 const LIGHT_RANDOMS: usize = 512;
@@ -55,6 +85,11 @@ pub(super) struct ModernLighting {
     dynamic_light_buffer: wgpu::Buffer,
     dynamic_light_slots: usize,
     random_buffer: wgpu::Buffer,
+    actor_buffer: wgpu::Buffer,
+    actor_light_buffer: wgpu::Buffer,
+    /// What `actor_buffer` and `actor_light_buffer` hold.
+    actors: Vec<GpuActor>,
+    actor_lights: Vec<GpuActorLight>,
     pub(super) bind_group: wgpu::BindGroup,
     /// What `lightmap_buffer` and `light_buffer` hold.
     lightmaps: Vec<GpuLightmap>,
@@ -74,6 +109,34 @@ impl ModernLighting {
                 storage_layout_entry(1),
                 storage_layout_entry(4),
                 storage_layout_entry(5),
+                storage_layout_entry(6),
+                storage_layout_entry(7),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::CubeArray,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -99,6 +162,7 @@ impl ModernLighting {
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         scene: &RenderScene,
+        shadows: &ActorShadows,
     ) -> Self {
         let visibility_images = visibility_images(scene);
         let atlas =
@@ -122,6 +186,15 @@ impl ModernLighting {
             "OpenHP1 modern light randoms",
             &light_randoms(scene),
         );
+        let slots = scene
+            .actor_lighting
+            .len()
+            .max(scene.actor_submissions.len())
+            .next_power_of_two();
+        let (actors, actor_lights) = gpu_actors(&scene.actor_lighting, slots);
+        let actor_buffer = storage_buffer(device, "OpenHP1 modern actors", &actors);
+        let actor_light_buffer =
+            storage_buffer(device, "OpenHP1 modern actor lights", &actor_lights);
         let visibility_texture = texture(
             device,
             queue,
@@ -158,6 +231,26 @@ impl ModernLighting {
                     resource: random_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: actor_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: actor_light_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: shadows.slot_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&shadows.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::Sampler(&shadows.sampler),
+                },
+                wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&visibility_view),
                 },
@@ -173,13 +266,19 @@ impl ModernLighting {
             dynamic_light_buffer,
             dynamic_light_slots,
             random_buffer,
+            actor_buffer,
+            actor_light_buffer,
             bind_group,
             visibility_rectangles: atlas.rectangles,
             atlas_size,
             memory_bytes: atlas.image.rgba.len()
                 + lightmaps.len() * size_of::<GpuLightmap>()
                 + (lights.len() + dynamic_light_slots) * size_of::<GpuLight>()
-                + LIGHT_RANDOMS * size_of::<f32>(),
+                + LIGHT_RANDOMS * size_of::<f32>()
+                + size_of_val(actors.as_slice())
+                + size_of_val(actor_lights.as_slice()),
+            actors,
+            actor_lights,
             lightmaps,
             lights,
             _visibility_texture: visibility_texture,
@@ -192,6 +291,7 @@ impl ModernLighting {
 
     pub(super) fn update(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
         if scene.dynamic_lights.len() > self.dynamic_light_slots
+            || scene.actor_lighting.len() > self.actors.len()
             || scene.realtime_lightmaps.len() != self.lightmaps.len()
             || scene
                 .realtime_lightmaps
@@ -214,6 +314,14 @@ impl ModernLighting {
         let (lightmaps, lights) = gpu_data(scene, &self.visibility_rectangles, self.atlas_size);
         upload_changes(queue, &self.lightmap_buffer, &mut self.lightmaps, lightmaps);
         upload_changes(queue, &self.light_buffer, &mut self.lights, lights);
+        let (actors, actor_lights) = gpu_actors(&scene.actor_lighting, self.actors.len());
+        upload_changes(queue, &self.actor_buffer, &mut self.actors, actors);
+        upload_changes(
+            queue,
+            &self.actor_light_buffer,
+            &mut self.actor_lights,
+            actor_lights,
+        );
         queue.write_buffer(
             &self.dynamic_light_buffer,
             0,
@@ -364,6 +472,68 @@ fn gpu_data(
     (lightmaps, lights)
 }
 
+/// Packs each actor's gathered lighting into one of `slots` entries, with
+/// `ACTOR_LIGHTS` lights apiece.
+fn gpu_actors(
+    records: &[Option<ActorLighting>],
+    slots: usize,
+) -> (Vec<GpuActor>, Vec<GpuActorLight>) {
+    let mut actors = vec![GpuActor::default(); slots];
+    let mut lights = vec![GpuActorLight::default(); slots * ACTOR_LIGHTS];
+    for ((actor, lights), record) in actors
+        .iter_mut()
+        .zip(lights.chunks_mut(ACTOR_LIGHTS))
+        .zip(records)
+    {
+        let Some(record) = record else {
+            continue;
+        };
+        let lighting = &record.lighting;
+        *actor = GpuActor {
+            ambient: lighting.ambient.extend(lighting.incidence_scale).to_array(),
+            eye: unreal_to_render(lighting.eye)
+                .extend(lighting.specular)
+                .to_array(),
+            params: [
+                lighting.specular_threshold,
+                f32::from(lighting.wrapped),
+                lighting.slots.len().min(ACTOR_LIGHTS) as f32,
+                0.0,
+            ],
+        };
+        for ((packed, slot), &light_actor) in lights
+            .iter_mut()
+            .zip(&lighting.slots)
+            .zip(&record.light_actors)
+        {
+            *packed = GpuActorLight {
+                position_radius: unreal_to_render(slot.location)
+                    .extend(slot.radius)
+                    .to_array(),
+                color: slot.color.extend(slot.inverse_range).to_array(),
+                direction: unreal_to_render(slot.direction)
+                    .extend(f32::from(slot.source))
+                    .to_array(),
+                flags: [
+                    u32::from(slot.dark),
+                    light_identity(light_actor.unwrap_or(usize::MAX)),
+                    0,
+                    0,
+                ],
+            };
+        }
+    }
+    (actors, lights)
+}
+
+/// How a shadow slot names the light a scene actor emits; zero names none.
+fn light_identity(actor_index: usize) -> u32 {
+    u32::try_from(actor_index)
+        .ok()
+        .and_then(|index| index.checked_add(1))
+        .unwrap_or(0)
+}
+
 /// Packs this frame's dynamic lights into `slots` entries; unused slots stay
 /// zeroed, which the shader skips. A negative visibility scale marks a light
 /// without a shadow mask.
@@ -416,7 +586,7 @@ fn gpu_light(
             active,
             u32::from(light.special_lit),
         ],
-        animation: [wave_offset, 0, 0, 0],
+        animation: [wave_offset, light_identity(light.actor_index) as i32, 0, 0],
     }
 }
 
@@ -424,10 +594,70 @@ fn gpu_light(
 mod tests {
     use glam::Vec3;
     use openhp1_scene::{
-        LightVisibility, RenderLight, RenderLightmap, SurfaceMaterial, TriangleMesh,
+        ActorLightKey, ActorLightSlot, ActorVertexLighting, LightVisibility, RenderLight,
+        RenderLightmap, SurfaceMaterial, TriangleMesh,
     };
 
     use super::*;
+
+    #[test]
+    fn packs_gathered_actor_lights_in_render_space() {
+        let slot = ActorLightSlot {
+            key: ActorLightKey::Static(0),
+            location: Vec3::new(1.0, 2.0, 3.0),
+            radius: 100.0,
+            inverse_range: 0.01,
+            color: Vec3::new(0.1, 0.2, 0.3),
+            dark: true,
+            source: 1,
+            direction: Vec3::X,
+        };
+        let mut light_actors = vec![Some(4); ACTOR_LIGHTS + 2];
+        light_actors[1] = None;
+        let record = ActorLighting {
+            vertices: 0..3,
+            unlit: false,
+            lighting: ActorVertexLighting {
+                ambient: Vec3::splat(0.25),
+                incidence_scale: 2.0,
+                wrapped: true,
+                specular: 6.0,
+                specular_threshold: 0.5,
+                eye: Vec3::new(7.0, 8.0, 9.0),
+                slots: vec![slot; ACTOR_LIGHTS + 2],
+                ..Default::default()
+            },
+            light_actors,
+        };
+        let (actors, lights) = gpu_actors(&[None, Some(record)], 4);
+        assert_eq!((actors.len(), lights.len()), (4, 4 * ACTOR_LIGHTS));
+        assert_eq!(actors[0], GpuActor::default());
+        assert_eq!(actors[1].ambient, [0.25, 0.25, 0.25, 2.0]);
+        assert_eq!(
+            actors[1].eye,
+            unreal_to_render(Vec3::new(7.0, 8.0, 9.0))
+                .extend(6.0)
+                .to_array()
+        );
+        // More lights than fit are dropped, not spilled into the next actor.
+        assert_eq!(actors[1].params, [0.5, 1.0, ACTOR_LIGHTS as f32, 0.0]);
+        assert_eq!(lights[2 * ACTOR_LIGHTS], GpuActorLight::default());
+        let first = lights[ACTOR_LIGHTS];
+        assert_eq!(
+            first.position_radius,
+            unreal_to_render(slot.location).extend(100.0).to_array()
+        );
+        assert_eq!(
+            first.direction,
+            unreal_to_render(Vec3::X).extend(1.0).to_array()
+        );
+        assert_eq!(first.flags, [1, 5, 0, 0]);
+        assert_eq!(lights[ACTOR_LIGHTS + 1].flags[1], 0);
+        assert!(
+            crate::renderer::SCENE_SHADER
+                .contains(&format!("const ACTOR_LIGHTS = {ACTOR_LIGHTS}u;"))
+        );
+    }
 
     #[test]
     fn packs_authored_light_range_visibility_and_unclamped_ambient() {
@@ -476,6 +706,7 @@ mod tests {
             warp_portals: Vec::new(),
             sky_zone: None,
             vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
         };
         let (lightmaps, lights) = gpu_data(
             &scene,

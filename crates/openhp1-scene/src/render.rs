@@ -2,7 +2,8 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use glam::{Mat3, Vec3};
 use openhp1_map::{
-    LightActor, LightAnimation, LightVisibility, LightmapImage, SkyZone, TriangleMesh, light_color,
+    ActorVertexLighting, LightActor, LightAnimation, LightVisibility, LightmapImage, SkyZone,
+    TriangleMesh, light_color,
 };
 use openhp1_physics::BspCollision;
 
@@ -370,6 +371,19 @@ impl Default for SurfaceMaterial {
     }
 }
 
+/// A lit mesh actor's lighting as the light manager last gathered it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActorLighting {
+    /// The actor's vertices in [`RenderScene::mesh`].
+    pub vertices: Range<usize>,
+    /// Whether the whole actor is shaded as unlit.
+    pub unlit: bool,
+    /// The gathered lights, in Unreal space.
+    pub lighting: ActorVertexLighting,
+    /// The scene actor that emits each of the gathered lights.
+    pub light_actors: Vec<Option<usize>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct RenderScene {
     pub mesh: TriangleMesh,
@@ -399,6 +413,10 @@ pub struct RenderScene {
     pub sky_zone: Option<SkyZone>,
     /// Vertex ranges whose alpha replaces their material opacity.
     pub vertex_opacities: Vec<VertexOpacity>,
+    /// Gathered lighting of each lit mesh actor, by scene actor index. The
+    /// vertex colours already include it; an actor without an entry has only
+    /// its vertex colours.
+    pub actor_lighting: Vec<Option<ActorLighting>>,
 }
 
 /// A per-frame alpha for a contiguous vertex range, such as one HP2 Lumos
@@ -581,6 +599,7 @@ mod tests {
             warp_portals: Vec::new(),
             sky_zone: None,
             vertex_opacities: Vec::new(),
+            actor_lighting: Vec::new(),
         };
 
         assert!(scene.set_light_brightness(7, 128));

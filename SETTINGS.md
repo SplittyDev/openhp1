@@ -73,6 +73,8 @@ AmbientOcclusion=XeGTAO
 AntiAliasing=SMAA
 Bloom=false
 VolumetricLighting=false
+ActorPixelLighting=true
+ActorShadows=true
 ```
 
 ## `[OpenHP1.GameData]`
@@ -173,8 +175,11 @@ These settings apply when `Renderer=Modern`.
 | `AntiAliasing` | `SMAA` | `Off`, `FXAA`, `SMAA` | Chooses the Modern renderer's edge-smoothing method, or disables it. |
 | `Bloom` | `false` | `true`, `false` | Turns the soft glow around bright areas off or on. |
 | `VolumetricLighting` | `false` | `true`, `false` | Turns depth-aware atmospheric scattering around authored lights off or on. |
+| `ActorPixelLighting` | `true` | `true`, `false` | Lights characters and objects smoothly at every pixel. When false, light is calculated only at the corners of their polygons, as in the original. |
+| `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. |
 
-`Bloom` and `VolumetricLighting` also accept `1`, `on`, `0`, and `off`.
+`Bloom`, `VolumetricLighting`, `ActorPixelLighting` and `ActorShadows` also accept
+`1`, `on`, `0`, and `off`.
 `ToneMapper=Classic` is accepted as an older name for `Reinhard`, and
 `AmbientOcclusion=GTAO` is accepted as a shorter name for `XeGTAO`. Older shared
 `Brightness` and `Contrast` values are used for the selected tone mapper when

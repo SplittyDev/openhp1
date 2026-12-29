@@ -56,7 +56,7 @@ struct RealtimeLight {
     effect: vec4<u32>,
     // `x` is the wave time term of LE_SlowWave, LE_FastWave and
     // LE_Interference: trunc(TimeSeconds * 2^20 / LightPeriod) plus
-    // LightPhase * 256.
+    // LightPhase * 256. `y` is the light's shadow identity.
     animation: vec4<i32>,
 };
 
@@ -82,6 +82,56 @@ var<storage, read> dynamic_lights: array<RealtimeLight>;
 @group(2) @binding(5)
 var<storage, read> light_randoms: array<f32>;
 
+// An actor's lights as the light manager gathered them (`GpuActor` and
+// `GpuActorLight`).
+struct ActorLighting {
+    ambient: vec4<f32>,
+    eye: vec4<f32>,
+    params: vec4<f32>,
+};
+
+struct ActorLight {
+    position_radius: vec4<f32>,
+    color: vec4<f32>,
+    direction: vec4<f32>,
+    flags: vec4<u32>,
+};
+
+const ACTOR_LIGHTS = 8u;
+
+@group(2) @binding(6)
+var<storage, read> actor_lightings: array<ActorLighting>;
+
+@group(2) @binding(7)
+var<storage, read> actor_lights: array<ActorLight>;
+
+// The lights whose actor shadows are in the cube array.
+struct ActorShadowSlot {
+    radius: f32,
+    strength: f32,
+    light: u32,
+    padding: u32,
+};
+
+const ACTOR_SHADOW_SLOTS = 8u;
+const ACTOR_SHADOW_NEAR = 1.0;
+// World units a receiver may lie behind an actor surface and stay lit.
+const ACTOR_SHADOW_BIAS = 1.5;
+// Texels between the filter's samples.
+const ACTOR_SHADOW_SOFTNESS = 1.5;
+
+@group(2) @binding(8)
+var<uniform> actor_shadow_slots: array<ActorShadowSlot, ACTOR_SHADOW_SLOTS>;
+
+@group(2) @binding(9)
+var actor_shadow_maps: texture_depth_cube_array;
+
+@group(2) @binding(10)
+var actor_shadow_sampler: sampler_comparison;
+
+const VERTEX_ENVIRONMENT_MAP = 1u;
+const VERTEX_COPLANAR_YIELD = 2u;
+
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) texture_coordinates: vec2<f32>,
@@ -97,6 +147,8 @@ struct VertexOutput {
     @location(10) detail_texture_coordinates: vec2<f32>,
     @location(11) @interpolate(flat) attachment_flags: vec2<u32>,
     @location(12) eye_z: f32,
+    @location(13) @interpolate(flat) actor_lighting: u32,
+    @location(14) normal_length: f32,
 };
 
 @vertex
@@ -108,7 +160,7 @@ fn vertex_main(
     @location(4) has_lightmap: f32,
     @location(5) vertex_color: vec4<f32>,
     @location(6) normal: vec3<f32>,
-    @location(7) environment_map: f32,
+    @location(7) flags: u32,
     @location(8) lighting_coordinates: vec2<f32>,
     @location(9) lighting_index: u32,
     @location(10) uv_effect_scale: vec2<f32>,
@@ -116,18 +168,18 @@ fn vertex_main(
     @location(12) macro_texture_coordinates: vec2<f32>,
     @location(13) detail_texture_coordinates: vec2<f32>,
     @location(14) attachment_flags: vec2<u32>,
-    @location(15) coplanar_yield: f32,
+    @location(15) actor_lighting: u32,
 ) -> VertexOutput {
     var output: VertexOutput;
     output.clip_position = camera.view_projection * vec4(position, 1.0);
     // A moving-brush polygon on a same-facing world surface comes after that
     // surface in Render.dll's coplanar chain, which its span buffer draws in
     // order, so the world surface wins where both cover a pixel.
-    if coplanar_yield > 0.5 {
+    if (flags & VERTEX_COPLANAR_YIELD) != 0u {
         output.clip_position.z += COPLANAR_YIELD_DEPTH * output.clip_position.w;
     }
     output.environment_color = vec4(-1.0);
-    if environment_map > 0.5 {
+    if (flags & VERTEX_ENVIRONMENT_MAP) != 0u {
         let incident_offset = position - camera.camera_position.xyz;
         let incident = incident_offset * inverseSqrt(max(dot(incident_offset, incident_offset), 0.00000001));
         let world_normal = normal * inverseSqrt(max(dot(normal, normal), 0.00000001));
@@ -164,7 +216,9 @@ fn vertex_main(
     output.vertex_color = vertex_color;
     output.world_position = position;
     output.world_normal = normal;
+    output.normal_length = length(normal);
     output.lighting_index = lighting_index;
+    output.actor_lighting = actor_lighting;
     output.lighting_coordinates = lighting_coordinates;
     output.macro_texture_coordinates = macro_texture_coordinates;
     output.detail_texture_coordinates = detail_texture_coordinates;
@@ -565,6 +619,9 @@ fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f
             color.a * input.environment_color.a,
         );
     }
+    if input.lighting_index == 0xffffffffu && input.actor_lighting != 0xffffffffu {
+        return vec4(color.rgb * actor_light(input), color.a);
+    }
     if input.lighting_index == 0xffffffffu {
         return apply_vertex_light(input, color);
     }
@@ -712,6 +769,9 @@ fn add_realtime_light(
             }
         }
     }
+    if strength > 0.0 {
+        strength *= actor_shadow(u32(light.animation.y), light.position_radius.xyz, world_position);
+    }
     // LE_TorchWaver, LE_FireWaver and LE_WateryShimmer scale each texel by
     // a random factor (HP1 `0x10b03430`).
     let random = texel_index & 0xffu;
@@ -726,6 +786,101 @@ fn add_realtime_light(
         return max(illumination - contribution, vec3(0.0));
     }
     return illumination + contribution;
+}
+
+// `FLightManager::LightAndFog` (HP1 `0x10b02b10`) evaluated per pixel instead
+// of per vertex; `ActorVertexLighting::color` is the vertex version.
+fn actor_light(input: VertexOutput) -> vec3<f32> {
+    let lighting = actor_lightings[input.actor_lighting];
+    let position = input.world_position;
+    // Opposite faces of a two-sided mesh cancel at their shared vertices, and
+    // the light manager shades with the near-zero normal that leaves. Undo
+    // only the shortening that interpolation adds.
+    let normal = input.world_normal * inverseSqrt(max(dot(input.world_normal, input.world_normal), 0.00000001))
+        * min(input.normal_length, 1.0);
+    let view = position - lighting.eye.xyz;
+    let view_squared = max(dot(view, view), 0.0001);
+    let first = input.actor_lighting * ACTOR_LIGHTS;
+    var color = lighting.ambient.rgb;
+    for (var index = first; index < first + u32(lighting.params.z); index++) {
+        let light = actor_lights[index];
+        let offset = light.position_radius.xyz - position;
+        let distance_squared = max(dot(offset, offset), 0.0001);
+        let distance = sqrt(distance_squared);
+        var toward = offset;
+        var incidence = dot(offset, normal) / distance;
+        if light.direction.w == 2.0 {
+            toward = normal * distance;
+            incidence = 1.0;
+        } else if light.direction.w == 1.0 {
+            toward = light.direction.xyz * distance;
+            incidence = dot(normal, light.direction.xyz);
+        }
+        if lighting.params.y != 0.0 {
+            incidence = (incidence + 1.0) * (incidence + 1.0) - 1.5;
+        }
+        incidence = max(incidence * lighting.ambient.w, 0.0);
+        if lighting.eye.w > 0.0 {
+            let reflected = toward - normal * (2.0 * dot(toward, normal));
+            let along = max(dot(reflected, view), 0.0);
+            let highlight = along / (distance_squared * view_squared) * along - lighting.params.x;
+            incidence += lighting.eye.w * max(highlight, 0.0);
+        }
+        if incidence > 0.0 {
+            let falloff = min((light.position_radius.w - distance) * light.color.w, 1.0);
+            color += light.color.rgb * (falloff * incidence);
+            if light.flags.x != 0u {
+                color = max(color, vec3(0.0));
+            }
+        }
+    }
+    // The original's unsigned compare turns a negative total into one.
+    return select(min(color, vec3(1.0)), vec3(1.0), color < vec3(0.0));
+}
+
+// How much of a light's reach to `position` actors leave open.
+fn actor_shadow(identity: u32, light_position: vec3<f32>, position: vec3<f32>) -> f32 {
+    if identity == 0u {
+        return 1.0;
+    }
+    for (var slot = 0u; slot < ACTOR_SHADOW_SLOTS; slot++) {
+        let shadow = actor_shadow_slots[slot];
+        if shadow.light == identity {
+            return 1.0 - shadow.strength * actor_shadow_coverage(slot, shadow.radius, position - light_position);
+        }
+    }
+    return 1.0;
+}
+
+fn actor_shadow_coverage(slot: u32, radius: f32, offset: vec3<f32>) -> f32 {
+    // Cube faces store perspective depth along their own axis.
+    let axis = abs(offset);
+    let depth = max(axis.x, max(axis.y, axis.z)) - ACTOR_SHADOW_BIAS;
+    if depth <= ACTOR_SHADOW_NEAR || depth >= radius {
+        return 0.0;
+    }
+    let reference = radius / (radius - ACTOR_SHADOW_NEAR) * (1.0 - ACTOR_SHADOW_NEAR / depth);
+    let direction = normalize(offset);
+    let helper = select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), abs(direction.y) > 0.9);
+    let right = normalize(cross(helper, direction));
+    let up = cross(direction, right);
+    let spacing = ACTOR_SHADOW_SOFTNESS * 2.0 / f32(textureDimensions(actor_shadow_maps).x);
+    var open = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let sample_direction = direction + (right * f32(x) + up * f32(y)) * spacing;
+            // A tent filter: 1, 2 and 4 sixteenths by distance from the middle.
+            let weight = f32((2 - abs(x)) * (2 - abs(y))) / 16.0;
+            open += weight * textureSampleCompareLevel(
+                actor_shadow_maps,
+                actor_shadow_sampler,
+                sample_direction,
+                slot,
+                reference,
+            );
+        }
+    }
+    return 1.0 - open;
 }
 
 // `GMath.SinTab`: 16384 samples of a 65536-unit turn.

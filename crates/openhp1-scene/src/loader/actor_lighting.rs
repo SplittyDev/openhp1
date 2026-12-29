@@ -6,7 +6,7 @@
 //! viewpoint. The scene therefore relights every drawn lit actor once a
 //! frame.
 
-use openhp1_map::{ActorLightingFrame, DynamicActorLight, LightAnimation};
+use openhp1_map::{ActorLightKey, ActorLightingFrame, DynamicActorLight, LightAnimation};
 use rayon::prelude::*;
 
 use super::*;
@@ -110,6 +110,7 @@ impl LoadedScene {
                 *entry = true;
             }
         }
+        self.refresh_actor_lighting_records(&sprites);
         let relights = (0..self.actors.len())
             .map(|actor_index| {
                 let sprite = sprites[actor_index];
@@ -151,6 +152,58 @@ impl LoadedScene {
     /// gather repeated in the same frame does not fade further.
     pub fn light_canvas_actor(&mut self, actor_index: usize) -> Result<()> {
         self.relight_actor_vertices_at(actor_index).map(|_| ())
+    }
+
+    /// Points every lighting record at its actor's current vertices, and
+    /// drops those of actors that are no longer lit meshes.
+    fn refresh_actor_lighting_records(&mut self, sprites: &[bool]) {
+        for (actor_index, entry) in self.render.actor_lighting.iter_mut().enumerate() {
+            let vertices = self
+                .actors
+                .get(actor_index)
+                .and_then(|actor| actor.render.as_ref())
+                .filter(|_| {
+                    !sprites[actor_index] && self.actor_states[actor_index].actor.draw_type != 8
+                })
+                .map(|render| render.vertices.clone());
+            match (vertices, &mut *entry) {
+                (Some(vertices), Some(lighting)) => lighting.vertices = vertices,
+                (None, entry) => *entry = None,
+                (Some(_), None) => {}
+            }
+        }
+    }
+
+    /// Keeps the lighting an actor's vertices were shaded with for the
+    /// renderer. Returns whether it changed.
+    pub(super) fn record_actor_lighting(
+        &mut self,
+        actor_index: usize,
+        vertices: Range<usize>,
+        unlit: bool,
+        lighting: &ActorVertexLighting,
+    ) -> bool {
+        let light_actors = lighting
+            .slots
+            .iter()
+            .map(|slot| match slot.key {
+                ActorLightKey::Static(export) => self.map_export_actors.get(&export).copied(),
+                ActorLightKey::Dynamic(actor) => Some(actor),
+            })
+            .collect();
+        let records = &mut self.render.actor_lighting;
+        if records.len() < self.actors.len() {
+            records.resize(self.actors.len(), None);
+        }
+        let record = Some(crate::ActorLighting {
+            vertices,
+            unlit,
+            lighting: lighting.clone(),
+            light_actors,
+        });
+        let changed = records[actor_index] != record;
+        records[actor_index] = record;
+        changed
     }
 
     /// Gathers `actor_index`'s lights for the current frame.

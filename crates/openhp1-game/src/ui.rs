@@ -2302,6 +2302,35 @@ impl GameUi {
                         !self.graphics.renderer.volumetric_lighting;
                     self.action = Some(Action::ApplyGraphics(self.graphics));
                 }
+                if option_checkbox(
+                    ui,
+                    scale,
+                    205.0,
+                    385.0,
+                    &self.textures.checkbox_off,
+                    &self.textures.checkbox_on,
+                    "Pixel Lighting",
+                    LABEL,
+                    self.graphics.renderer.actor_pixel_lighting,
+                ) {
+                    self.graphics.renderer.actor_pixel_lighting =
+                        !self.graphics.renderer.actor_pixel_lighting;
+                    self.action = Some(Action::ApplyGraphics(self.graphics));
+                }
+                if option_checkbox(
+                    ui,
+                    scale,
+                    365.0,
+                    385.0,
+                    &self.textures.checkbox_off,
+                    &self.textures.checkbox_on,
+                    "Shadows",
+                    LABEL,
+                    self.graphics.renderer.actor_shadows,
+                ) {
+                    self.graphics.renderer.actor_shadows = !self.graphics.renderer.actor_shadows;
+                    self.action = Some(Action::ApplyGraphics(self.graphics));
+                }
             }
         }
 
