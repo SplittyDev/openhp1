@@ -117,7 +117,7 @@ impl ScriptRuntime {
             let pawn_class = self
                 .resolved_object(&pawn_class)
                 .map_err(|error| error.to_string())?;
-            let mut pawn_instance = if pawn_actor == actor {
+            let pawn_instance = if pawn_actor == actor {
                 instance.clone()
             } else {
                 self.instances
@@ -126,23 +126,34 @@ impl ScriptRuntime {
                     .ok_or_else(|| format!("MakeNoise pawn {pawn_actor} instance is active"))?
             };
 
-            let should_hear = pawn_actor != noise_actor
-                && !self.destroyed.contains(&pawn_actor)
-                && self.can_hear_noise(
-                    actor_class,
-                    instance,
-                    &noise_class,
-                    &noise_instance,
-                    &pawn_class,
-                    &mut pawn_instance,
-                    loudness,
-                )?;
-            if pawn_actor == actor {
-                *instance = pawn_instance;
-            } else {
-                self.instances.insert(pawn_actor, pawn_instance);
+            let (should_hear, stimulus) =
+                if pawn_actor != noise_actor && !self.destroyed.contains(&pawn_actor) {
+                    self.can_hear_noise(
+                        actor_class,
+                        instance,
+                        &noise_class,
+                        &noise_instance,
+                        &pawn_class,
+                        &pawn_instance,
+                        loudness,
+                    )?
+                } else {
+                    (false, None)
+                };
+            // The copy must be gone before the pawn changes, or the change
+            // would copy every field.
+            drop(pawn_instance);
+            if let Some(stimulus) = stimulus.map(Value::Float) {
+                if pawn_actor == actor {
+                    self.set_actor_value(&pawn_class, instance, "Stimulus", stimulus)?;
+                } else if let Some(mut pawn_instance) = self.instances.remove(&pawn_actor) {
+                    let result =
+                        self.set_actor_value(&pawn_class, &mut pawn_instance, "Stimulus", stimulus);
+                    self.instances.insert(pawn_actor, pawn_instance);
+                    result?;
+                }
             }
-            if pawn_actor != noise_actor && !self.destroyed.contains(&pawn_actor) && should_hear {
+            if should_hear {
                 let arguments = vec![Value::Float(loudness), Value::Object(source_handle)];
                 if pawn_actor == actor {
                     self.call_actor_event(
@@ -232,6 +243,8 @@ impl ScriptRuntime {
         )
     }
 
+    /// Whether the listener hears the noise, and the `Stimulus` the noise leaves it
+    /// with, if any.
     #[allow(clippy::too_many_arguments)]
     fn can_hear_noise(
         &mut self,
@@ -240,9 +253,9 @@ impl ScriptRuntime {
         noise_class: &ResolvedObject,
         noise: &InstanceState,
         listener_class: &ResolvedObject,
-        listener: &mut InstanceState,
+        listener: &InstanceState,
         loudness: f32,
-    ) -> std::result::Result<bool, String> {
+    ) -> std::result::Result<(bool, Option<f32>), String> {
         let noise_is_player = self.actor_bool(noise_class, noise, "bIsPlayer")?;
         let noise_enemy_is_player =
             self.actor_object(noise_class, noise, "Enemy")?
@@ -281,13 +294,13 @@ impl ScriptRuntime {
                     .class_has_name(source_class, listener_name)
                     .map_err(|error| error.to_string())?
             {
-                return Ok(false);
+                return Ok((false, None));
             }
         } else if self
             .class_has_name(listener_class, "PlayerPawn")
             .map_err(|error| error.to_string())?
         {
-            return Ok(false);
+            return Ok((false, None));
         }
 
         let source_location =
@@ -300,18 +313,22 @@ impl ScriptRuntime {
             && noise_is_player
             && self.same_team(listener_class, listener, noise_class, noise)?;
         if distance_squared > (4_000.0 * loudness).powi(2) {
-            return Ok(false);
+            return Ok((false, None));
         }
+        let mut heard = None;
         if !team_mate {
             let perceived = (1_200_000.0 / distance_squared).min(2.0);
             let alertness = self.actor_float_any(listener_class, listener, "Alertness")?;
             let stimulus = loudness * perceived + alertness * perceived.min(0.5);
-            self.set_actor_value(listener_class, listener, "Stimulus", Value::Float(stimulus))?;
+            heard = Some(stimulus);
             if stimulus < self.actor_float_any(listener_class, listener, "HearingThreshold")? {
-                return Ok(false);
+                return Ok((false, heard));
             }
         }
-        Ok(self.has_line_of_sight(source_location, listener_location))
+        Ok((
+            self.has_line_of_sight(source_location, listener_location),
+            heard,
+        ))
     }
 
     fn same_team(

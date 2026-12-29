@@ -627,7 +627,40 @@ struct FieldInfo {
     special_write: bool,
 }
 
-type InstanceState = HashMap<ObjectId, StoredValue>;
+/// An object's property values. Copies share one map until either side
+/// changes it, because native code often copies a whole actor to read a few
+/// of its fields while it goes on using the world.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct InstanceState(Arc<HashMap<ObjectId, StoredValue>>);
+
+impl std::ops::Deref for InstanceState {
+    type Target = HashMap<ObjectId, StoredValue>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for InstanceState {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl FromIterator<(ObjectId, StoredValue)> for InstanceState {
+    fn from_iter<T: IntoIterator<Item = (ObjectId, StoredValue)>>(values: T) -> Self {
+        Self(Arc::new(values.into_iter().collect()))
+    }
+}
+
+impl<'a> IntoIterator for &'a InstanceState {
+    type Item = (&'a ObjectId, &'a StoredValue);
+    type IntoIter = std::collections::hash_map::Iter<'a, ObjectId, StoredValue>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
 type ArgumentBindings = Arc<Vec<(i32, usize, bool)>>;
 
 struct FrameZeroValues {

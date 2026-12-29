@@ -1047,6 +1047,11 @@ nearby equivalent noises, then synchronously dispatches `HearNoise` to linked
 pawns that pass the original class, team, range, stimulus, and BSP-visibility
 checks.
 
+`InstanceState`, an object's property values, is copy-on-write. Cloning one to
+read a few fields is cheap, but changing either copy while both exist copies
+every field. Native code that writes an actor should drop its clone first, or
+take the instance out of the world and put it back.
+
 Visibility checks use `BspCollision::line_blocked`, which stops at the first
 blocker. Both it and the full line trace skip BSP subtrees whose bounds the
 line misses.
