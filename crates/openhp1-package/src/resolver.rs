@@ -4,7 +4,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -302,6 +302,9 @@ pub struct PackageStore {
     localized_paths: HashMap<String, PathBuf>,
     loaded: HashMap<String, Arc<Package>>,
     localized_loaded: HashMap<String, Arc<Package>>,
+    /// The localization files `localize` has read, by lowercase name; a
+    /// missing file has no values.
+    localization_files: Mutex<HashMap<String, LocalizationValues>>,
     system_dir: PathBuf,
     settings: GameSettings,
     default_ini: PathBuf,
@@ -311,6 +314,9 @@ pub struct PackageStore {
     /// file stamps they were read under.
     config_cache: Mutex<HashMap<(String, String, String), CachedConfigValues>>,
 }
+
+/// The first value of each key, by lowercase section and key.
+type LocalizationValues = HashMap<(String, String), String>;
 
 struct CachedConfigValues {
     files: Vec<PathBuf>,
@@ -420,6 +426,7 @@ impl PackageStore {
             localized_paths,
             loaded: HashMap::new(),
             localized_loaded: HashMap::new(),
+            localization_files: Mutex::new(HashMap::new()),
             system_dir,
             settings: settings.clone(),
             default_ini: ini_path,
@@ -577,16 +584,23 @@ impl PackageStore {
             .default_ini
             .parent()
             .filter(|directory| *directory != self.system_dir);
+        let entry = (section.to_ascii_lowercase(), key.to_ascii_lowercase());
         let lookup = |language: &str| {
-            let language_file = format!("{package}.{language}");
-            selected_directory
-                .into_iter()
-                .chain(std::iter::once(self.system_dir.as_path()))
-                .find_map(|directory| find_relative_file(directory, &language_file))
-                .and_then(|path| fs::read(path).ok())
-                .and_then(|bytes| {
-                    localization_value(&String::from_utf8_lossy(&bytes), section, key)
-                })
+            let language_file = format!("{package}.{language}").to_ascii_lowercase();
+            let mut files = self
+                .localization_files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let values = files.entry(language_file).or_insert_with_key(|file| {
+                selected_directory
+                    .into_iter()
+                    .chain(std::iter::once(self.system_dir.as_path()))
+                    .find_map(|directory| find_relative_file(directory, file))
+                    .and_then(|path| fs::read(path).ok())
+                    .map(|bytes| localization_values(&String::from_utf8_lossy(&bytes)))
+                    .unwrap_or_default()
+            });
+            values.get(&entry).cloned()
         };
         lookup(&self.language)
             .or_else(|| {
@@ -1205,33 +1219,49 @@ fn localization_value(contents: &str, section: &str, key: &str) -> Option<String
     ini_values(contents, section, key).into_iter().next()
 }
 
+fn localization_values(contents: &str) -> LocalizationValues {
+    let mut values = LocalizationValues::new();
+    for (section, key, value) in ini_entries(contents) {
+        values
+            .entry((section.to_ascii_lowercase(), key.to_ascii_lowercase()))
+            .or_insert_with(|| value.to_owned());
+    }
+    values
+}
+
 fn ini_values(contents: &str, section: &str, key: &str) -> Vec<String> {
-    let mut in_section = false;
-    let mut values = Vec::new();
-    for line in contents.lines().map(str::trim) {
+    ini_entries(contents)
+        .filter(|(entry_section, entry_key, _)| {
+            entry_section.eq_ignore_ascii_case(section) && entry_key.eq_ignore_ascii_case(key)
+        })
+        .map(|(_, _, value)| value.to_owned())
+        .collect()
+}
+
+/// Every section, key and unquoted value, in file order. Lines before the
+/// first section belong to none.
+fn ini_entries(contents: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+    let mut section = None;
+    contents.lines().map(str::trim).filter_map(move |line| {
         if line.starts_with('[') && line.ends_with(']') {
-            in_section = line[1..line.len() - 1].eq_ignore_ascii_case(section);
-            continue;
+            section = Some(&line[1..line.len() - 1]);
+            return None;
         }
-        if !in_section || line.starts_with(';') {
-            continue;
+        let section = section?;
+        if line.starts_with(';') {
+            return None;
         }
-        let Some((candidate, value)) = line.split_once('=') else {
-            continue;
-        };
-        if !candidate.trim().eq_ignore_ascii_case(key) {
-            continue;
-        }
+        let (key, value) = line.split_once('=')?;
         let value = value.trim();
-        values.push(
+        Some((
+            section,
+            key.trim(),
             value
                 .strip_prefix('"')
                 .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(value)
-                .to_owned(),
-        );
-    }
-    values
+                .unwrap_or(value),
+        ))
+    })
 }
 
 fn system_ini_stem(system_dir: &Path) -> Option<String> {
@@ -1502,6 +1532,12 @@ fn find_relative_directory(directory: &Path, relative: &Path) -> Option<PathBuf>
     Some(current)
 }
 
+/// The language in an extension such as `usa_uax`.
+fn language_suffix(path: &Path) -> Option<&str> {
+    let (language, _) = path.extension()?.to_str()?.split_once('_')?;
+    Some(language)
+}
+
 /// Registers the packages of one `Paths` directory the way `appFindPackageFile`
 /// (HP2 `Core.dll` `0x10155630`) searches it: for a language other than
 /// `int`, `Name.<language>_<ext>` is tried before `Name.<ext>`, and the first
@@ -1537,12 +1573,7 @@ fn scan_package_directory(
             continue;
         };
         let key = name.to_ascii_lowercase();
-        let suffix_language = language.and_then(|_| {
-            path.extension()
-                .and_then(|extension| extension.to_str())
-                .and_then(|extension| extension.split_once('_'))
-                .map(|(suffix_language, _)| suffix_language)
-        });
+        let suffix_language = language.and_then(|_| language_suffix(&path));
         let selected = language.unwrap_or("int");
         match suffix_language {
             None => {
@@ -2343,6 +2374,21 @@ mod tests {
         assert_eq!(store.localize("Menu", "all", "Only"), "Shared");
         assert_eq!(store.localize("Menu", "all", "Missing"), "");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn localization_keeps_the_first_value_and_ignores_case() {
+        let values = super::localization_values(
+            "Stray=0\n[All]\nTitle=\"First\"\n;Title=Comment\ntitle=Second\n[Other]\nTitle=Third\n",
+        );
+        let value = |section: &str| {
+            values
+                .get(&(section.to_owned(), "title".to_owned()))
+                .map(String::as_str)
+        };
+        assert_eq!(value("all"), Some("First"));
+        assert_eq!(value("other"), Some("Third"));
+        assert_eq!(values.len(), 2);
     }
 
     #[test]

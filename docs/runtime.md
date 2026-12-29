@@ -1617,7 +1617,7 @@ fire direction and updates its `bestAim` and `bestDist` output parameters.
 `Object.Localize` reads case-insensitive section/key values from the package's
 file for the selected language, retries `Package.int` for a missing key when
 that language is not `int` (as Core's `Localize` does), and returns an empty
-string when no entry is available.
+string when no entry is available. Each file is read once per map load.
 A package name containing `\` or `/` is a path relative to the `System`
 directory, as in HP2's `Cutscenes\00001PrivetIntro`; each directory matches
 case-insensitively.
