@@ -20,8 +20,11 @@ const MOVE_TRACE_PADDING: f32 = 2.0;
 const MOVE_HIT_EPSILON: f32 = 0.0001;
 /// The last `EMoverEncroachType` value that `MoveActor` sweeps.
 const ME_IGNORE_WHEN_ENCROACH: u8 = 3;
+const COLLIDE_ORIENTED_CYLINDER: u8 = 1;
 const COLLIDE_BOX: u8 = 2;
 const COLLIDE_SHAPE: u8 = 3;
+const COLLIDE_ALIGNED_OVAL_CYLINDER: u8 = 4;
+const COLLIDE_ORIENTED_OVAL_CYLINDER: u8 = 5;
 /// `AActor::FindBase`'s downward trace length (HP2 `Engine.dll` float at
 /// `0x1047aa5c`, HP1 `0x104737e8`).
 const FIND_BASE_DISTANCE: f32 = 8.0;
@@ -192,7 +195,7 @@ impl ScriptRuntime {
             location: start,
             height: extent.z,
             radius: extent.x,
-            width: extent.y,
+            width: 0.0,
             rotation: Mat3::IDENTITY,
             collide_type: 0,
             b_static: false,
@@ -298,8 +301,7 @@ impl ScriptRuntime {
     ) -> std::result::Result<MovementHit, String> {
         let trace = self.collision_actor(actor, class, instance)?;
         let extent = collision_actor_local_extents(&trace);
-        let mut mover_trace = trace.clone();
-        mover_trace.location = start;
+        let mover_trace = line_check_source(&trace, start);
         let mut nearest = self
             .collision
             .as_ref()
@@ -1110,8 +1112,7 @@ impl ScriptRuntime {
             base = self.actor_object(class, instance, "Level")?;
         }
         let owners = self.actor_owner_chain(class, instance)?;
-        let mut trace = source.clone();
-        trace.location = start;
+        let trace = line_check_source(&source, start);
         self.ensure_collision_actors(actor, instance)?;
         for other_actor in 0..self.collision_actors.len() {
             if other_actor == actor
@@ -1560,7 +1561,7 @@ impl ScriptRuntime {
             if other.brush.is_some() && !other.b_static {
                 continue;
             }
-            let other_center = collision_actor_center(other);
+            let other_center = collision_actor_check_center(other);
             let other_extents = collision_actor_check_extents(other);
             if other_center.x + other_extents.x < minimum.x
                 || other_center.y + other_extents.y < minimum.y
@@ -1647,7 +1648,7 @@ impl ScriptRuntime {
         }
         self.ensure_collision_actors(actor, instance)?;
         let extents = collision_actor_world_extents(candidate);
-        let center = collision_actor_center(candidate);
+        let center = collision_actor_check_center(candidate);
         let minimum = center - extents;
         let maximum = center + extents;
         let candidate_count = self.collision_actors_by_min_x.partition_point(|&other| {

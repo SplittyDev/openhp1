@@ -128,7 +128,27 @@ pub(super) fn collision_actor_local_extents(actor: &CollisionActor) -> Vec3 {
     }
 }
 
+/// The center of an actor's collision primitive.
+///
+/// The generic `UPrimitive` aligned cylinder stands `CollisionWidth` above
+/// `Location`: its `PointCheck` (HP1 `Engine.dll` `0x103fa453`, HP2
+/// `0x10406783`), `LineCheck` (HP2 `0x10406ba7`), and world
+/// `GetCollisionBoundingBox` (HP1 `0x103fa2f0`, HP2 `0x10406640`) all add it
+/// to `Location.Z`.
 pub(super) fn collision_actor_center(actor: &CollisionActor) -> Vec3 {
+    if uses_generic_primitive(actor) {
+        actor.location + Vec3::Z * actor.width
+    } else {
+        collision_actor_check_center(actor)
+    }
+}
+
+/// The point an actor is checked from against another actor's primitive.
+///
+/// `AActor::IsOverlapping` (HP2 `0x103809c0`) and
+/// `FCollisionHash::ActorEncroachmentCheck` (HP2 `0x1036c6c8`) pass the
+/// checking actor's plain `Location`, without its own cylinder offset.
+pub(super) fn collision_actor_check_center(actor: &CollisionActor) -> Vec3 {
     if actor.collide_type == COLLIDE_SHAPE
         && let Some((minimum, maximum)) = actor.shape_bounds
     {
@@ -136,6 +156,33 @@ pub(super) fn collision_actor_center(actor: &CollisionActor) -> Vec3 {
     } else {
         actor.location
     }
+}
+
+/// Whether `AActor::GetPrimitive` (HP1 `0x1037a880`, HP2 `0x103815e0`)
+/// selects the engine's generic `UPrimitive`. The box, oriented, and oval
+/// types have primitives of their own, and `CT_Shape` uses its mesh or brush
+/// when it has one.
+fn uses_generic_primitive(actor: &CollisionActor) -> bool {
+    actor.brush.is_none()
+        && match actor.collide_type {
+            COLLIDE_ORIENTED_CYLINDER
+            | COLLIDE_BOX
+            | COLLIDE_ALIGNED_OVAL_CYLINDER
+            | COLLIDE_ORIENTED_OVAL_CYLINDER => false,
+            COLLIDE_SHAPE => actor.shape_bounds.is_none(),
+            _ => true,
+        }
+}
+
+/// `actor` as the source of a `SingleLineCheck` from `start`, which traces
+/// its extent from that exact point rather than from its cylinder's center.
+pub(super) fn line_check_source(actor: &CollisionActor, start: Vec3) -> CollisionActor {
+    let mut source = actor.clone();
+    source.location = start;
+    if uses_generic_primitive(&source) {
+        source.width = 0.0;
+    }
+    source
 }
 
 /// The extent `AActor::GetCylinderExtent` gives the primitive checks: a
@@ -360,7 +407,7 @@ pub(super) fn sweep_collision_actors(
             current_location,
             current_location + delta,
             current_extents,
-            other.location,
+            collision_actor_center(other),
             collision_actor_local_extents(other),
             Mat3::IDENTITY,
         )
@@ -371,7 +418,7 @@ pub(super) fn sweep_collision_actors(
             current_location + delta,
             current.height,
             current.radius,
-            other.location,
+            collision_actor_center(other),
             other.height,
             other.radius,
         )
@@ -387,9 +434,18 @@ fn actor_collision_sweep(hit: openhp1_physics::ActorCollisionHit) -> CollisionSw
     }
 }
 
+/// Whether `first`, checked from its own location, overlaps `second`'s
+/// collision primitive.
 pub(super) fn collision_actors_overlap(first: &CollisionActor, second: &CollisionActor) -> bool {
     if let Some(brush) = &first.brush {
-        let Some((center, extents)) = collision_actor_world_bounds(second) else {
+        let (center, extents) = if second.brush.is_none() {
+            (
+                collision_actor_check_center(second),
+                collision_actor_world_extents(second),
+            )
+        } else if let Some(bounds) = collision_actor_world_bounds(second) {
+            bounds
+        } else {
             return false;
         };
         brush.overlaps_transformed_aabb(
@@ -406,7 +462,7 @@ pub(super) fn collision_actors_overlap(first: &CollisionActor, second: &Collisio
         || second.collide_type == COLLIDE_SHAPE && second.shape_bounds.is_some()
     {
         boxes_overlap(
-            collision_actor_center(first),
+            collision_actor_check_center(first),
             collision_actor_world_extents(first),
             collision_actor_center(second),
             collision_actor_local_extents(second),
@@ -427,7 +483,7 @@ pub(super) fn collision_actors_overlap(first: &CollisionActor, second: &Collisio
             first.location,
             first.height,
             first.radius,
-            second.location,
+            collision_actor_center(second),
             second.height,
             second.radius,
         )
@@ -565,7 +621,7 @@ mod tests {
             location,
             height: 10.0,
             radius: 10.0,
-            width: 10.0,
+            width: 0.0,
             rotation: Mat3::IDENTITY,
             collide_type: 0,
             b_static: false,
@@ -721,6 +777,44 @@ mod tests {
             ..solid_to_actors.clone()
         };
         assert!(!is_blocked_by(&projectile, &model_only));
+    }
+
+    #[test]
+    fn aligned_cylinder_stands_its_width_above_its_location() {
+        // The shape of HP2's trigger for the basilisk cutscene: a thin, wide
+        // cylinder placed well below the floor and raised back up to it.
+        let mut trigger = collision_actor(1, Vec3::new(0.0, 0.0, -140.0), false);
+        trigger.radius = 650.0;
+        trigger.height = 5.0;
+        let mut player = collision_actor(0, Vec3::X * 300.0, true);
+        player.height = 42.0;
+        player.radius = 15.0;
+        let step_in = Vec3::X * -900.0;
+        let outside = CollisionActor {
+            location: Vec3::X * 800.0,
+            ..player.clone()
+        };
+        assert!(!collision_actors_overlap(&player, &trigger));
+        assert!(sweep_collision_actors(&outside, &trigger, step_in).is_none());
+
+        trigger.width = 100.0;
+        assert_eq!(collision_actor_center(&trigger).z, -40.0);
+        assert!(collision_actors_overlap(&player, &trigger));
+        assert!(sweep_collision_actors(&outside, &trigger, step_in).is_some());
+
+        // The checking actor's own offset plays no part, and neither the
+        // other primitives nor a line check's start point are raised.
+        assert!(!collision_actors_overlap(&trigger, &player));
+        assert_eq!(line_check_source(&trigger, Vec3::ONE).width, 0.0);
+        for collide_type in [
+            COLLIDE_ORIENTED_CYLINDER,
+            COLLIDE_BOX,
+            COLLIDE_ALIGNED_OVAL_CYLINDER,
+            COLLIDE_ORIENTED_OVAL_CYLINDER,
+        ] {
+            trigger.collide_type = collide_type;
+            assert_eq!(collision_actor_center(&trigger), trigger.location);
+        }
     }
 
     #[test]

@@ -702,7 +702,16 @@ contacts. Unlike swept `Move`, `SetLocation` does not carry based actors.
 Actor collision honors HP1's `CollideType`: `CT_Box` uses the rotated
 `CollisionRadius`, `CollisionWidth`, and `CollisionHeight` extents rather than
 the default aligned cylinder. As in the original `Engine.dll`, a zero
-`CollisionWidth` falls back to `CollisionRadius`. `CT_Shape` uses the mesh's
+`CollisionWidth` falls back to `CollisionRadius`. On the default aligned
+cylinder `CollisionWidth` is a vertical offset: the cylinder stands that far
+above `Location` (`UPrimitive::PointCheck`, `LineCheck`, and
+`GetCollisionBoundingBox`, HP1 `0x103fa2f0` onward, HP2 `0x10406640` onward).
+`Adv12Chamber`'s `CutScene1`, which starts the basilisk scene, lies 100 units
+below the floor and reaches Harry only through its width of 100. An overlap
+check raises the actor being checked against, not the checking actor.
+`CT_OrientedCylinder` and the two oval types have primitives of their own in
+retail; OpenHP1 still treats them as aligned cylinders without the offset.
+`CT_Shape` uses the mesh's
 offset, rotated primitive bounds. A sweep that starts inside an existing
 overlap may move out instead of treating the exit surface as a new impact;
 motion deeper into the overlap is a zero-time hit against its nearest
