@@ -302,9 +302,31 @@ HP1's native `InterpolationManager` advances even though its own physics mode is
 override, so script subclasses such as HP2's `SplineManager` (whose physics
 mode is `PHYS_Interpolating`) take the same path rather than generic
 `Target`-based interpolation. HP2's `Pawn.SplineTick`, called from the
-manager's `Tick`, eases the owner's `IPSpeed` toward `SplineSpeed`. It moves its owner over each `Prev`-to-`Dest` cubic path segment,
-using `IPSpeed` or the points' desired speed and path distance, then lets the
+manager's `Tick`, eases the owner's `IPSpeed` toward `SplineSpeed`. It moves its
+owner over each cubic path segment that ends at `Dest`, then lets the
 destination `InterpolationPoint.InterpolateEnd` choose the next point or pause.
+A segment starts at `Dest.Prev` in HP1 (`0x103f8154`) and at the manager's own
+`Last` in HP2 (`0x104044d4`). HP2's `InterpolateEnd` sets `Last` to the point it
+leaves before it may pick a random `Switches_Forward` branch, so after a branch
+`Last` and `Dest.Prev` differ. Starting at `Dest.Prev` instead sent the Snitch
+straight across the pitch, through scenery, with sharp turns. With no start
+point the segment starts at the owner's location.
+The speed is a nonzero `IPSpeed`; otherwise zero if `Dest` has no `Next`, else
+`Dest.DesiredSpeed` (or the owner's current speed if that is zero) blended
+toward `Next.DesiredSpeed` by the path fraction (HP1 `0x103f7ca0`, HP2
+`0x10403f60`). Without a speed, a segment takes one second, eased by the ratio
+of `Dest`'s control vector lengths (HP1 `0x103f7dc6`, HP2 `0x10404086`).
+Equal steps along a curve cover unequal distances. When the destination has
+`bConstantSpeed` (the class default in both games) and not `bInstantNextPath`,
+the native measures each step that stays inside the segment and rescales it if
+its speed is more than 5% off (HP1 `Engine.dll` `0x103f8304`, HP2
+`0x1040467f`). A step past the boundary carries its unused share of the tick
+into the next segment, but only while the owner has moved less than a full tick
+at its speed. At the end of the tick, an owner that still covered more than 105%
+of its speed is pulled back along its movement (HP1 `0x103f91f6`, HP2
+`0x10405510`). Without this, HP2's Snitch (`IPSpeed` 800) slowed to about 300
+units per second on tight curves at the edge of the pitch. Harry and the
+opposing Seeker match its speed, so the whole match appeared to slow down.
 The native moves an owner whose `bInterpolating_IgnoreRot` is set (bit `0x10`
 beside `bInterpolating`'s `0x8`) with its current `Rotation` instead of the
 path rotation (HP2 `Engine.dll` `0x10405148`). `Pawn.FollowSplinePath` sets it
@@ -1391,6 +1413,12 @@ normals.
 The shipped game authors its horizontal `FOVAngle` for a 640x480 viewport.
 Wider viewports preserve that 4:3 vertical span and extend the horizontal view,
 so authored follow cameras do not lose their subjects above or below the frame.
+HP2's Quidditch matches use the player's default 90 degrees.
+`QuidditchDirector.SetCameraToFollowSnitch` places `BaseCam` 175 units
+(`CameraTrailDist`) behind a `QuidditchCameraTarget`, which chases the Snitch
+beside Harry, with a move tightness of 10. At the Snitch's speed of 800 the
+camera therefore trails that target by about 240 to 250 units. When the match is
+lost the script aims it at the opposing Seeker instead.
 In the runtime's Unreal coordinate representation, `vector >> rotator` turns
 an authored local offset into world space and `vector << rotator` reverses that
 transform. Camera scripts rely on this distinction for their follow offsets.

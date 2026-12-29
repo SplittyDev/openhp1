@@ -282,14 +282,23 @@ fn pawn_region_change_and_pain_countdown_match_engine_ordering() {
 
 #[test]
 fn interpolation_manager_moves_its_owner_while_physics_is_none() {
-    interpolation_manager_moves_its_owner(false, false);
+    interpolation_manager_moves_its_owner(false, PathCase::Straight);
+}
+
+/// Curve control points squeeze equal path steps together at one end. A
+/// `bConstantSpeed` point covers `IPSpeed` units per second anyway, as in
+/// `AInterpolationManager::performPhysics` (HP1 `0x103f8304`, HP2
+/// `0x1040467f`).
+#[test]
+fn interpolation_manager_keeps_constant_speed_on_an_uneven_curve() {
+    interpolation_manager_moves_its_owner(false, PathCase::Uneven);
 }
 
 /// `AInterpolationManager::performPhysics` is a native virtual override, so
 /// HP2's script subclass `SplineManager` moves its owner the same way.
 #[test]
 fn interpolation_manager_subclass_inherits_native_physics() {
-    interpolation_manager_moves_its_owner(true, false);
+    interpolation_manager_moves_its_owner(true, PathCase::Straight);
 }
 
 /// HP2's native keeps an owner's rotation while `bInterpolating_IgnoreRot` is
@@ -297,10 +306,36 @@ fn interpolation_manager_subclass_inherits_native_physics() {
 /// `align` requests.
 #[test]
 fn interpolation_manager_keeps_rotation_when_ignoring_rotation() {
-    interpolation_manager_moves_its_owner(true, true);
+    interpolation_manager_moves_its_owner(true, PathCase::IgnoreRotation);
 }
 
-fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) {
+/// HP2's `InterpolateEnd` may pick a `Switches_Forward` branch as the next
+/// point. The curve then starts at the manager's `Last`, not at `Dest.Prev`
+/// (`Engine.dll` `0x104044d4`).
+#[test]
+fn interpolation_manager_starts_a_branch_at_the_point_it_left() {
+    interpolation_manager_moves_its_owner(false, PathCase::Branch);
+}
+
+/// Without `IPSpeed` the speed blends from the destination's `DesiredSpeed` to
+/// that of the point after it (HP1 `0x103f7ca0`, HP2 `0x10403f60`).
+#[test]
+fn interpolation_manager_blends_speed_toward_the_next_point() {
+    interpolation_manager_moves_its_owner(false, PathCase::BlendedSpeed);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PathCase {
+    Straight,
+    IgnoreRotation,
+    Uneven,
+    Branch,
+    BlendedSpeed,
+}
+
+fn interpolation_manager_moves_its_owner(subclass: bool, case: PathCase) {
+    let ignore_rotation = case == PathCase::IgnoreRotation;
+    let uneven = case == PathCase::Uneven;
     let root = std::env::temp_dir().join(format!(
         "openhp1-runtime-interpolation-manager-{}-{}",
         std::process::id(),
@@ -346,6 +381,8 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
         "Owner",
         "Dest",
         "Prev",
+        "Next",
+        "Last",
         "RemainingPause",
         "PhysRate",
         "PhysAlpha",
@@ -359,6 +396,8 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
         "StartControlPoint",
         "EndControlPoint",
         "bFaceMoveDirection",
+        "bConstantSpeed",
+        "bInstantNextPath",
         "DesiredSpeed",
         "PathDist",
         "bInterpolating_IgnoreRot",
@@ -389,12 +428,19 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
     runtime
         .fields
         .insert((class_id.clone(), "mainscale".to_owned()), None);
+    if case != PathCase::Branch {
+        // HP1's manager has no `Last`.
+        runtime
+            .fields
+            .insert((class_id.clone(), "last".to_owned()), None);
+    }
 
     let manager = 0;
     let owner = 1;
     let previous = 2;
     let destination = 3;
-    for actor in [manager, owner, previous, destination] {
+    let other = 4;
+    for actor in [manager, owner, previous, destination, other] {
         let object = runtime_actor_id(actor);
         runtime.actor_classes.insert(actor, class_id.clone());
         runtime.object_actors.insert(object.clone(), actor);
@@ -402,7 +448,7 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
     }
 
     let mut base = InstanceState::default();
-    for name in ["Owner", "Dest", "Prev", "Brush"] {
+    for name in ["Owner", "Dest", "Prev", "Next", "Brush"] {
         base.insert(fields[name].clone(), StoredValue::Object(None));
     }
     for name in [
@@ -443,6 +489,8 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
         "bBlockActors",
         "bBlockPlayers",
         "bFaceMoveDirection",
+        "bConstantSpeed",
+        "bInstantNextPath",
     ] {
         base.insert(fields[name].clone(), StoredValue::Value(Value::Bool(false)));
     }
@@ -471,6 +519,13 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
         StoredValue::Value(Value::Float(1.0)),
     );
 
+    if case == PathCase::Branch {
+        manager_instance.insert(
+            fields["Last"].clone(),
+            StoredValue::Object(Some(runtime_actor_id(other))),
+        );
+    }
+
     let mut owner_instance = base.clone();
     owner_instance.insert(
         fields["bInterpolating"].clone(),
@@ -488,12 +543,50 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
         fields["bInterpolating_IgnoreRot"].clone(),
         StoredValue::Value(Value::Bool(ignore_rotation)),
     );
+    // These cases start halfway along their curve.
+    let halfway = match case {
+        PathCase::BlendedSpeed => Some([50.0, 0.0, 0.0]),
+        PathCase::Branch => Some([37.5, 50.0, 0.0]),
+        _ => None,
+    };
+    if let Some(location) = halfway {
+        if case == PathCase::BlendedSpeed {
+            owner_instance.insert(
+                fields["IPSpeed"].clone(),
+                StoredValue::Value(Value::Float(0.0)),
+            );
+        }
+        owner_instance.insert(
+            fields["Location"].clone(),
+            StoredValue::Value(Value::Vector(location)),
+        );
+        manager_instance.insert(
+            fields["PhysAlpha"].clone(),
+            StoredValue::Value(Value::Float(0.5)),
+        );
+    }
     runtime.instances.insert(owner, owner_instance);
+
+    // The point a branch was taken from, or the point after the destination.
+    let mut other_instance = base.clone();
+    other_instance.insert(
+        fields["Location"].clone(),
+        StoredValue::Value(Value::Vector([0.0, 100.0, 0.0])),
+    );
+    other_instance.insert(
+        fields["DesiredSpeed"].clone(),
+        StoredValue::Value(Value::Float(300.0)),
+    );
+    runtime.instances.insert(other, other_instance);
 
     let mut previous_instance = base.clone();
     previous_instance.insert(
         fields["StartControlPoint"].clone(),
-        StoredValue::Value(Value::Vector([100.0 / 3.0, 0.0, 0.0])),
+        StoredValue::Value(Value::Vector([
+            if uneven { 1.0 } else { 100.0 / 3.0 },
+            0.0,
+            0.0,
+        ])),
     );
     previous_instance.insert(
         fields["DesiredSpeed"].clone(),
@@ -505,6 +598,10 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
     destination_instance.insert(
         fields["Prev"].clone(),
         StoredValue::Object(Some(runtime_actor_id(previous))),
+    );
+    destination_instance.insert(
+        fields["Next"].clone(),
+        StoredValue::Object(Some(runtime_actor_id(other))),
     );
     destination_instance.insert(
         fields["Location"].clone(),
@@ -524,14 +621,78 @@ fn interpolation_manager_moves_its_owner(subclass: bool, ignore_rotation: bool) 
     );
     destination_instance.insert(
         fields["PathDist"].clone(),
-        StoredValue::Value(Value::Float(100.0)),
+        StoredValue::Value(Value::Float(if case == PathCase::Branch {
+            200.0
+        } else {
+            100.0
+        })),
+    );
+    destination_instance.insert(
+        fields["bConstantSpeed"].clone(),
+        StoredValue::Value(Value::Bool(uneven)),
     );
     runtime.instances.insert(destination, destination_instance);
 
     let mut actions = Vec::new();
+    if uneven {
+        let mut previous = 0.0;
+        for frame in 0..45 {
+            runtime
+                .tick_actor_physics(
+                    manager,
+                    &class,
+                    &mut manager_instance,
+                    1.0 / 60.0,
+                    &mut actions,
+                )
+                .unwrap();
+            let Some(StoredValue::Value(Value::Vector(location))) =
+                runtime.instances[&owner].get(&fields["Location"])
+            else {
+                panic!("owner Location must remain a vector");
+            };
+            let speed = (location[0] - previous) * 60.0;
+            // The first steps leave a nearly standing start of the curve.
+            assert!(
+                frame < 5 || (speed - 100.0).abs() < 10.0,
+                "frame {frame} moved at {speed}"
+            );
+            previous = location[0];
+        }
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    // One physics step for the halfway cases.
+    let elapsed = if halfway.is_some() { 0.02 } else { 0.5 };
     runtime
-        .tick_actor_physics(manager, &class, &mut manager_instance, 0.5, &mut actions)
+        .tick_actor_physics(
+            manager,
+            &class,
+            &mut manager_instance,
+            elapsed,
+            &mut actions,
+        )
         .unwrap();
+    let expected = match case {
+        // Halfway between speeds 100 and 300.
+        PathCase::BlendedSpeed => Some([54.0, 0.0]),
+        // Path fraction 0.51 of the curve from the `Last` point at (0, 100).
+        PathCase::Branch => Some([38.7549, 48.5002]),
+        _ => None,
+    };
+    if let Some(expected) = expected {
+        let Some(StoredValue::Value(Value::Vector(location))) =
+            runtime.instances[&owner].get(&fields["Location"])
+        else {
+            panic!("owner Location must remain a vector");
+        };
+        assert!(
+            (location[0] - expected[0]).abs() < 0.001 && (location[1] - expected[1]).abs() < 0.001,
+            "{location:?}"
+        );
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
 
     assert_eq!(
         manager_instance.get(&fields["Physics"]),

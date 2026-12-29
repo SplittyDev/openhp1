@@ -171,24 +171,25 @@ past all three thresholds.
 `0x10301d02`, which jumps to the implementation at `0x103f7ba0`. Relevant
 fields observed in that routine are manager destination `+0x25c`, alpha
 `+0x260`, rate `+0x264`, and remaining pause `+0x268`; owner `IPSpeed` is at
-`+0x138`; destination `Prev`, `DesiredSpeed`, and `PathDist` are read at
-`+0x3b4`, `+0x3e0`, and `+0x3e4`.
+`+0x138`; destination `Prev`, `Next`, `DesiredSpeed`, and `PathDist` are at
+`+0x3b0`, `+0x3b4`, `+0x3e0`, and `+0x3e4`.
 
-- `0x103f7c4a` tests the destination interpolation point's constant-speed flag.
+- `0x103f8304` tests the destination interpolation point's `bConstantSpeed` flag
+  (bit `0x20`); the step rescaling it enables is described in
+  [`runtime.md`](runtime.md).
 - `0x103f7ca0..0x103f7cf0` uses positive owner `IPSpeed` divided by
   destination `PathDist`.
-- `0x103f7cf8..0x103f7dc6` otherwise reads previous and destination
-  `DesiredSpeed`; `0x103f7d76..0x103f7d94` linearly blends them by alpha and
-  divides by destination `PathDist`.
+- `0x103f7cf8..0x103f7dc6` otherwise reads the `DesiredSpeed` of the
+  destination and of its `Next`; `0x103f7d76..0x103f7d94` linearly blends them
+  by alpha and divides by destination `PathDist`.
 - `0x103f7e64..0x103f7eb8` multiplies by interpolation rate and frame delta,
   then advances and clamps alpha.
 
-OpenHP1 implements that active constant-speed path in
-`crates/openhp1-runtime/src/world/physics/dynamics.rs`: it prefers positive
-`IPSpeed`, otherwise linearly blends previous and destination `DesiredSpeed`,
-then advances alpha by `rate * speed / PathDist`. OpenHP1 does not yet model
-the native non-constant-speed branch, but that is not a demonstrated cause for
-`IPSnitch0` because its active inherited value is `bConstantSpeed = true`.
+OpenHP1 implements this in
+`crates/openhp1-runtime/src/world/physics/dynamics.rs`: it prefers `IPSpeed`,
+otherwise linearly blends the `DesiredSpeed` of the destination and its `Next`,
+then advances alpha by `rate * speed / PathDist`. `IPSnitch0` inherits
+`bConstantSpeed = true`.
 
 Consequently, the shipped path values and native formula do **not** authorize
 speed tuning. The confirmed defect is the fresh-level clock: the map's

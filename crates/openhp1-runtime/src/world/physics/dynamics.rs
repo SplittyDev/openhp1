@@ -23,6 +23,8 @@ impl ScriptRuntime {
             return Ok(());
         }
 
+        let mut tick_start = Vec3::from_array(self.other_actor_vector(owner, "Location")?);
+        let mut speed = 0.0;
         let mut time_left = elapsed;
         while time_left > 0.0 && !self.destroyed.contains(&manager) {
             let pause = self.actor_float_any(class, instance, "RemainingPause")?;
@@ -48,12 +50,18 @@ impl ScriptRuntime {
             let Some(destination) = self.object_actors.get(&destination).copied() else {
                 break;
             };
-            let Some(previous) = self.other_actor_object(destination, "Prev")? else {
-                break;
+            // HP2's manager records the point its owner left in `Last`, which a
+            // `Switches_Forward` branch makes differ from `Dest.Prev`. HP1's
+            // has no `Last` and reads `Dest.Prev` (HP2 `0x104044d4`, HP1
+            // `0x103f8154`).
+            let previous = match self
+                .instance_property(class, instance, "Last")
+                .map_err(|error| error.to_string())?
+            {
+                Some(StoredValue::Object(last)) => last,
+                _ => self.other_actor_object(destination, "Prev")?,
             };
-            let Some(previous) = self.object_actors.get(&previous).copied() else {
-                break;
-            };
+            let previous = previous.and_then(|previous| self.object_actors.get(&previous).copied());
 
             let alpha = self.actor_float_any(class, instance, "PhysAlpha")?;
             let owner_class = self
@@ -72,37 +80,49 @@ impl ScriptRuntime {
             if !self.actor_bool(&owner_class, &owner_instance, "bInterpolating")? {
                 break;
             }
-            let path_distance = self.other_actor_float(destination, "PathDist")?;
-            let speed = self.interpolation_manager_speed(
+            speed = self.interpolation_manager_speed(
                 &owner_class,
                 &owner_instance,
-                previous,
                 destination,
                 alpha,
             )?;
-            let adjusted_rate = if path_distance > 0.0 {
-                rate * speed / path_distance
-            } else {
-                rate
-            };
+            let adjusted_rate =
+                rate * self.interpolation_segment_rate(destination, speed, alpha)?;
             if adjusted_rate == 0.0 {
                 break;
             }
 
-            let forward = adjusted_rate > 0.0;
-            let boundary = if forward { 1.0 } else { 0.0 };
-            let time_to_boundary = (boundary - alpha) / adjusted_rate;
-            let reached_boundary = time_to_boundary >= 0.0 && time_to_boundary <= time_left;
-            let consumed = if reached_boundary {
-                time_to_boundary
-            } else {
-                time_left
-            };
-            let next_alpha = if reached_boundary {
-                boundary
-            } else {
-                alpha + adjusted_rate * consumed
-            };
+            // The native keeps the unclamped position: only a step past the
+            // boundary ends the segment.
+            let segment_start = Vec3::from_array(self.other_actor_vector(owner, "Location")?);
+            let step = adjusted_rate * time_left;
+            let mut target_alpha = alpha + step;
+            if speed > 0.0
+                && target_alpha < 1.0
+                && self.other_actor_bool(destination, "bConstantSpeed")?
+                && !self.other_actor_bool(destination, "bInstantNextPath")?
+            {
+                // Equal steps along a curve cover unequal distances, so
+                // `AInterpolationManager::performPhysics` measures the step it
+                // is about to take and rescales it when the resulting speed is
+                // more than 5% off (HP1 `0x103f8304`, HP2 `0x1040467f`).
+                let [start, start_control, end_control, end] =
+                    self.interpolation_curve(previous, segment_start, destination)?;
+                let location = bezier_vector(
+                    start,
+                    start_control,
+                    end_control,
+                    end,
+                    target_alpha.max(0.0),
+                );
+                let measured = location.distance(segment_start) / time_left;
+                if (measured - speed).abs() > speed * 0.05 {
+                    target_alpha = alpha + step * speed / measured;
+                }
+            }
+
+            let forward = rate > 0.0;
+            let next_alpha = target_alpha.clamp(0.0, 1.0);
             self.set_actor_value(class, instance, "PhysAlpha", Value::Float(next_alpha))?;
             self.call_actor_event(
                 manager,
@@ -120,14 +140,20 @@ impl ScriptRuntime {
                 previous,
                 destination,
                 next_alpha,
-                consumed,
+                segment_start,
+                elapsed,
                 actions,
             )?;
-            time_left -= consumed;
 
-            if !reached_boundary {
+            let overshoot = if forward {
+                target_alpha - 1.0
+            } else {
+                -target_alpha
+            };
+            if overshoot <= 0.0 {
                 break;
             }
+            time_left *= overshoot / (target_alpha - alpha).abs();
             self.set_actor_value(
                 class,
                 instance,
@@ -135,6 +161,22 @@ impl ScriptRuntime {
                 Value::Float(if forward { 0.0 } else { 1.0 }),
             )?;
             self.finish_interpolation_manager_segment(manager, class, instance, forward, actions)?;
+            if self.destroyed.contains(&owner) {
+                return Ok(());
+            }
+
+            // The rest of the tick continues on the next segment only while
+            // the owner has moved less than a full tick at its speed.
+            let location = Vec3::from_array(self.other_actor_vector(owner, "Location")?);
+            if self
+                .optional_actor_bool(class, instance, "bInstantMove")?
+                .unwrap_or(false)
+            {
+                self.set_actor_value(class, instance, "bInstantMove", Value::Bool(false))?;
+                tick_start = location;
+            } else if location.distance(segment_start) / elapsed >= speed {
+                break;
+            }
             if self.actor_object(class, instance, "Dest")?
                 == self.actor_objects.get(&destination).cloned()
                 && self.actor_float_any(class, instance, "RemainingPause")? == 0.0
@@ -142,33 +184,169 @@ impl ScriptRuntime {
                 break;
             }
         }
-        Ok(())
+        self.limit_interpolation_manager_owner(
+            manager, instance, owner, tick_start, speed, elapsed, actions,
+        )
     }
 
+    /// Ends the native tick: an owner that crossed several segments and still
+    /// covered more than 105% of its speed is pulled back along its movement
+    /// (HP1 `0x103f91f6`, HP2 `0x10405510`).
+    #[allow(clippy::too_many_arguments)]
+    fn limit_interpolation_manager_owner(
+        &mut self,
+        manager: usize,
+        manager_instance: &mut InstanceState,
+        owner: usize,
+        tick_start: Vec3,
+        speed: f32,
+        elapsed: f32,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<(), String> {
+        // A manager destroyed by its last point has no owner left to adjust.
+        if speed <= 0.0 || self.destroyed.contains(&manager) || self.destroyed.contains(&owner) {
+            return Ok(());
+        }
+        let location = Vec3::from_array(self.other_actor_vector(owner, "Location")?);
+        let movement = location - tick_start;
+        let measured = movement.length() / elapsed;
+        let limited = if measured > speed * 1.05 {
+            tick_start + movement * (speed / measured)
+        } else {
+            location
+        };
+        self.with_interpolation_owner(
+            manager,
+            manager_instance,
+            owner,
+            |world, class, instance| {
+                if limited != location {
+                    world.try_move_actor(
+                        owner,
+                        class,
+                        (limited - location).to_array(),
+                        instance,
+                        actions,
+                    )?;
+                }
+                let location = Vec3::from_array(world.actor_vector(class, instance, "Location")?);
+                world.set_actor_value(
+                    class,
+                    instance,
+                    "Velocity",
+                    Value::Vector(((location - tick_start) / elapsed).to_array()),
+                )
+            },
+        )
+    }
+
+    /// Runs `body` on the owner while its active manager stays readable.
+    fn with_interpolation_owner(
+        &mut self,
+        manager: usize,
+        manager_instance: &mut InstanceState,
+        owner: usize,
+        body: impl FnOnce(
+            &mut Self,
+            &ResolvedObject,
+            &mut InstanceState,
+        ) -> std::result::Result<(), String>,
+    ) -> std::result::Result<(), String> {
+        let class = self
+            .actor_classes
+            .get(&owner)
+            .cloned()
+            .ok_or_else(|| format!("interpolation owner {owner} has no class"))?;
+        let class = self
+            .resolved_object(&class)
+            .map_err(|error| error.to_string())?;
+        self.with_stored_instance(manager, manager_instance, |world| {
+            let mut instance = world
+                .instances
+                .remove(&owner)
+                .ok_or_else(|| format!("interpolation owner {owner} instance is active"))?;
+            let result = body(world, &class, &mut instance);
+            world.instances.insert(owner, instance);
+            result
+        })
+    }
+
+    /// The cubic path segment that ends at `destination`. Without a previous
+    /// point it starts at the owner, with no start control vector.
+    fn interpolation_curve(
+        &mut self,
+        previous: Option<usize>,
+        owner_location: Vec3,
+        destination: usize,
+    ) -> std::result::Result<[Vec3; 4], String> {
+        let (start, start_control) = match previous {
+            Some(previous) => (
+                Vec3::from_array(self.other_actor_vector(previous, "Location")?),
+                Vec3::from_array(self.other_actor_vector(previous, "StartControlPoint")?),
+            ),
+            None => (owner_location, Vec3::ZERO),
+        };
+        let end = Vec3::from_array(self.other_actor_vector(destination, "Location")?);
+        let end_control =
+            end + Vec3::from_array(self.other_actor_vector(destination, "EndControlPoint")?);
+        Ok([start, start + start_control, end_control, end])
+    }
+
+    /// The owner's speed on the segment that ends at `destination`: `IPSpeed`,
+    /// or the points' `DesiredSpeed` blended from the destination toward the
+    /// point after it (HP1 `0x103f7ca0`, HP2 `0x10403f60`).
     fn interpolation_manager_speed(
         &mut self,
         owner_class: &ResolvedObject,
         owner_instance: &InstanceState,
-        previous: usize,
         destination: usize,
         alpha: f32,
     ) -> std::result::Result<f32, String> {
         if let Some(speed) = self.optional_actor_float(owner_class, owner_instance, "IPSpeed")?
-            && speed > 0.0
+            && speed != 0.0
         {
             return Ok(speed);
         }
+        let Some(next) = self
+            .other_actor_object(destination, "Next")?
+            .and_then(|next| self.object_actors.get(&next).copied())
+        else {
+            return Ok(0.0);
+        };
         let destination_speed = self.other_actor_float(destination, "DesiredSpeed")?;
-        if destination_speed == 0.0 {
-            return Ok(Vec3::from_array(self.actor_vector(
-                owner_class,
-                owner_instance,
-                "Velocity",
-            )?)
-            .length());
+        let next_speed = self.other_actor_float(next, "DesiredSpeed")?;
+        if next_speed <= 0.0 {
+            return Ok(destination_speed.max(0.0));
         }
-        let previous_speed = self.other_actor_float(previous, "DesiredSpeed")?;
-        Ok(previous_speed + (destination_speed - previous_speed) * alpha)
+        let speed = if destination_speed > 0.0 {
+            destination_speed
+        } else {
+            Vec3::from_array(self.actor_vector(owner_class, owner_instance, "Velocity")?).length()
+        };
+        Ok(speed + (next_speed - speed) * alpha)
+    }
+
+    /// Path fraction per second at `speed`. Without a speed, a segment takes
+    /// one second, eased by the ratio of the destination's control vectors
+    /// (HP1 `0x103f7dc6`, HP2 `0x10404086`).
+    fn interpolation_segment_rate(
+        &mut self,
+        destination: usize,
+        speed: f32,
+        alpha: f32,
+    ) -> std::result::Result<f32, String> {
+        if speed > 0.0 {
+            let distance = self.other_actor_float(destination, "PathDist")?;
+            return Ok(if distance > 0.0 {
+                speed / distance
+            } else {
+                1.0
+            });
+        }
+        let start = Vec3::from_array(self.other_actor_vector(destination, "StartControlPoint")?);
+        let end = Vec3::from_array(self.other_actor_vector(destination, "EndControlPoint")?);
+        let rate = (end.length() / start.length() - 1.0) * alpha + 1.0;
+        Ok(if rate.is_finite() { rate } else { 0.0 })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -178,18 +356,15 @@ impl ScriptRuntime {
         manager_instance: &mut InstanceState,
         owner: usize,
         owner_class: &ResolvedObject,
-        previous: usize,
+        previous: Option<usize>,
         destination: usize,
         alpha: f32,
+        segment_start: Vec3,
         elapsed: f32,
         actions: &mut Vec<ActorAction>,
     ) -> std::result::Result<(), String> {
-        let start = Vec3::from_array(self.other_actor_vector(previous, "Location")?);
-        let end = Vec3::from_array(self.other_actor_vector(destination, "Location")?);
-        let start_control =
-            start + Vec3::from_array(self.other_actor_vector(previous, "StartControlPoint")?);
-        let end_control =
-            end + Vec3::from_array(self.other_actor_vector(destination, "EndControlPoint")?);
+        let [start, start_control, end_control, end] =
+            self.interpolation_curve(previous, segment_start, destination)?;
         let location = bezier_vector(start, start_control, end_control, end, alpha);
         let rotation = if self.other_actor_bool(destination, "bFaceMoveDirection")? {
             direction_rotator(bezier_tangent(
@@ -200,11 +375,13 @@ impl ScriptRuntime {
                 alpha,
             ))
         } else {
-            lerp_rotator(
-                self.other_actor_rotator(previous, "Rotation")?,
-                self.other_actor_rotator(destination, "Rotation")?,
-                alpha,
-            )
+            let end = self.other_actor_rotator(destination, "Rotation")?;
+            match previous {
+                Some(previous) => {
+                    lerp_rotator(self.other_actor_rotator(previous, "Rotation")?, end, alpha)
+                }
+                None => end,
+            }
         };
 
         let active_manager = std::mem::take(manager_instance);
@@ -254,7 +431,7 @@ impl ScriptRuntime {
                     owner_class,
                     &mut owner_instance,
                     "Velocity",
-                    Value::Vector(((location - old_location) / elapsed).to_array()),
+                    Value::Vector(((location - segment_start) / elapsed).to_array()),
                 )?;
             }
             Ok(())
