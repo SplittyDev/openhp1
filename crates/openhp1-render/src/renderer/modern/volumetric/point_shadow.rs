@@ -374,6 +374,8 @@ fn shadow_map_needs_render(
             .any(|bounds| bounds.intersects_cube(source.position, source.radius))
 }
 
+/// The fog lights that show a lamp. The others keep the authored sphere from
+/// every view, because the smaller shadowed volume differs from it.
 fn point_sources(scene: &RenderScene, texture_colors: &HashMap<usize, Vec3>) -> Vec<PointSource> {
     let coronas = scene
         .coronas
@@ -392,6 +394,7 @@ fn point_sources(scene: &RenderScene, texture_colors: &HashMap<usize, Vec3>) -> 
             light.actor_index != usize::MAX
                 && light.effect != 4
                 && authored_volume
+                && (light.source_texture.is_some() || coronas.contains_key(&light.actor_index))
                 && seen.insert(light.actor_index)
         })
         .map(|light| {

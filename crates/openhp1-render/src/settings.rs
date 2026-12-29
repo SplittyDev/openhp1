@@ -158,8 +158,8 @@ impl Default for VolumetricTuning {
     fn default() -> Self {
         Self {
             debug_view: VolumetricDebugView::Composite,
-            haze_size: 30.0,
-            haze_density: 2.0,
+            haze_size: 75.0,
+            haze_density: 1.0,
             haze_opacity: 1.0,
             haze_speed: 25.0,
         }
@@ -304,8 +304,8 @@ mod tests {
             VolumetricTuning::default(),
             VolumetricTuning {
                 debug_view: VolumetricDebugView::Composite,
-                haze_size: 30.0,
-                haze_density: 2.0,
+                haze_size: 75.0,
+                haze_density: 1.0,
                 haze_opacity: 1.0,
                 haze_speed: 25.0,
             }

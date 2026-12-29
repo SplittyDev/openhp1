@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::{Camera, VolumetricDebugView, VolumetricTuning};
 
-use super::HDR_FORMAT;
+use super::{super::global_illumination::to_linear, HDR_FORMAT};
 
 mod casters;
 mod point_shadow;
@@ -404,14 +404,17 @@ fn unshadowed_instances(
 }
 
 fn instance(light: &RenderLight, energy_scale: f32) -> VolumetricInstance {
-    let brightness =
-        f32::from(light.brightness) / 255.0 * f32::from(light.volume_brightness) / 64.0 * 5.0;
+    // UE1 mixes fog at half brightness in display space, four times as dense as
+    // the light's brightness and twice as opaque as `VolumeFog`.
+    let color = to_linear(light.source_color() * 0.5);
+    let brightness = f32::from(light.brightness) / 255.0;
+    let thickness = brightness * f32::from(light.volume_brightness) / 64.0 * 4.0;
     VolumetricInstance {
         position_radius: light.location.extend(volume_radius(light)).to_array(),
-        color_fog: (light.color() * brightness * energy_scale)
-            .extend(f32::from(light.volume_fog) / 255.0)
+        color_fog: color
+            .extend((f32::from(light.volume_fog) / 255.0 * 2.0).min(1.0))
             .to_array(),
-        profile: [0.0; 4],
+        profile: [thickness * energy_scale, 0.0, 0.0, 0.0],
     }
 }
 
@@ -725,8 +728,16 @@ mod tests {
         let (actor_indices, instances) = instances(&scene, &fixtures);
         assert_eq!(actor_indices, [3]);
         assert_eq!(instances[0].position_radius, [1.0, 2.0, 3.0, 200.0]);
-        assert!((instances[0].color_fog[3] - 128.0 / 255.0).abs() < 0.0001);
-        assert_eq!(instances[0].profile[0], 0.0);
+        // Overlapping fog never gets brighter than half the display's range.
+        assert!(
+            instances[0].color_fog[..3]
+                .iter()
+                .all(|&value| value < 0.22)
+        );
+        assert_eq!(instances[0].color_fog[3], 1.0);
+        assert!((instances[0].profile[0] - 64.0 / 255.0 * 4.0).abs() < 0.0001);
+        // Without a lamp, no shadowed volume takes the authored fog's place.
+        assert!(fixtures.is_empty());
     }
 
     #[test]

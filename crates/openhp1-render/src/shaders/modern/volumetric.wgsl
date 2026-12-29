@@ -34,30 +34,36 @@ fn vertex_volume(
     @location(2) profile: vec4<f32>,
 ) -> VolumeOutput {
     const CORNERS = array<vec2<f32>, 6>(
-        vec2(-1.0, -1.0),
-        vec2(1.0, -1.0),
-        vec2(-1.0, 1.0),
-        vec2(-1.0, 1.0),
-        vec2(1.0, -1.0),
+        vec2(0.0, 0.0),
+        vec2(1.0, 0.0),
+        vec2(0.0, 1.0),
+        vec2(0.0, 1.0),
+        vec2(1.0, 0.0),
         vec2(1.0, 1.0),
     );
     let radius = position_radius.w;
     let camera_offset = position_radius.xyz - settings.camera_position.xyz;
     let camera_distance = dot(camera_offset, settings.camera_forward.xyz);
-    var center = vec2(3.0);
-    var extent = vec2(0.0);
+    var low = vec2(3.0);
+    var high = vec2(3.0);
     if camera_distance + radius > settings.projection.z {
         if camera_distance <= radius {
-            center = vec2(0.0);
-            extent = vec2(2.0);
+            low = vec2(-1.0);
+            high = vec2(1.0);
         } else {
             let clip = settings.view_projection * vec4(position_radius.xyz, 1.0);
-            center = clip.xy / clip.w;
-            extent = radius / (camera_distance * settings.projection.xy);
+            // The slopes of the lines from the camera that touch the sphere.
+            let side = clip.xy * settings.projection.xy;
+            let depth_squared = camera_distance * camera_distance;
+            let radius_squared = radius * radius;
+            let tangent = radius * sqrt(side * side + vec2(depth_squared - radius_squared));
+            let scale = settings.projection.xy * (depth_squared - radius_squared);
+            low = clamp((side * camera_distance - tangent) / scale, vec2(-1.0), vec2(1.0));
+            high = clamp((side * camera_distance + tangent) / scale, vec2(-1.0), vec2(1.0));
         }
     }
     var output: VolumeOutput;
-    output.position = vec4(center + CORNERS[vertex_index] * extent, 0.0, 1.0);
+    output.position = vec4(mix(low, high, CORNERS[vertex_index]), 0.0, 1.0);
     output.position_radius = position_radius;
     output.color_fog = color_fog;
     output.profile = profile;
@@ -168,9 +174,23 @@ fn fragment_volume(input: VolumeOutput) -> @location(0) vec4<f32> {
         return vec4(1.0 - visibility, visibility, 0.0, 0.0);
     }
     if input.profile.y <= 0.5 {
-        let midpoint = input.position_radius.xyz
-            + (ray_origin + ray_direction * ((start + end) * 0.5)) * radius;
-        density *= settings.haze.y * volumetric_dust(midpoint, settings.projection.w, settings.haze);
+        // The haze along the whole ray, by how dense the sphere is there. A
+        // single sample would slide through the haze as the camera moves.
+        const HAZE_STEPS = 12;
+        var haze = 0.0;
+        var total = 0.0;
+        for (var index = 0; index < HAZE_STEPS; index += 1) {
+            let distance = mix(start, end, (f32(index) + 0.5) / f32(HAZE_STEPS));
+            let position = ray_origin + ray_direction * distance;
+            let weight = max(1.0 - dot(position, position), 0.0001);
+            let world_position = input.position_radius.xyz + position * radius;
+            haze += weight * volumetric_dust(world_position, settings.projection.w, settings.haze);
+            total += weight;
+        }
+        // The fog covers what lies behind it, so overlapping fog thickens
+        // without getting brighter than its own colour.
+        let cover = 1.0 - exp(-density * settings.haze.y * haze / total * input.profile.x);
+        return vec4(input.color_fog.rgb, input.color_fog.a) * cover;
     }
     return vec4(
         input.color_fog.rgb * density,

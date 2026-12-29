@@ -366,15 +366,22 @@ volumetric resources are created only for `RendererMode::Modern`.
 `Adv9Aragog` and `Ch6WizardCard` of HP2. The light of windows and lamps in the
 air belongs to [Godrays](#godrays), [Dust](#dust) and [Lamp glow](#lamp-glow).
 Each fog light draws one projected sphere with UE1's analytic fog-sphere density
-integral. Legacy corona sprites stay independent of it, as in the original
+integral, from every view and without shadows. Its screen rectangle follows the
+lines from the camera that touch the sphere. Fog is mixed as in UE1: the light's
+colour at half display brightness, four times as dense as the light's brightness
+and twice as opaque as `VolumeFog`. These factors follow SurrealEngine. It
+covers what lies behind it, so overlapping fog thickens without burning out.
+Unlike UE1, it is evaluated per pixel instead of per light-map texel, fades
+exponentially instead of stopping at a limit, and is not restricted to surfaces
+in zones with `bFogZone`. Legacy corona sprites stay independent of it, as in the original
 renderer.
 When the setting is off, Modern does not construct the volumetric renderer and
 skips all its updates and passes; changing the setting rebuilds the renderer.
 Sprite-derived light colors are cached per unique source texture and recomputed
 only when `update_textures` reports that texture as changed.
 Scene depth terminates the ray, and the result enters the HDR scene before
-tone mapping. Unshadowed fallback volumes retain the analytic integral;
-shadowed sources use a bounded march. The classic scene shader, uniform layout,
+tone mapping. Authored spheres keep the analytic integral; fog lights at a lamp
+use a bounded march. The classic scene shader, uniform layout,
 target format, depth usage, draw order, and display-gamma path remain unchanged.
 
 Point-shadow cube faces persist across frames. A slot is redrawn only when its
@@ -399,19 +406,21 @@ flood-fills border-connected wall and keeps mid-luminance glass inside the
 painted frame.
 
 Fog shares a slowly drifting world-space density field, which pauses with the
-rest of the scene. The map viewer exposes its size, density, opacity, and speed.
+rest of the scene. Authored spheres average it over twelve steps of each ray,
+weighted by the sphere's density, so that it stays in place as the camera moves. The map viewer exposes its size, density, opacity, and speed.
 These are temporary tuning controls and do not change `OpenHP1.ini`; they
-default to `30 units`, `2.0`, `1.0`, and `25 units/s`. The viewer can also show
-the fog alone on black, or the shadow visibility of the nearest fog light, with
+default to `75 units`, `1.0`, `1.0`, and `25 units/s`. The viewer can also show
+the fog alone on black, or the shadow visibility of the nearest lamp's fog, with
 green for visible samples and red for blocked ones.
 
-Up to twenty of the nearest visible fog lights use their authored UE1 lighting
+Fog lights that also show a sprite or corona use a second path. No shipped level
+of either game has any, so the rest of this passage describes behaviour that
+only other maps can reach. Up to twenty of the nearest visible ones use their authored UE1 lighting
 radius capped to a 300-unit extent, receive renderer-owned cube shadow maps, and
 use a bounded 32-sample world-space scattering march, forward-weighted along the
-light-to-camera path. The others keep the analytic sphere. The radial density
+light-to-camera path. Those beyond that keep the analytic sphere. The radial density
 uses a softened core with a smooth edge fade instead of a hard bright sphere.
-Fog lights that also show a sprite or corona retain half their source
-saturation.
+They retain half their source saturation.
 Near a local source, bright textured fixture triangles transmit while darker
 triangles remain two-sided shadow casters, so a lamp's panes shape the volume
 and its metal frame splits it into rays. Geometry farther from the source stays
