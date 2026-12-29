@@ -14067,6 +14067,23 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
     runtime.instances.insert(1, trigger.clone());
     runtime.collision_actors.clear();
     runtime.collision_actors_by_min_x.clear();
+    let mut touch_script = vec![0xe7, 0x1f];
+    touch_script.extend(b"touched\0");
+    touch_script.extend([0x16, 0x04, 0x0b]);
+    for (class, package) in [
+        (&mover_class_id, &package),
+        (&other_projectile_class_id, &other_projectile_package),
+    ] {
+        let touch = object_id(package, 8);
+        runtime.scripts.insert(
+            touch.clone(),
+            function_script(touch.export_index, touch_script.clone()),
+        );
+        runtime.function_lookups.insert(
+            FunctionLookup::new(class.clone(), None, "Touch", 0),
+            Some(touch),
+        );
+    }
     let mut touch_actions = Vec::new();
     let touch_hit = runtime
         .try_move_actor(
@@ -14078,14 +14095,13 @@ fn relevant_projectile_dispatches_mover_bump_state_and_motion() {
         )
         .unwrap();
     assert_eq!(touch_hit.fraction, 0.8011);
-    // MoveActor's hit loop begins the touch on both actors; the stub classes
-    // have no Touch script to run.
+    // MoveActor's hit loop begins the touch on both actors.
     assert!(runtime.touching.contains(&(0, 1)));
     for actor in [0, 1] {
         assert!(touch_actions.iter().any(|action| matches!(
             action,
-            ActorAction::DeferredCall { actor: called, message }
-                if *called == actor && message.starts_with("Touch: ")
+            ActorAction::Log { actor: called, message, .. }
+                if *called == actor && message == "touched"
         )));
     }
 

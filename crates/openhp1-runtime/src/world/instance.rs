@@ -1126,28 +1126,22 @@ impl ScriptRuntime {
             if depth >= MAX_CALL_DEPTH {
                 return Err(DispatchError::CallDepth);
             }
-            if let Some(export_index) =
-                current.package.summary().exports.iter().position(|export| {
-                    export.outer == ObjectReference::Export(current.export_index)
-                        && current
-                            .package
-                            .summary()
-                            .class_name(export)
-                            .is_some_and(|class| class.ends_with("Property"))
-                        && current
-                            .package
-                            .summary()
-                            .name(export.object_name)
-                            .eq_ignore_ascii_case(name)
-                })
-            {
+            let summary = current.package.summary();
+            let property = current
+                .package
+                .children(current.export_index)
+                .find(|&index| {
+                    let export = &summary.exports[index];
+                    summary
+                        .class_name(export)
+                        .is_some_and(|class| class.ends_with("Property"))
+                        && summary.name(export.object_name).eq_ignore_ascii_case(name)
+                });
+            if let Some(export_index) = property {
                 break Some(object_id(&current.package, export_index));
             }
-            let metadata = ScriptExport::decode(&current.package, current.export_index)?;
-            let Some(base) = self
-                .packages
-                .resolve(&current.package, metadata.base_field)?
-            else {
+            let base_field = self.script(&current)?.base_field;
+            let Some(base) = self.packages.resolve(&current.package, base_field)? else {
                 break None;
             };
             current = base;

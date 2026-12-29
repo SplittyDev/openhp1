@@ -118,6 +118,10 @@ Every count, offset, and payload range is validated before allocation or
 slicing. Unsupported payload classes remain inspectable instead of being
 silently interpreted with a guessed layout.
 
+A class's functions, states and properties are the exports whose outer is that
+class. `Package::children` indexes them on first use; HP2's `HGame.u` has more
+than 10,000 exports, too many to scan for each name.
+
 ## Package discovery
 
 The installation's INI configuration lists package search globs under

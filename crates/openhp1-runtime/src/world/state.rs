@@ -4,6 +4,18 @@ use super::*;
 /// time arrive at fresh addresses.
 const STATE_IGNORE_MASK_LIMIT: usize = 16 * 1024;
 
+/// The first export of class `class` named `name` directly inside `object`.
+fn named_child(object: &ResolvedObject, class: &str, name: &str) -> Option<usize> {
+    let summary = object.package.summary();
+    object.package.children(object.export_index).find(|&index| {
+        let export = &summary.exports[index];
+        summary
+            .class_name(export)
+            .is_some_and(|actual| actual.eq_ignore_ascii_case(class))
+            && summary.name(export.object_name).eq_ignore_ascii_case(name)
+    })
+}
+
 impl ScriptRuntime {
     pub(super) fn set_actor_state(
         &mut self,
@@ -83,16 +95,7 @@ impl ScriptRuntime {
             export_index: class.export_index,
         };
         for _ in 0..MAX_CALL_DEPTH {
-            let summary = class.package.summary();
-            if let Some(export_index) = summary.exports.iter().position(|export| {
-                export.outer == ObjectReference::Export(class.export_index)
-                    && summary
-                        .class_name(export)
-                        .is_some_and(|name| name.eq_ignore_ascii_case("State"))
-                    && summary
-                        .name(export.object_name)
-                        .eq_ignore_ascii_case(state_name)
-            }) {
+            if let Some(export_index) = named_child(&class, "State", state_name) {
                 // `UObject::GotoLabel` (HP2 `Core.dll` `0x10132960`) searches
                 // the state's label table, then each super state's through
                 // `SuperField`: a state that `extends` another and declares no
@@ -212,19 +215,7 @@ impl ScriptRuntime {
             if depth >= MAX_CALL_DEPTH {
                 return Err(DispatchError::CallDepth);
             }
-            if let Some(export_index) = class.package.summary().exports.iter().position(|export| {
-                export.outer == ObjectReference::Export(class.export_index)
-                    && class
-                        .package
-                        .summary()
-                        .class_name(export)
-                        .is_some_and(|class| class.eq_ignore_ascii_case("Function"))
-                    && class
-                        .package
-                        .summary()
-                        .name(export.object_name)
-                        .eq_ignore_ascii_case(name)
-            }) {
+            if let Some(export_index) = named_child(&class, "Function", name) {
                 let function = ResolvedObject {
                     package: class.package,
                     export_index,
@@ -326,16 +317,7 @@ impl ScriptRuntime {
             if depth >= MAX_CALL_DEPTH {
                 return Err(DispatchError::CallDepth);
             }
-            let summary = class.package.summary();
-            if let Some(state) = summary.exports.iter().position(|export| {
-                export.outer == ObjectReference::Export(class.export_index)
-                    && summary
-                        .class_name(export)
-                        .is_some_and(|name| name.eq_ignore_ascii_case("State"))
-                    && summary
-                        .name(export.object_name)
-                        .eq_ignore_ascii_case(state_name)
-            }) {
+            if let Some(state) = named_child(&class, "State", state_name) {
                 break ResolvedObject {
                     package: class.package,
                     export_index: state,
@@ -348,16 +330,7 @@ impl ScriptRuntime {
             depth += 1;
         };
         for _ in 0..MAX_CALL_DEPTH {
-            let summary = state.package.summary();
-            if let Some(function) = summary.exports.iter().position(|export| {
-                export.outer == ObjectReference::Export(state.export_index)
-                    && summary
-                        .class_name(export)
-                        .is_some_and(|name| name.eq_ignore_ascii_case("Function"))
-                    && summary
-                        .name(export.object_name)
-                        .eq_ignore_ascii_case(function_name)
-            }) {
+            if let Some(function) = named_child(&state, "Function", function_name) {
                 return Ok(Some(ResolvedObject {
                     package: state.package,
                     export_index: function,
@@ -551,21 +524,15 @@ impl ScriptRuntime {
             if depth >= MAX_CALL_DEPTH {
                 return Err(DispatchError::CallDepth);
             }
+            let summary = class.package.summary();
             let states = class
                 .package
-                .summary()
-                .exports
-                .iter()
-                .enumerate()
-                .filter(|(_, export)| {
-                    export.outer == ObjectReference::Export(class.export_index)
-                        && class
-                            .package
-                            .summary()
-                            .class_name(export)
-                            .is_some_and(|name| name.eq_ignore_ascii_case("State"))
+                .children(class.export_index)
+                .filter(|&index| {
+                    summary
+                        .class_name(&summary.exports[index])
+                        .is_some_and(|name| name.eq_ignore_ascii_case("State"))
                 })
-                .map(|(index, _)| index)
                 .collect::<Vec<_>>();
             for export_index in states {
                 let state_name = class
