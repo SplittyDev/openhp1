@@ -45,6 +45,7 @@ use moving_brushes::{TrackedBrush, place_brush_polygons};
 mod runtime_display;
 mod runtime_light;
 mod scripted_texture;
+mod spell_light;
 
 const NOT_FOR_SERVER: u32 = 0x0020_0000;
 pub struct LoadedScene {
@@ -113,6 +114,7 @@ pub struct LoadedScene {
     /// Surface materials appended for one particle system.
     particle_surfaces: HashMap<usize, Range<usize>>,
     particle_view_rotation: Mat4,
+    spell_light: spell_light::SpellLight,
     lumos: lumos::LumosSurfaces,
     actor_render: ActorRenderContext,
 }
@@ -570,6 +572,7 @@ impl LoadedScene {
             spawned_actor_surfaces: HashMap::new(),
             particle_surfaces: HashMap::new(),
             particle_view_rotation: Mat4::IDENTITY,
+            spell_light: Default::default(),
             lumos: lumos::LumosSurfaces::new(&actor_render.model),
             actor_render,
         };
@@ -1543,6 +1546,7 @@ impl LoadedScene {
             }
             changed = true;
         }
+        self.tick_spell_light(delta_time);
         changed
     }
 
@@ -8792,6 +8796,7 @@ mod tests {
             spawned_actor_surfaces: Default::default(),
             particle_surfaces: Default::default(),
             particle_view_rotation: glam::Mat4::IDENTITY,
+            spell_light: Default::default(),
             lumos: Default::default(),
             actor_render: super::ActorRenderContext {
                 packages,

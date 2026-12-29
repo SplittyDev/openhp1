@@ -180,6 +180,7 @@ fn report_text(graphics: &Graphics, issue: &str, captured: Duration) -> String {
     writeln!(report, "- Godrays: `{}`", settings.godrays).unwrap();
     writeln!(report, "- Dust: `{}`", settings.dust).unwrap();
     writeln!(report, "- Lamp glow: `{}`", settings.lamp_glow).unwrap();
+    writeln!(report, "- Spell light: `{}`", settings.spell_light).unwrap();
     writeln!(report, "- CRT effect: `{}`", settings.crt_effect).unwrap();
     writeln!(
         report,

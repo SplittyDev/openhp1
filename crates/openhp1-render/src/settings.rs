@@ -222,6 +222,9 @@ pub struct RendererSettings {
     pub dust: bool,
     /// Shows a soft halo around flames and lamps.
     pub lamp_glow: bool,
+    /// Lets magical sparkles light their surroundings in their own colour. The
+    /// scene gathers this light, so whoever drives it applies the setting.
+    pub spell_light: bool,
 }
 
 impl Default for RendererSettings {
@@ -241,6 +244,7 @@ impl Default for RendererSettings {
             godrays: true,
             dust: true,
             lamp_glow: true,
+            spell_light: true,
         }
     }
 }
@@ -298,6 +302,7 @@ mod tests {
         assert!(RendererSettings::default().godrays);
         assert!(RendererSettings::default().dust);
         assert!(RendererSettings::default().lamp_glow);
+        assert!(RendererSettings::default().spell_light);
         assert!(!RendererSettings::default().detail_textures);
         assert!(!RendererSettings::default().crt_effect);
         assert_eq!(

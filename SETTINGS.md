@@ -79,6 +79,7 @@ WindowLight=true
 Godrays=true
 Dust=true
 LampGlow=true
+SpellLight=true
 ```
 
 ## `[OpenHP1.GameData]`
@@ -185,9 +186,11 @@ These settings apply when `Renderer=Modern`.
 | `Godrays` | `true` | `true`, `false` | Shows soft beams of light in the air in front of windows. Needs `WindowLight`. |
 | `Dust` | `true` | `true`, `false` | Lets fine dust drift through rooms with windows and catch the light of windows and lamps. Needs `WindowLight`, but not `Godrays`. |
 | `LampGlow` | `true` | `true`, `false` | Shows a soft halo in the air around candles, torches and lamps, in the colour of each. Has almost no effect in HP2, whose levels mark very few lights as visible. |
+| `SpellLight` | `true` | `true`, `false` | Lets the sparkles of spells light walls, floors and characters in their own colour, with a short flash where a spell ends. When false, nearly every spell gives the same blue light, as in the original. |
 
 `VolumetricLighting`, `ActorPixelLighting`, `ActorShadows`,
-`GlobalIllumination`, `WindowLight`, `Godrays`, `Dust` and `LampGlow` also accept `1`, `on`, `0`, and `off`.
+`GlobalIllumination`, `WindowLight`, `Godrays`, `Dust`, `LampGlow` and
+`SpellLight` also accept `1`, `on`, `0`, and `off`.
 `ToneMapper=Classic` is accepted as an older name for `Reinhard`, and
 `AmbientOcclusion=GTAO` is accepted as a shorter name for `XeGTAO`. Older shared
 `Brightness` and `Contrast` values are used for the selected tone mapper when

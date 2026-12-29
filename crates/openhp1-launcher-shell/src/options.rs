@@ -442,6 +442,10 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.label("Lamp glow");
                     ui.checkbox(&mut settings.renderer.lamp_glow, "");
                     ui.end_row();
+
+                    ui.label("Spell light");
+                    ui.checkbox(&mut settings.renderer.spell_light, "");
+                    ui.end_row();
                 }
             }
         });

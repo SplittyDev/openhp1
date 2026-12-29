@@ -718,6 +718,36 @@ halo around flames and lamps.
 
 Movers do not block glows, and mirrors do not show them.
 
+### Spell light
+
+`SpellLight` is a Modern enhancement without original counterpart. In both
+games `baseSpell` gives every spell the same light (`LightHue` 165,
+`LightSaturation` 72, `LightBrightness` 201, `LightRadius` 10), only a few
+subclasses change it, and no `ParticleFX` class emits light. The light is
+therefore blue whatever the sparkles look like, and disappears at once when the
+spell hits.
+
+`loader/spell_light.rs` changes the dynamic lights that
+`refresh_dynamic_lights` gathers, so light maps, movers, actors, bounced light
+and dust all follow. It never changes an actor, and Classic never enables it.
+
+- **Glow.** Each translucent emitter that a script spawned gives light at the
+  centre of its particles, in the average colour they show. Its strength grows
+  with their total area and brightness and levels off below a spell's own
+  light. Plain grey particles are smoke and give none. At most six glows light
+  the level, chosen by strength and nearness to the view.
+- **Spells.** A runtime light within 16 units of an emitter takes the colour of
+  its sparkles, or, before the first one shows, their authored start colour. It
+  keeps its authored brightness and radius.
+- **Flash.** When such a light is gone, its colour stays where it ended and
+  fades within about half a second.
+- **Level emitters.** Emitters placed in the map or spawned in the first second
+  of a level, such as torch fires and the stars around collectibles, give no
+  light: the level already has authored lights for them.
+
+Like all dynamic lights, this light has no shadow mask and can pass through
+walls. The map viewer runs no scripts and so never shows it.
+
 ## Verified maps
 
 `Quid_RavenA.unr` was visually verified on macOS through eframe's Metal-backed

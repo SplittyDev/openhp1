@@ -30,7 +30,7 @@ pub(super) enum ActorRelight {
 /// The viewpoint and clock actor lighting is gathered for.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ActorLightingView {
-    eye: Vec3,
+    pub(super) eye: Vec3,
     view_axes: [Vec3; 3],
     fade_step: i32,
     frame: u32,

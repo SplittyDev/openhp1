@@ -2388,6 +2388,20 @@ impl GameUi {
                     self.graphics.renderer.lamp_glow = !self.graphics.renderer.lamp_glow;
                     self.action = Some(Action::ApplyGraphics(self.graphics));
                 }
+                if option_checkbox(
+                    ui,
+                    scale,
+                    345.0,
+                    355.0,
+                    &self.textures.checkbox_off,
+                    &self.textures.checkbox_on,
+                    "Spell Light",
+                    LABEL,
+                    self.graphics.renderer.spell_light,
+                ) {
+                    self.graphics.renderer.spell_light = !self.graphics.renderer.spell_light;
+                    self.action = Some(Action::ApplyGraphics(self.graphics));
+                }
             }
         }
 

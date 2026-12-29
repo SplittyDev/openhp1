@@ -12,7 +12,9 @@ use std::{
 use anyhow::{Context, Result};
 use glam::{Mat3, Quat, Vec3};
 use openhp1_audio::{AudioPlayer, SoundFlags};
-use openhp1_render::{Camera, DisplaySettings, RenderStats, Renderer, RendererSettings};
+use openhp1_render::{
+    Camera, DisplaySettings, RenderStats, Renderer, RendererMode, RendererSettings,
+};
 use openhp1_runtime::{
     ActorAction, CanvasFrame, ConsoleCommandAction, ConsoleCommandHost, ConsoleCommands,
     PersistentObjects, PlayerInput, PlayerTravelState, PlayerView, ScriptRuntime, Value,
@@ -1462,6 +1464,9 @@ impl Graphics {
                 self.last_error = Some(format!("light animation failed: {error:#}"));
             }
         }
+        let renderer = self.graphics_settings.renderer;
+        self.scene
+            .set_spell_light(renderer.mode == RendererMode::Modern && renderer.spell_light);
         match self.scene.refresh_dynamic_lights() {
             Ok(true) => self.vertices_dirty = true,
             Ok(false) => {}

@@ -233,6 +233,9 @@ impl GraphicsSettings {
         renderer.lamp_glow = config(console, &names.modern, "LampGlow", "LampGlow")
             .and_then(|value| parse_bool(&value))
             .unwrap_or(renderer.lamp_glow);
+        renderer.spell_light = config(console, &names.modern, "SpellLight", "SpellLight")
+            .and_then(|value| parse_bool(&value))
+            .unwrap_or(renderer.spell_light);
         if let Some(override_settings) = renderer_override {
             renderer = override_settings;
         }
@@ -400,6 +403,7 @@ impl GraphicsSettings {
                 ("Godrays", self.renderer.godrays.to_string()),
                 ("Dust", self.renderer.dust.to_string()),
                 ("LampGlow", self.renderer.lamp_glow.to_string()),
+                ("SpellLight", self.renderer.spell_light.to_string()),
             ],
         )?;
         console.remove_config_section(names.config, &names.legacy)

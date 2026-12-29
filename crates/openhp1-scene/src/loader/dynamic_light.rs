@@ -16,7 +16,7 @@ impl LoadedScene {
     /// the Modern light records, the Classic light maps and the actor vertex
     /// lighting they reach. Returns whether anything changed.
     pub fn refresh_dynamic_lights(&mut self) -> Result<bool> {
-        let lights = (0..self.actors.len())
+        let mut lights = (0..self.actors.len())
             .filter(|actor_index| !self.destroyed_actors.contains(actor_index))
             .filter_map(|actor_index| {
                 dynamic_light(
@@ -26,6 +26,7 @@ impl LoadedScene {
                 .map(|light| (actor_index, light))
             })
             .collect::<Vec<_>>();
+        self.add_spell_light(&mut lights);
         // An animated light changes its light maps every frame even when
         // its actor does not move.
         if lights == self.dynamic_lights
