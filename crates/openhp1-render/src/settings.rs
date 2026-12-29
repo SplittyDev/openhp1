@@ -239,6 +239,8 @@ pub struct RendererSettings {
     pub actor_pixel_lighting: bool,
     /// Lets actors cast shadows from the lights around them.
     pub actor_shadows: bool,
+    /// Adds the diffuse light surfaces reflect onto each other and actors.
+    pub global_illumination: bool,
 }
 
 impl Default for RendererSettings {
@@ -254,6 +256,7 @@ impl Default for RendererSettings {
             volumetric_lighting: false,
             actor_pixel_lighting: true,
             actor_shadows: true,
+            global_illumination: true,
         }
     }
 }
@@ -307,6 +310,7 @@ mod tests {
         assert!(!RendererSettings::default().volumetric_lighting);
         assert!(RendererSettings::default().actor_pixel_lighting);
         assert!(RendererSettings::default().actor_shadows);
+        assert!(RendererSettings::default().global_illumination);
         assert!(!RendererSettings::default().detail_textures);
         assert!(!RendererSettings::default().crt_effect);
         assert_eq!(

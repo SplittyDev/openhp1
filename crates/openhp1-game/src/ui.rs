@@ -2331,6 +2331,21 @@ impl GameUi {
                     self.graphics.renderer.actor_shadows = !self.graphics.renderer.actor_shadows;
                     self.action = Some(Action::ApplyGraphics(self.graphics));
                 }
+                if option_checkbox(
+                    ui,
+                    scale,
+                    485.0,
+                    385.0,
+                    &self.textures.checkbox_off,
+                    &self.textures.checkbox_on,
+                    "Bounced Light",
+                    LABEL,
+                    self.graphics.renderer.global_illumination,
+                ) {
+                    self.graphics.renderer.global_illumination =
+                        !self.graphics.renderer.global_illumination;
+                    self.action = Some(Action::ApplyGraphics(self.graphics));
+                }
             }
         }
 

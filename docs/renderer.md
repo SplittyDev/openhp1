@@ -634,6 +634,39 @@ wgpu's first texture row is the top of the view. The cube-face up vectors
 commonly listed for OpenGL therefore need a vertical flip, which
 `actor_shadow.rs` applies and tests with off-axis directions.
 
+### Global illumination
+
+`GlobalIllumination` is a Modern enhancement without original counterpart. It
+adds the diffuse light the static world reflects to BSP, movers and lit mesh
+actors. Classic does not use it.
+
+- **Probes.** A grid covers the world's bounds, at least 96 units apart and
+  wider where a level would need more than 16,384 probes. Only points inside an
+  open BSP leaf hold a probe.
+- **Bake.** Once per level each probe traces 144 rays through the opaque world
+  triangles, which precede actor triangles in the mesh. A hit resolves to a
+  patch: two by two light-map texels of one surface, with its average texture
+  colour. The rays also fill an octahedral map of the mean and deviation of
+  distances. Movers, translucent surfaces and actors do not block rays, and
+  backdrops reflect nothing.
+- **Light.** `RenderScene::lightmaps` stays current while Modern draws, with
+  light animation and dynamic lights included, so a patch reads its light there
+  and follows `take_changed_lightmaps`. A patch also reflects its nearest
+  probe's light, which gives further bounces.
+- **Refresh.** An eighth of the probes is gathered on the CPU per frame and
+  eases over about 0.15 seconds. Once a full round changes nothing, no work
+  happens until a light map changes.
+- **Shading.** The scene shader blends the eight surrounding probes, weighted
+  by distance, by whether they lie in front of the surface, and by a Chebyshev
+  test on their distance maps, which keeps light from leaking through walls.
+  The result scales the linear surface colour and is added after the
+  display-space UE1 lighting is made linear. The macro and detail light pass
+  adds it in its own modulating form.
+
+The bake is kept across scene and geometry reloads and settings changes,
+recognised by a fingerprint of the static world. Only another level or turning
+the setting on bakes again.
+
 ## Verified maps
 
 `Quid_RavenA.unr` was visually verified on macOS through eframe's Metal-backed

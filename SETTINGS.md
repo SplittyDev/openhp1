@@ -75,6 +75,7 @@ Bloom=false
 VolumetricLighting=false
 ActorPixelLighting=true
 ActorShadows=true
+GlobalIllumination=true
 ```
 
 ## `[OpenHP1.GameData]`
@@ -177,9 +178,10 @@ These settings apply when `Renderer=Modern`.
 | `VolumetricLighting` | `false` | `true`, `false` | Turns depth-aware atmospheric scattering around authored lights off or on. |
 | `ActorPixelLighting` | `true` | `true`, `false` | Lights characters and objects smoothly at every pixel. When false, light is calculated only at the corners of their polygons, as in the original. |
 | `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. |
+| `GlobalIllumination` | `true` | `true`, `false` | Adds the light that walls, floors and ceilings reflect, so shaded corners pick up the colour of lit surfaces nearby. Loading a level takes a little longer, by well under a second on a recent computer. |
 
-`Bloom`, `VolumetricLighting`, `ActorPixelLighting` and `ActorShadows` also accept
-`1`, `on`, `0`, and `off`.
+`Bloom`, `VolumetricLighting`, `ActorPixelLighting`, `ActorShadows` and
+`GlobalIllumination` also accept `1`, `on`, `0`, and `off`.
 `ToneMapper=Classic` is accepted as an older name for `Reinhard`, and
 `AmbientOcclusion=GTAO` is accepted as a shorter name for `XeGTAO`. Older shared
 `Brightness` and `Contrast` values are used for the selected tone mapper when

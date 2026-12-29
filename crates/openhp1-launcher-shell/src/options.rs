@@ -426,6 +426,10 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.label("Character shadows");
                     ui.checkbox(&mut settings.renderer.actor_shadows, "");
                     ui.end_row();
+
+                    ui.label("Bounced light");
+                    ui.checkbox(&mut settings.renderer.global_illumination, "");
+                    ui.end_row();
                 }
             }
         });

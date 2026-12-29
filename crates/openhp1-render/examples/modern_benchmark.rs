@@ -22,10 +22,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = arguments
         .first()
         .ok_or(
-            "usage: modern_benchmark <map path> [--baseline] [--classic] [--portal] [--retina] [--updates] [--vertexlit] [--noshadows]",
+            "usage: modern_benchmark <map path> [--baseline] [--classic] [--portal] [--retina] [--updates] [--vertexlit] [--noshadows] [--nogi] [--flicker]",
         )?;
     let portal_view = arguments.iter().any(|value| value == "--portal");
     let baseline = arguments.iter().any(|value| value == "--baseline");
+    // Changes every light map every frame, the most work reflected light can be.
+    let flicker = arguments.iter().any(|value| value == "--flicker");
     let updates = arguments.iter().any(|value| value == "--updates");
     let mode = if arguments.iter().any(|value| value == "--classic") {
         RendererMode::Classic
@@ -58,6 +60,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         settings.volumetric_lighting = false;
     }
     settings.actor_pixel_lighting = !arguments.iter().any(|value| value == "--vertexlit");
+    settings.global_illumination = !arguments.iter().any(|value| value == "--nogi");
     settings.actor_shadows = !arguments.iter().any(|value| value == "--noshadows");
     // Gathers the lights that per-pixel actor lighting and shadows read.
     scene.light_actors(Vec3::ZERO, Default::default(), 1.0, None)?;
@@ -113,10 +116,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     device.poll(wgpu::PollType::wait_indefinitely())?;
+    let mut dimmed = scene.render.lightmaps.clone();
+    for value in dimmed.iter_mut().flat_map(|lightmap| &mut lightmap.rgba) {
+        *value /= 2;
+    }
+    let lightmaps = [dimmed, scene.render.lightmaps.clone()];
+    let all_lightmaps = (0..lightmaps[0].len()).collect::<Vec<_>>();
 
     let start = Instant::now();
     let mut stats = Default::default();
-    for _ in 0..MEASURED_FRAMES {
+    for frame in 0..MEASURED_FRAMES {
+        if flicker {
+            renderer.update_lightmaps(&queue, &lightmaps[frame as usize % 2], &all_lightmaps);
+        }
         stats = render_frame(
             &device,
             &queue,

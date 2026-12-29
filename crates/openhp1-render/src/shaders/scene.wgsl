@@ -129,8 +129,37 @@ var actor_shadow_maps: texture_depth_cube_array;
 @group(2) @binding(10)
 var actor_shadow_sampler: sampler_comparison;
 
+// Light probes and what they receive (`renderer/global_illumination.rs`).
+struct ProbeGrid {
+    // `w` is the distance between probes.
+    origin: vec4<f32>,
+    // `w` is the longest distance the distance maps hold.
+    size: vec4<f32>,
+    // The strength, and the distance atlas's size in tiles.
+    params: vec4<f32>,
+};
+
+const NO_PROBE = 0xffffffffu;
+// Inner texels, and all texels, along each side of a distance map.
+const PROBE_DISTANCE_TEXELS = 6.0;
+const PROBE_DISTANCE_TILE = 8.0;
+
+@group(2) @binding(11)
+var<uniform> probe_grid: ProbeGrid;
+
+// Light along +X, -X, +Y, -Y, +Z and -Z.
+@group(2) @binding(12)
+var<storage, read> probes: array<array<vec4<f32>, 6>>;
+
+@group(2) @binding(13)
+var probe_cells: texture_3d<u32>;
+
+@group(2) @binding(14)
+var probe_distances: texture_2d<f32>;
+
 const VERTEX_ENVIRONMENT_MAP = 1u;
 const VERTEX_COPLANAR_YIELD = 2u;
+const VERTEX_INDIRECT_LIGHT = 4u;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -149,6 +178,7 @@ struct VertexOutput {
     @location(12) eye_z: f32,
     @location(13) @interpolate(flat) actor_lighting: u32,
     @location(14) normal_length: f32,
+    @location(15) @interpolate(flat) flags: u32,
 };
 
 @vertex
@@ -219,6 +249,7 @@ fn vertex_main(
     output.normal_length = length(normal);
     output.lighting_index = lighting_index;
     output.actor_lighting = actor_lighting;
+    output.flags = flags;
     output.lighting_coordinates = lighting_coordinates;
     output.macro_texture_coordinates = macro_texture_coordinates;
     output.detail_texture_coordinates = detail_texture_coordinates;
@@ -346,8 +377,9 @@ fn fragment_modern_mirror(input: VertexOutput) -> @location(0) vec4<f32> {
         return color;
     }
     if input.attachment_flags.y != 0u {
-        let light = apply_realtime_light_display(input, vec4(0.5, 0.5, 0.5, 1.0));
-        return vec4(color.rgb * light.rgb * 2.0, color.a);
+        let light = apply_realtime_light_display(input, vec4(0.5, 0.5, 0.5, 1.0)).rgb
+            + indirect_light(input) * 0.5;
+        return vec4(color.rgb * light * 2.0, color.a);
     }
     return color;
 }
@@ -505,7 +537,9 @@ fn fragment_attachment_light(input: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fragment_modern_attachment_light(input: VertexOutput) -> @location(0) vec4<f32> {
     clip_to_portal(input);
-    return apply_realtime_light_display(input, vec4(0.5, 0.5, 0.5, 1.0));
+    // The modulating blend doubles this and scales the linear base colour.
+    let light = apply_realtime_light_display(input, vec4(0.5, 0.5, 0.5, 1.0));
+    return vec4(light.rgb + indirect_light(input) * 0.5, light.a);
 }
 
 fn detail_source(input: VertexOutput, threshold: f32, uv_scale: f32) -> vec4<f32> {
@@ -608,7 +642,8 @@ fn apply_modern_vertex_light(input: VertexOutput, color: vec4<f32>) -> vec4<f32>
 
 fn apply_realtime_light(input: VertexOutput, color: vec4<f32>) -> vec4<f32> {
     let display_color = apply_realtime_light_display(input, color);
-    return vec4(srgb_to_linear(display_color.rgb), display_color.a);
+    let reflected = srgb_to_linear(color.rgb) * indirect_light(input);
+    return vec4(srgb_to_linear(display_color.rgb) + reflected, display_color.a);
 }
 
 fn apply_realtime_light_display(input: VertexOutput, color: vec4<f32>) -> vec4<f32> {
@@ -836,6 +871,97 @@ fn actor_light(input: VertexOutput) -> vec3<f32> {
     }
     // The original's unsigned compare turns a negative total into one.
     return select(min(color, vec3(1.0)), vec3(1.0), color < vec3(0.0));
+}
+
+// Light the static world reflects onto this pixel, as linear light that
+// scales a linear surface colour.
+fn indirect_light(input: VertexOutput) -> vec3<f32> {
+    let strength = probe_grid.params.x;
+    let world = input.lighting_index != 0xffffffffu;
+    if strength == 0.0 || input.environment_color.r >= 0.0
+        || (!world && (input.flags & VERTEX_INDIRECT_LIGHT) == 0u) {
+        return vec3(0.0);
+    }
+    // A two-sided mesh's cancelled normals face nowhere in particular.
+    let normal = input.world_normal * inverseSqrt(max(dot(input.world_normal, input.world_normal), 0.00000001))
+        * min(input.normal_length, 1.0);
+    let spacing = probe_grid.origin.w;
+    let toward_eye = normalize(camera.camera_position.xyz - input.world_position);
+    // Start off the surface, so a wall does not hide its own probes.
+    let position = input.world_position + (normal * 0.2 + toward_eye * 0.1) * spacing;
+    let cell_position = (position - probe_grid.origin.xyz) / spacing;
+    let last = vec3<i32>(probe_grid.size.xyz) - vec3(1);
+    let base = vec3<i32>(floor(cell_position));
+    let fraction = cell_position - floor(cell_position);
+    var light = vec3(0.0);
+    var total = 0.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let offset = vec3<i32>(vec3(corner, corner >> 1u, corner >> 2u) & vec3(1u));
+        let cell = base + offset;
+        if any(cell < vec3(0)) || any(cell > last) {
+            continue;
+        }
+        let probe = textureLoad(probe_cells, cell, 0).r;
+        if probe == NO_PROBE {
+            continue;
+        }
+        let blend = mix(vec3(1.0) - fraction, fraction, vec3<f32>(offset));
+        var weight = max(blend.x * blend.y * blend.z, 0.0001);
+        let probe_position = probe_grid.origin.xyz + vec3<f32>(cell) * spacing;
+        // Prefer probes in front of the surface.
+        let facing = dot(normalize(probe_position - input.world_position), normal) * 0.5 + 0.5;
+        weight *= facing * facing + 0.05;
+        weight *= probe_visibility(probe, position - probe_position);
+        light += probe_light(probe, normal) * weight;
+        total += weight;
+    }
+    if total <= 0.0 {
+        return vec3(0.0);
+    }
+    return light / total * strength;
+}
+
+// The chance that nothing stands between a probe and a point `offset` from
+// it, by Chebyshev's inequality on the distances its rays found.
+fn probe_visibility(probe: u32, offset: vec3<f32>) -> f32 {
+    let range = probe_grid.size.w;
+    let distance = length(offset);
+    let tiles = probe_grid.params.yz;
+    let tile = vec2(f32(probe % u32(tiles.x)), f32(probe / u32(tiles.x)));
+    let uv = (tile * PROBE_DISTANCE_TILE + vec2(1.0) + octahedral(offset / max(distance, 0.001)) * PROBE_DISTANCE_TEXELS)
+        / (tiles * PROBE_DISTANCE_TILE);
+    let moments = textureSampleLevel(probe_distances, visibility_sampler, uv, 0.0).rg * range;
+    if distance <= moments.x {
+        return 1.0;
+    }
+    let variance = max(moments.y * moments.y, 4.0);
+    let beyond = distance - moments.x;
+    let chance = variance / (variance + beyond * beyond);
+    return max(chance * chance * chance, 0.0001);
+}
+
+// A direction's point in the unit square of an octahedral map.
+fn octahedral(direction: vec3<f32>) -> vec2<f32> {
+    let point = direction.xy / (abs(direction.x) + abs(direction.y) + abs(direction.z));
+    let folded = (vec2(1.0) - abs(point.yx)) * select(vec2(-1.0), vec2(1.0), point >= vec2(0.0));
+    return select(folded, point, direction.z >= 0.0) * 0.5 + vec2(0.5);
+}
+
+fn probe_light(probe: u32, normal: vec3<f32>) -> vec3<f32> {
+    let squared = normal * normal;
+    let side = select(vec3(0u), vec3(1u), normal < vec3(0.0));
+    let facing = probes[probe][side.x].rgb * squared.x
+        + probes[probe][2u + side.y].rgb * squared.y
+        + probes[probe][4u + side.z].rgb * squared.z;
+    let length_squared = squared.x + squared.y + squared.z;
+    if length_squared > 0.99 {
+        return facing;
+    }
+    var average = vec3(0.0);
+    for (var index = 0u; index < 6u; index++) {
+        average += probes[probe][index].rgb / 6.0;
+    }
+    return facing + average * (1.0 - length_squared);
 }
 
 // How much of a light's reach to `position` actors leave open.

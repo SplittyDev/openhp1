@@ -118,6 +118,7 @@ impl Renderer {
                         // The frame's lighting records are already in use, so
                         // the canvas actor keeps its own lit colours.
                         actor_lighting: u32::MAX,
+                        flags: vertex.flags & !super::VERTEX_INDIRECT_LIGHT,
                         ..vertex.dynamic_part()
                     }
                 },

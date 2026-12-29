@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 use super::{
     actor_shadow::ActorShadows,
     atlas::{AtlasRectangle, build_lightmap_atlas},
+    global_illumination::GlobalIllumination,
     pipeline::texture,
 };
 
@@ -112,6 +113,37 @@ impl ModernLighting {
                 storage_layout_entry(6),
                 storage_layout_entry(7),
                 wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage_layout_entry(12),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 13,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
                     binding: 8,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
@@ -163,6 +195,7 @@ impl ModernLighting {
         layout: &wgpu::BindGroupLayout,
         scene: &RenderScene,
         shadows: &ActorShadows,
+        indirect: &GlobalIllumination,
     ) -> Self {
         let visibility_images = visibility_images(scene);
         let atlas =
@@ -251,6 +284,22 @@ impl ModernLighting {
                     resource: wgpu::BindingResource::Sampler(&shadows.sampler),
                 },
                 wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: indirect.grid_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: indirect.probe_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&indirect.cell_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&indirect.distance_view),
+                },
+                wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&visibility_view),
                 },
@@ -276,7 +325,8 @@ impl ModernLighting {
                 + (lights.len() + dynamic_light_slots) * size_of::<GpuLight>()
                 + LIGHT_RANDOMS * size_of::<f32>()
                 + size_of_val(actors.as_slice())
-                + size_of_val(actor_lights.as_slice()),
+                + size_of_val(actor_lights.as_slice())
+                + indirect.memory_bytes(),
             actors,
             actor_lights,
             lightmaps,

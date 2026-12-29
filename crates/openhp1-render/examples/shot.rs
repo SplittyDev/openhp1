@@ -133,6 +133,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..Default::default()
     };
     settings.actor_pixel_lighting = !a.iter().any(|v| v == "--vertexlit");
+    settings.global_illumination = !a.iter().any(|v| v == "--nogi");
     settings.actor_shadows = !a.iter().any(|v| v == "--noshadows");
     if a.iter().any(|v| v == "--noao") {
         settings.ambient_occlusion = openhp1_render::AmbientOcclusion::Off;
@@ -140,6 +141,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Starts without gathered lights and rebuilds, as a spawn does mid-game.
     let reload = a.iter().any(|v| v == "--reload");
     let gathered = reload.then(|| std::mem::take(&mut scene.render.actor_lighting));
+    let start = std::time::Instant::now();
     let mut renderer = Renderer::new_with_settings(
         &device,
         &queue,
@@ -148,6 +150,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         SIZE,
         settings,
     );
+    if a.iter().any(|v| v == "--time") {
+        eprintln!("renderer built in {:.0?}", start.elapsed());
+    }
+    // Applies the same settings again, as a drag of a menu slider does.
+    if a.iter().any(|v| v == "--resettle") {
+        let start = std::time::Instant::now();
+        renderer.change_settings(&device, &queue, &scene.render, SIZE, settings);
+        eprintln!("settings changed in {:.0?}", start.elapsed());
+    }
     if let Some(gathered) = gathered {
         scene.render.actor_lighting = gathered;
         if !renderer.update_scene(&queue, &scene.render) {

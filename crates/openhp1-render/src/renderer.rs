@@ -16,6 +16,7 @@ mod atlas;
 mod batch;
 mod classic;
 mod corona;
+mod global_illumination;
 mod lighting;
 mod modern;
 mod overlay;
@@ -29,6 +30,7 @@ use atlas::{AtlasRectangle, build_lightmap_atlas, lightmap_patch};
 use batch::{MaterialBinding, attachment_enabled, material_bindings, mirror_geometries};
 use classic::ClassicDisplay;
 use corona::CoronaRenderer;
+use global_illumination::GlobalIllumination;
 use lighting::ModernLighting;
 use modern::{HDR_FORMAT, ModernRenderer};
 pub use overlay::OverlayActor;
@@ -169,6 +171,8 @@ const DYNAMIC_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_
 const VERTEX_ENVIRONMENT_MAP: u32 = 1;
 /// Lose depth ties to the world surface on the same plane.
 const VERTEX_COPLANAR_YIELD: u32 = 2;
+/// A lit mesh actor, which reflected light also reaches.
+const VERTEX_INDIRECT_LIGHT: u32 = 4;
 
 fn vertex_flags(material: SurfaceMaterial) -> u32 {
     u32::from(material.environment_map) * VERTEX_ENVIRONMENT_MAP
@@ -293,6 +297,7 @@ pub struct Renderer {
     modern: Option<ModernRenderer>,
     lighting: Option<ModernLighting>,
     actor_shadows: Option<ActorShadows>,
+    global_illumination: Option<GlobalIllumination>,
     sky_target: Option<SampledTarget>,
     bounds: SceneBounds,
     sky_zone: Option<openhp1_scene::SkyZone>,
@@ -499,7 +504,35 @@ impl Renderer {
             viewport_size,
             settings,
             None,
+            None,
         )
+    }
+
+    /// Replaces this renderer with one for other settings, as
+    /// [`Self::new_with_settings`] does, but keeps what the light probes found
+    /// out about the level, which is slow to find again.
+    pub fn change_settings(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+        viewport_size: [u32; 2],
+        settings: RendererSettings,
+    ) {
+        let global_illumination = self
+            .global_illumination
+            .take()
+            .filter(|previous| previous.enabled() == settings.global_illumination);
+        *self = Self::build(
+            device,
+            queue,
+            self.target_format,
+            scene,
+            viewport_size,
+            settings,
+            None,
+            global_illumination,
+        );
     }
 
     /// Builds the renderer. `reuse` carries the previous renderer's GPU
@@ -515,6 +548,7 @@ impl Renderer {
         viewport_size: [u32; 2],
         settings: RendererSettings,
         reuse: Option<ReusedGpu>,
+        global_illumination: Option<GlobalIllumination>,
     ) -> Self {
         let modern_enabled = settings.mode == RendererMode::Modern;
         let scene_format = if modern_enabled {
@@ -685,7 +719,7 @@ impl Renderer {
             })
             .collect();
         if modern_enabled {
-            refresh_scene_vertices(&mut vertices, scene, settings.actor_pixel_lighting);
+            refresh_scene_vertices(&mut vertices, scene, true, settings.actor_pixel_lighting);
         }
         apply_vertex_opacities(&mut vertices, scene, &mut DirtyVertexSpans::default());
         let bounds = scene_bounds(&vertices);
@@ -1188,6 +1222,10 @@ impl Renderer {
                 scene,
             )
         });
+        let global_illumination = modern_enabled.then(|| match global_illumination {
+            Some(previous) => previous.rebuilt(device, queue, scene),
+            None => GlobalIllumination::new(device, queue, scene, settings.global_illumination),
+        });
         let actor_shadows =
             modern_enabled.then(|| match reuse.and_then(|reuse| reuse.actor_shadows) {
                 Some(shadows) => shadows.rebuilt(device, scene),
@@ -1196,7 +1234,10 @@ impl Renderer {
         let lighting = lighting_layout
             .as_ref()
             .zip(actor_shadows.as_ref())
-            .map(|(layout, shadows)| ModernLighting::new(device, queue, layout, scene, shadows));
+            .zip(global_illumination.as_ref())
+            .map(|((layout, shadows), indirect)| {
+                ModernLighting::new(device, queue, layout, scene, shadows, indirect)
+            });
         if let Some(lighting) = &lighting {
             stats.lightmap_memory_bytes += lighting.memory_bytes();
         }
@@ -1234,6 +1275,7 @@ impl Renderer {
             modern,
             lighting,
             actor_shadows,
+            global_illumination,
             sky_target,
             bounds,
             sky_zone: scene.sky_zone,
@@ -1269,7 +1311,8 @@ impl Renderer {
         let mut dirty = refresh_scene_vertices(
             &mut self.vertices,
             scene,
-            self.lighting.is_some() && self.settings.actor_pixel_lighting,
+            self.lighting.is_some(),
+            self.settings.actor_pixel_lighting,
         );
         apply_vertex_opacities(&mut self.vertices, scene, &mut dirty);
         for mirror in &mut self.mirrors {
@@ -1449,6 +1492,7 @@ impl Renderer {
         scene: &RenderScene,
         reuse: Option<ReusedGpu>,
     ) {
+        let global_illumination = self.global_illumination.take();
         let auto_uv = self.auto_uv;
         let mut renderer = Self::build(
             device,
@@ -1458,6 +1502,7 @@ impl Renderer {
             self.depth.size,
             self.settings,
             reuse,
+            global_illumination,
         );
         renderer.auto_uv = auto_uv;
         renderer.set_window_shafts(scene, self.window_shafts);
@@ -1531,12 +1576,15 @@ impl Renderer {
     }
 
     pub fn update_lightmaps(
-        &self,
+        &mut self,
         queue: &wgpu::Queue,
         images: &[openhp1_scene::LightmapImage],
         changed: &[usize],
     ) -> bool {
         if self.lighting.is_some() {
+            if let Some(indirect) = &mut self.global_illumination {
+                indirect.relight(images, changed);
+            }
             return true;
         }
         if images.len() != self.lightmap_rectangles.len() {
@@ -1741,6 +1789,9 @@ impl Renderer {
         // positions; reuse them so lighting and culling agree.
         if !std::mem::take(&mut self.actor_bounds_current) {
             self.submission.update_actor_bounds(&self.vertices);
+        }
+        if let Some(indirect) = &mut self.global_illumination {
+            indirect.update(queue, self.auto_uv / AUTO_UV_PER_SECOND);
         }
         let main_frustum =
             submission::ViewFrustum::from_view_projection(camera.view_projection(aspect));
@@ -2626,13 +2677,14 @@ fn display_gamma(brightness: f32) -> f32 {
 fn refresh_scene_vertices(
     vertices: &mut [Vertex],
     scene: &RenderScene,
+    modern: bool,
     actor_pixel_lighting: bool,
 ) -> DirtyVertexSpans {
     use rayon::prelude::*;
-    let actors = if actor_pixel_lighting {
-        PixelLitActors::new(scene)
+    let actors = if modern {
+        LitActors::new(scene)
     } else {
-        PixelLitActors::default()
+        LitActors::default()
     };
     const CHUNK: usize = 4 * 1024;
     let spans = vertices
@@ -2640,20 +2692,27 @@ fn refresh_scene_vertices(
         .enumerate()
         .flat_map_iter(|(index, slice)| {
             let mut dirty = DirtyVertexSpans::default();
-            refresh_vertex_chunk(slice, index * CHUNK, scene, &actors, &mut dirty);
+            refresh_vertex_chunk(
+                slice,
+                index * CHUNK,
+                scene,
+                &actors,
+                actor_pixel_lighting,
+                &mut dirty,
+            );
             dirty.spans
         })
         .collect();
     DirtyVertexSpans { spans }
 }
 
-/// Vertex ranges of the actors shaded per pixel, in ascending order.
+/// Vertex ranges of the lit mesh actors, in ascending order.
 #[derive(Default)]
-struct PixelLitActors {
+struct LitActors {
     ranges: Vec<(std::ops::Range<usize>, u32)>,
 }
 
-impl PixelLitActors {
+impl LitActors {
     fn new(scene: &RenderScene) -> Self {
         let mut ranges = scene
             .actor_lighting
@@ -2696,7 +2755,8 @@ fn refresh_vertex_chunk(
     vertices: &mut [Vertex],
     start: usize,
     scene: &RenderScene,
-    actors: &PixelLitActors,
+    actors: &LitActors,
+    actor_pixel_lighting: bool,
     dirty: &mut DirtyVertexSpans,
 ) {
     let mesh = &scene.mesh;
@@ -2715,15 +2775,23 @@ fn refresh_vertex_chunk(
             material.opacity,
         );
         updated.flags = vertex_flags(material);
-        updated.actor_lighting =
+        let actor =
             if material.unlit || material.environment_map || vertex.lighting_index != u32::MAX {
                 u32::MAX
             } else {
                 actors.at(index)
             };
+        if actor != u32::MAX {
+            updated.flags |= VERTEX_INDIRECT_LIGHT;
+        }
+        updated.actor_lighting = if actor_pixel_lighting {
+            actor
+        } else {
+            u32::MAX
+        };
         updated.normal = vertex_normal(
             mesh.normals.get(index).copied().unwrap_or(Vec3::ZERO),
-            updated.actor_lighting != u32::MAX,
+            actor != u32::MAX,
         );
         if bytemuck::bytes_of(&updated) != bytemuck::bytes_of(vertex) {
             *vertex = updated;
@@ -2997,12 +3065,12 @@ mod tests {
 
     #[test]
     fn pixel_lit_vertices_name_their_actor_and_keep_cancelled_normals_short() {
-        let actors = PixelLitActors {
+        let actors = LitActors {
             ranges: vec![(4..8, 7), (10..12, 2)],
         };
         let owners = [3, 4, 7, 8, 10, 11, 12].map(|vertex| actors.at(vertex));
         assert_eq!(owners, [u32::MAX, 7, 7, u32::MAX, 2, 2, u32::MAX]);
-        assert_eq!(PixelLitActors::default().at(0), u32::MAX);
+        assert_eq!(LitActors::default().at(0), u32::MAX);
 
         let cancelled = Vec3::new(0.0, 0.0, 0.001);
         let length = |pixel_lit| Vec3::from(vertex_normal(cancelled, pixel_lit)).length();

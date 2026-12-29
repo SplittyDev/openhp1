@@ -171,6 +171,12 @@ fn report_text(graphics: &Graphics, issue: &str, captured: Duration) -> String {
     )
     .unwrap();
     writeln!(report, "- Actor shadows: `{}`", settings.actor_shadows).unwrap();
+    writeln!(
+        report,
+        "- Global illumination: `{}`",
+        settings.global_illumination
+    )
+    .unwrap();
     writeln!(report, "- CRT effect: `{}`", settings.crt_effect).unwrap();
     writeln!(
         report,

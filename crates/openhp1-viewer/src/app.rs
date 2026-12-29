@@ -395,6 +395,10 @@ impl ViewerApp {
                                 &mut self.renderer_settings.volumetric_lighting,
                                 "Volumetrics",
                             );
+                            ui.checkbox(
+                                &mut self.renderer_settings.global_illumination,
+                                "Bounced light",
+                            );
                         });
                         ui.end_row();
                     }

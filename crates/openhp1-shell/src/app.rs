@@ -1848,10 +1848,9 @@ impl Graphics {
                 .resize(&self.device, self.config.format, settings.resolution);
         }
         if renderer_changed {
-            self.renderer = Renderer::new_with_settings(
+            self.renderer.change_settings(
                 &self.device,
                 &self.queue,
-                self.config.format,
                 &self.scene.render,
                 self.presentation.size(),
                 settings.renderer,

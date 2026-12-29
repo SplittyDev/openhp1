@@ -216,6 +216,14 @@ impl GraphicsSettings {
         renderer.actor_shadows = config(console, &names.modern, "ActorShadows", "ActorShadows")
             .and_then(|value| parse_bool(&value))
             .unwrap_or(renderer.actor_shadows);
+        renderer.global_illumination = config(
+            console,
+            &names.modern,
+            "GlobalIllumination",
+            "GlobalIllumination",
+        )
+        .and_then(|value| parse_bool(&value))
+        .unwrap_or(renderer.global_illumination);
         if let Some(override_settings) = renderer_override {
             renderer = override_settings;
         }
@@ -376,6 +384,10 @@ impl GraphicsSettings {
                     self.renderer.actor_pixel_lighting.to_string(),
                 ),
                 ("ActorShadows", self.renderer.actor_shadows.to_string()),
+                (
+                    "GlobalIllumination",
+                    self.renderer.global_illumination.to_string(),
+                ),
             ],
         )?;
         console.remove_config_section(names.config, &names.legacy)
