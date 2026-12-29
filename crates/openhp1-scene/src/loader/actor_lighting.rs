@@ -27,6 +27,13 @@ pub(super) enum ActorRelight {
     },
 }
 
+/// What an actor's light gathers remember between frames.
+pub(super) struct ActorLightMemory {
+    cache: Option<openhp1_map::ActorLightCache>,
+    /// The last frame that gathered lights for the actor.
+    frame: Option<u32>,
+}
+
 /// The viewpoint and clock actor lighting is gathered for.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ActorLightingView {
@@ -102,8 +109,6 @@ impl LoadedScene {
             view.real_time + delta_seconds,
             ActorLightingFrame::fade_step(delta_seconds),
         );
-        // Gathering advances light fades and caches, so it runs in actor
-        // order; shading reads only the scene and each actor's own lighting.
         let mut sprites = vec![false; self.actors.len()];
         for sprite in &self.sprites {
             if let Some(entry) = sprites.get_mut(sprite.actor_index) {
@@ -111,37 +116,47 @@ impl LoadedScene {
             }
         }
         self.refresh_actor_lighting_records(&sprites);
-        let relights = (0..self.actors.len())
-            .map(|actor_index| {
-                let sprite = sprites[actor_index];
-                // `SetupDynamics` skips `bHidden` actors (flag bit 1 at
-                // `+0x28`), whose collapsed copies the renderer still keeps.
-                if !sprite
-                    && drawn.is_some_and(|drawn| {
-                        !drawn.get(actor_index).copied().unwrap_or(false)
-                            || self.hidden_actor_positions.contains_key(&actor_index)
-                    })
-                {
-                    return Ok(ActorRelight::Unchanged);
-                }
-                self.prepare_actor_relight(actor_index, sprite)
+        // An actor's lighting reads only the scene and its own cache, so
+        // actors are lit in parallel and applied in order.
+        let mut jobs = Vec::new();
+        for (actor_index, &sprite) in sprites.iter().enumerate() {
+            // `SetupDynamics` skips `bHidden` actors (flag bit 1 at
+            // `+0x28`), whose collapsed copies the renderer still keeps.
+            if !sprite
+                && drawn.is_some_and(|drawn| {
+                    !drawn.get(actor_index).copied().unwrap_or(false)
+                        || self.hidden_actor_positions.contains_key(&actor_index)
+                })
+            {
+                continue;
+            }
+            if self.actors[actor_index].render.is_some() {
+                jobs.push((
+                    actor_index,
+                    sprite,
+                    self.take_actor_light_memory(actor_index),
+                ));
+            }
+        }
+        let lit = jobs
+            .into_par_iter()
+            .map(|(actor_index, sprite, mut memory)| {
+                let relight = self
+                    .prepare_actor_relight(actor_index, sprite, &mut memory)
+                    .and_then(|relight| {
+                        let colors = self.shade_actor_relight(&relight)?;
+                        Ok((relight, colors))
+                    });
+                (actor_index, memory, relight)
             })
-            .collect::<Result<Vec<_>>>()?;
-        let shaded = relights
-            .iter()
-            .filter(|relight| matches!(relight, ActorRelight::Shade { .. }))
             .collect::<Vec<_>>();
-        let mut colors = shaded
-            .par_iter()
-            .map(|relight| self.shade_actor_relight(relight))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter();
+        let mut relights = Vec::with_capacity(lit.len());
+        for (actor_index, memory, relight) in lit {
+            self.keep_actor_light_memory(actor_index, memory);
+            relights.push(relight);
+        }
         let mut changed = false;
-        for relight in relights {
-            let colors = match relight {
-                ActorRelight::Shade { .. } => colors.next().unwrap_or_default(),
-                _ => Vec::new(),
-            };
+        for (relight, colors) in relights.into_iter().collect::<Result<Vec<_>>>()? {
             changed |= self.apply_actor_relight(relight, colors);
         }
         Ok(changed)
@@ -206,10 +221,29 @@ impl LoadedScene {
         changed
     }
 
+    /// Takes what `actor_index`'s light gathers remember out of the scene.
+    pub(super) fn take_actor_light_memory(&mut self, actor_index: usize) -> ActorLightMemory {
+        ActorLightMemory {
+            cache: self.actor_light_caches.remove(&actor_index),
+            frame: self.actor_light_frames.get(&actor_index).copied(),
+        }
+    }
+
+    /// Puts back what [`Self::take_actor_light_memory`] took.
+    pub(super) fn keep_actor_light_memory(&mut self, actor_index: usize, memory: ActorLightMemory) {
+        if let Some(cache) = memory.cache {
+            self.actor_light_caches.insert(actor_index, cache);
+        }
+        if let Some(frame) = memory.frame {
+            self.actor_light_frames.insert(actor_index, frame);
+        }
+    }
+
     /// Gathers `actor_index`'s lights for the current frame.
     pub(super) fn gather_actor_lighting(
-        &mut self,
+        &self,
         actor_index: usize,
+        memory: &mut ActorLightMemory,
     ) -> openhp1_map::ActorVertexLighting {
         let state = &self.actor_states[actor_index].actor;
         let mut actor = lit_actor(state);
@@ -218,13 +252,12 @@ impl LoadedScene {
         actor.own_export = (id.package == self.actor_render.map.summary().source.as_ref())
             .then_some(id.export_index);
         let frame = self.actor_lighting_view.frame;
-        let repeated = self.actor_light_frames.insert(actor_index, frame) == Some(frame);
-        let cache = self.actor_light_caches.entry(actor_index).or_default();
+        let repeated = memory.frame.replace(frame) == Some(frame);
         self.actor_render.vertex_lighting.light_actor(
             &self.actor_render.model,
             &actor,
             &self.dynamic_actor_lights,
-            cache,
+            memory.cache.get_or_insert_default(),
             &self
                 .actor_lighting_view
                 .frame(&self.actor_render.light_animation, repeated),

@@ -574,18 +574,22 @@ impl LoadedScene {
             .sprites
             .iter()
             .any(|sprite| sprite.actor_index == actor_index);
-        let relight = self.prepare_actor_relight(actor_index, sprite)?;
+        let mut memory = self.take_actor_light_memory(actor_index);
+        let relight = self.prepare_actor_relight(actor_index, sprite, &mut memory);
+        self.keep_actor_light_memory(actor_index, memory);
+        let relight = relight?;
         let colors = self.shade_actor_relight(&relight)?;
         Ok(self.apply_actor_relight(relight, colors))
     }
 
     /// Gathers `actor_index`'s lights for this frame. `sprite` says whether
-    /// the actor draws as a sprite. Gathering advances the actor's light
-    /// fades, so actors must be prepared in actor order.
+    /// the actor draws as a sprite. Gathering advances the light fades in
+    /// `memory` and changes nothing else.
     pub(super) fn prepare_actor_relight(
-        &mut self,
+        &self,
         actor_index: usize,
         sprite: bool,
+        memory: &mut ActorLightMemory,
     ) -> Result<ActorRelight> {
         let state = &self.actor_states[actor_index].actor;
         let Some(vertices) = self.actors[actor_index]
@@ -615,7 +619,7 @@ impl LoadedScene {
         let Some(center) = self.actor_lighting_center(actor_index)? else {
             return Ok(ActorRelight::Unchanged);
         };
-        let lighting = self.gather_actor_lighting(actor_index);
+        let lighting = self.gather_actor_lighting(actor_index, memory);
         let actor_unlit = self.actor_states[actor_index].actor.unlit
             || self.actor_render.model.zone_at(center) == 0;
         Ok(ActorRelight::Shade {
