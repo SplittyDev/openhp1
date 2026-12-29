@@ -27,6 +27,8 @@ use bake::{Bake, DISTANCE_SPACINGS, DISTANCE_TILE, NO_PATCH, NO_PROBE, Patch, RA
 /// How strongly reflected light shows. The levels' authored light already
 /// allows for some, as zone ambient.
 const STRENGTH: f32 = 1.0;
+/// The brightness towards which reflected light levels off.
+const LIMIT: f32 = 0.08;
 /// Frames over which every probe is refreshed once.
 const REFRESH_FRAMES: usize = 8;
 /// Seconds in which a probe closes most of the way to its current light.
@@ -301,7 +303,7 @@ impl GlobalIllumination {
             size: Vec3::from(bake.size.map(|size| size as f32))
                 .extend(bake.spacing * DISTANCE_SPACINGS)
                 .to_array(),
-            params: [STRENGTH, ATLAS_COLUMNS as f32, rows as f32, 0.0],
+            params: [STRENGTH, ATLAS_COLUMNS as f32, rows as f32, LIMIT],
         });
         let grid_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("OpenHP1 probe grid"),

@@ -923,7 +923,10 @@ fn indirect_light(input: VertexOutput) -> vec3<f32> {
     if total <= 0.0 {
         return vec3(0.0);
     }
-    return light / total * strength;
+    // Reflected light fills shadows. Where a room is bright already, it levels
+    // off so that they stay dark enough to give the room its depth.
+    light = light / total * strength;
+    return light / (1.0 + dot(light, vec3(1.0 / 3.0)) / probe_grid.params.w);
 }
 
 // The chance that nothing stands between a probe and a point `offset` from

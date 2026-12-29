@@ -564,9 +564,11 @@ actors. Classic does not use it.
 - **Shading.** The scene shader blends the eight surrounding probes, weighted
   by distance, by whether they lie in front of the surface, and by a Chebyshev
   test on their distance maps, which keeps light from leaking through walls.
-  The result scales the linear surface colour and is added after the
-  display-space UE1 lighting is made linear. The macro and detail light pass
-  adds it in its own modulating form.
+  The result levels off towards a brightness of 0.08 (`LIMIT`), so that bounces
+  in a bright room do not fill its shadows, while dim bounces stay. It scales
+  the linear surface colour and is added after the display-space UE1 lighting
+  is made linear. The macro and detail light pass adds it in its own modulating
+  form.
 
 The bake is kept across scene and geometry reloads and settings changes,
 recognised by a fingerprint of the static world. Only another level or turning
@@ -646,6 +648,10 @@ the sky show no beams; only windows with glass do.
 - **Strength.** Beams use the strength their window keeps. They lie over the
   picture, so they also fade with the room's authored light; otherwise they
   would hide a dark room behind haze.
+- **Overlap.** Many beams together lie over a room like fog. Once per level each
+  window looks around from points in its beam and compares the light that all
+  beams add along those rays with the light of the surfaces behind them. Above
+  0.7 percent (`VEIL`) its beam holds back, down to a fifth.
 - **Resolve.** A full-size pass averages four by four samples, which removes the
   dither, and leaves out samples at other depths, which keeps outlines sharp. It
   caps overlapping beams and adds the result after ambient occlusion and before

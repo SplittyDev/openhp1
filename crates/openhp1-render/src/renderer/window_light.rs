@@ -37,6 +37,11 @@ const LEAST_SHARE: f32 = 0.2;
 /// The light of a room in which beams show in full. They lie over the picture,
 /// so in a darker room they would hide more of it.
 const BEAM_ROOM_LIGHT: f32 = 0.4;
+/// Light the air scatters per unit of distance. Matches `window_beams.wgsl`.
+const BEAM_DENSITY: f32 = 0.000036;
+/// How bright beams together may be, compared with the light of the surfaces
+/// behind them, before they hold back.
+const VEIL: f32 = 0.007;
 /// Texels along each side of a window's picture.
 const PICTURE_SIZE: usize = 256;
 /// Texels along each side of a window's map of what stands in the way.
@@ -260,6 +265,10 @@ impl Windows {
             window.cast *= share;
             window.haze = haze;
         }
+        let veils = result.veils(scene, &world, &tracer);
+        for (window, share) in result.windows.iter_mut().zip(veils) {
+            window.haze *= share;
+        }
         Some(result)
     }
 
@@ -306,6 +315,76 @@ impl Windows {
                 )
             })
             .collect()
+    }
+
+    /// How much of its light in the air each window keeps where many beams
+    /// meet. From points in its beam, each window looks around and compares
+    /// the light all beams lay over the surfaces it sees with the light the
+    /// level has there.
+    fn veils(&self, scene: &RenderScene, world: &WorldTriangles, tracer: &Tracer) -> Vec<f32> {
+        const POINTS: usize = 6;
+        let directions = ray_directions();
+        self.windows
+            .par_iter()
+            .zip(self.depths.par_chunks_exact(DEPTH_SIZE * DEPTH_SIZE))
+            .map(|(window, depths)| {
+                let (mut veil, mut authored) = (0.0, 0.0);
+                for point in 0..POINTS {
+                    let across = (point as f32 + 0.5) / POINTS as f32;
+                    let position = Vec2::new(across, (across * 3.0).fract());
+                    let texel = (position * DEPTH_SIZE as f32).as_uvec2();
+                    let depth = depths[texel.y as usize * DEPTH_SIZE + texel.x as usize];
+                    let along = (across * 5.0).fract() * 0.8 + 0.1;
+                    let origin = window.glass_point(position) + window.direction * depth * along;
+                    for &direction in directions.iter().step_by(3) {
+                        let Some(hit) = tracer.trace(origin, direction, RANGE) else {
+                            continue;
+                        };
+                        let Some((_, light)) = world.lit_surface(scene, &hit, direction) else {
+                            continue;
+                        };
+                        veil += self.light_in_air(origin, direction * hit.distance);
+                        authored += brightness(to_linear(light * 2.0));
+                    }
+                }
+                veil_share(veil, authored)
+            })
+            .collect()
+    }
+
+    /// The brightness that all beams add along `path` from `start`, coarsely.
+    /// Follows `fragment_beam` in `window_beams.wgsl`.
+    fn light_in_air(&self, start: Vec3, path: Vec3) -> f32 {
+        const STEPS: usize = 6;
+        let step = path.length() / STEPS as f32;
+        (0..STEPS)
+            .map(|index| start + path * ((index as f32 + 0.5) / STEPS as f32))
+            .flat_map(|point| {
+                self.windows.iter().enumerate().map(move |(index, window)| {
+                    let (uv, depth) = window.coordinates(point);
+                    if depth <= 0.0
+                        || uv.cmplt(window.minimum).any()
+                        || uv.cmpgt(window.maximum).any()
+                    {
+                        return 0.0;
+                    }
+                    let position = (uv - window.minimum) / (window.maximum - window.minimum);
+                    let texel =
+                        (position * DEPTH_SIZE as f32).min(Vec2::splat(DEPTH_SIZE as f32 - 1.0));
+                    let blocked = self.depths[index * DEPTH_SIZE * DEPTH_SIZE
+                        + texel.y as usize * DEPTH_SIZE
+                        + texel.x as usize];
+                    if depth > blocked {
+                        return 0.0;
+                    }
+                    let picture = &self.pictures[self.layers[index]];
+                    let light = window.cast * picture.coarse(uv).truncate();
+                    brightness(light) * window.haze * (1.0 - depth / RANGE)
+                })
+            })
+            .sum::<f32>()
+            * step
+            * BEAM_DENSITY
     }
 
     fn beams(&self) -> Vec<BeamBox> {
@@ -462,6 +541,14 @@ fn share(added: f32, authored: f32) -> f32 {
 fn haze(authored: f32) -> f32 {
     (authored / BEAM_ROOM_LIGHT)
         .powf(0.75)
+        .clamp(LEAST_SHARE, 1.0)
+}
+
+/// The part of a beam that stays where beams lay `veil` over surfaces with
+/// `authored` light.
+fn veil_share(veil: f32, authored: f32) -> f32 {
+    (authored * VEIL / veil.max(1.0e-6))
+        .powf(1.5)
         .clamp(LEAST_SHARE, 1.0)
 }
 
@@ -1412,6 +1499,29 @@ mod tests {
         assert!(bright.1 > dim.1 && dim.1 > dark.1);
         assert!(dark.0 >= bright.0 * LEAST_SHARE * 0.99);
         assert_eq!((share(0.1, 1.0), haze(1.0)), (1.0, 1.0));
+    }
+
+    #[test]
+    fn beams_hold_back_where_they_would_veil_a_room() {
+        assert_eq!(veil_share(0.0, 1.0), 1.0);
+        assert_eq!(veil_share(VEIL * 0.5, 1.0), 1.0);
+        let (some, many) = (veil_share(VEIL * 2.0, 1.0), veil_share(VEIL * 2.5, 1.0));
+        assert!(1.0 > some && some > many && many > LEAST_SHARE);
+        assert_eq!(veil_share(1.0, 0.0), LEAST_SHARE);
+
+        // Air is lit in front of the window and dark behind it.
+        let windows = Windows::new(&room(false)).unwrap();
+        let window = &windows.windows[0];
+        let start = window.glass_point(Vec2::splat(0.5)) + window.direction * 5.0;
+        assert!(windows.light_in_air(start, window.direction * 20.0) > 0.0);
+        assert_eq!(
+            windows.light_in_air(start - window.direction * 10.0, window.direction * -20.0),
+            0.0
+        );
+        assert!(
+            include_str!("../shaders/window_beams.wgsl")
+                .contains(&format!("const BEAM_DENSITY = {BEAM_DENSITY};"))
+        );
     }
 
     #[test]
