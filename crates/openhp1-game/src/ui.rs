@@ -2280,20 +2280,6 @@ impl GameUi {
                     355.0,
                     &self.textures.checkbox_off,
                     &self.textures.checkbox_on,
-                    "Bloom",
-                    LABEL,
-                    self.graphics.renderer.bloom,
-                ) {
-                    self.graphics.renderer.bloom = !self.graphics.renderer.bloom;
-                    self.action = Some(Action::ApplyGraphics(self.graphics));
-                }
-                if option_checkbox(
-                    ui,
-                    scale,
-                    365.0,
-                    355.0,
-                    &self.textures.checkbox_off,
-                    &self.textures.checkbox_on,
                     "Fog",
                     LABEL,
                     self.graphics.renderer.volumetric_lighting,

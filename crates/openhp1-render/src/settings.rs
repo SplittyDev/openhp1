@@ -205,7 +205,6 @@ pub struct RendererSettings {
     pub tone_mapper: ToneMapper,
     pub ambient_occlusion: AmbientOcclusion,
     pub antialiasing: Antialiasing,
-    pub bloom: bool,
     /// Shows the fog that levels place around some lights.
     pub volumetric_lighting: bool,
     /// Lights actors per pixel instead of per vertex.
@@ -234,7 +233,6 @@ impl Default for RendererSettings {
             tone_mapper: ToneMapper::default(),
             ambient_occlusion: AmbientOcclusion::default(),
             antialiasing: Antialiasing::Smaa,
-            bloom: false,
             volumetric_lighting: false,
             actor_pixel_lighting: true,
             actor_shadows: true,
@@ -292,7 +290,6 @@ mod tests {
             RendererSettings::default().ambient_occlusion,
             AmbientOcclusion::XeGtao
         );
-        assert!(!RendererSettings::default().bloom);
         assert!(!RendererSettings::default().volumetric_lighting);
         assert!(RendererSettings::default().actor_pixel_lighting);
         assert!(RendererSettings::default().actor_shadows);

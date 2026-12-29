@@ -1,8 +1,8 @@
 struct ModernSettings {
     brightness_gamma: f32,
-    bloom_strength: f32,
     contrast: f32,
     tone_mapper: u32,
+    padding: u32,
 };
 
 @group(0) @binding(0)
@@ -12,20 +12,12 @@ var scene_texture: texture_2d<f32>;
 var scene_sampler: sampler;
 
 @group(0) @binding(2)
-var bloom_texture: texture_2d<f32>;
-
-@group(0) @binding(3)
 var<uniform> settings: ModernSettings;
 
 @fragment
 fn fragment_composite(input: FullscreenVertex) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(scene_texture, scene_sampler, input.uv, 0.0);
-    var hdr = max(scene.rgb, vec3(0.0));
-    if settings.bloom_strength != 0.0 {
-        let bloom = textureSampleLevel(bloom_texture, scene_sampler, input.uv, 0.0).rgb;
-        hdr += bloom * settings.bloom_strength;
-    }
-    let mapped = tone_map(hdr);
+    let mapped = tone_map(max(scene.rgb, vec3(0.0)));
     let encoded = srgb_encode(clamp(mapped, vec3(0.0), vec3(1.0)));
     let contrasted = display_contrast(encoded);
     return vec4(

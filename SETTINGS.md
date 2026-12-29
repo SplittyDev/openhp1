@@ -71,7 +71,6 @@ AgXBrightness=0.6
 AgXContrast=0.9
 AmbientOcclusion=XeGTAO
 AntiAliasing=SMAA
-Bloom=false
 VolumetricLighting=false
 ActorPixelLighting=true
 ActorShadows=true
@@ -178,7 +177,6 @@ These settings apply when `Renderer=Modern`.
 | `AgXContrast` | `0.9` | `0.5` to `2.0` | Sets contrast when using AgX. Values outside this range are moved to the nearest limit. |
 | `AmbientOcclusion` | `XeGTAO` | `Off`, `SSAO`, `XeGTAO` | Chooses the Modern renderer's screen-space contact-shadow method, or disables it. |
 | `AntiAliasing` | `SMAA` | `Off`, `FXAA`, `SMAA` | Chooses the Modern renderer's edge-smoothing method, or disables it. |
-| `Bloom` | `false` | `true`, `false` | Turns the soft glow around bright areas off or on. |
 | `VolumetricLighting` | `false` | `true`, `false` | Shows the fog that a few levels place around their lights. For light in the air around windows and lamps, see `Godrays`, `Dust` and `LampGlow`. |
 | `ActorPixelLighting` | `true` | `true`, `false` | Lights characters and objects smoothly at every pixel. When false, light is calculated only at the corners of their polygons, as in the original. |
 | `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. With `WindowLight` on, they also block the light of windows, which breaks up the beams of `Godrays`. |
@@ -188,7 +186,7 @@ These settings apply when `Renderer=Modern`.
 | `Dust` | `true` | `true`, `false` | Lets fine dust drift through rooms with windows and catch the light of windows and lamps. Needs `WindowLight`, but not `Godrays`. |
 | `LampGlow` | `true` | `true`, `false` | Shows a soft halo in the air around candles, torches and lamps, in the colour of each. Has almost no effect in HP2, whose levels mark very few lights as visible. |
 
-`Bloom`, `VolumetricLighting`, `ActorPixelLighting`, `ActorShadows`,
+`VolumetricLighting`, `ActorPixelLighting`, `ActorShadows`,
 `GlobalIllumination`, `WindowLight`, `Godrays`, `Dust` and `LampGlow` also accept `1`, `on`, `0`, and `off`.
 `ToneMapper=Classic` is accepted as an older name for `Reinhard`, and
 `AmbientOcclusion=GTAO` is accepted as a shorter name for `XeGTAO`. Older shared

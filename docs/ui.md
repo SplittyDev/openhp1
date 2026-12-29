@@ -73,7 +73,7 @@ the internal render resolution and Classic/Modern renderer selection. Classic
 adds brightness, optional final-frame RGB565 emulation, and an optional
 late-1990s/early-2000s PC CRT effect; Modern adds its own
 brightness and contrast values for each tone mapper, Off/SSAO/XeGTAO
-selection, Off/FXAA/SMAA anti-aliasing, bloom, and volumetric lighting. Classic
+selection, Off/FXAA/SMAA anti-aliasing, and volumetric lighting. Classic
 remains the default. Brightness and contrast sliders show their numeric value
 and a reset arrow that restores the active renderer or tone mapper's default.
 The original texture and object detail controls are omitted

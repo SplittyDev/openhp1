@@ -224,7 +224,7 @@ on world BSP geometry.
       because a hidden actor's copy in the scene buffer is collapsed
       (`LoadedScene::actor_render_positions` returns the saved positions).
     - The layer is resolved like the scene: Classic gamma, or Modern tone
-      mapping and contrast without the whole-screen bloom, ambient
+      mapping and contrast without the whole-screen ambient
       occlusion, volumetrics and antialiasing. The scene's alpha is kept as
       coverage, and egui blends the layer as premultiplied color.
     - Opaque and masked surfaces composite exactly. A translucent or
@@ -343,9 +343,7 @@ modern post pass provides:
   by default;
 - authored UE1 coronas drawn through the original persistent visibility cache;
 - optional depth-clipped HDR scattering for the fog volumes that levels place
-  around their lights;
-- quarter-resolution HDR bright extraction with separable bloom blur that
-  excludes ordinary sub-white texture detail; and
+  around their lights; and
 - sRGB output encoding followed by hue-preserving display-space contrast and
   the existing brightness adjustment after tone mapping.
 
@@ -353,14 +351,13 @@ Classic base textures and lightmaps remain `Rgba8Unorm`, preserving UE1's
 display-space 2x modulation. Modern uses the authored masks only as visibility,
 recreates that display-space response from the original lights, and then
 decodes the potentially overbright result to linear HDR. Values above one
-remain available to tone mapping and bloom.
+remain available to tone mapping.
 
 The Modern lighting shader rejects lights that cannot contribute at the
 current fragment before sampling their authored visibility mask. The final
-composite similarly avoids AO and bloom texture reads when those effects are
-disabled; enabled paths keep the same sampling and arithmetic order.
+composite reads only the HDR scene.
 
-Modern-only HDR, sampleable-depth, post-processing, bloom, AO, and
+Modern-only HDR, sampleable-depth, post-processing, AO, and
 volumetric resources are created only for `RendererMode::Modern`.
 
 `VolumetricLighting` draws only the fog that a level places: lights with both
@@ -375,8 +372,8 @@ When the setting is off, Modern does not construct the volumetric renderer and
 skips all its updates and passes; changing the setting rebuilds the renderer.
 Sprite-derived light colors are cached per unique source texture and recomputed
 only when `update_textures` reports that texture as changed.
-Scene depth terminates the ray, and the result enters the HDR scene before bloom
-and tone mapping. Unshadowed fallback volumes retain the analytic integral;
+Scene depth terminates the ray, and the result enters the HDR scene before
+tone mapping. Unshadowed fallback volumes retain the analytic integral;
 shadowed sources use a bounded march. The classic scene shader, uniform layout,
 target format, depth usage, draw order, and display-gamma path remain unchanged.
 
@@ -655,7 +652,7 @@ the sky show no beams; only windows with glass do.
 - **Resolve.** A full-size pass averages four by four samples, which removes the
   dither, and leaves out samples at other depths, which keeps outlines sharp. It
   caps overlapping beams and adds the result after ambient occlusion and before
-  bloom.
+  tone mapping.
 
 Objects break beams up into shafts. Each view ray compares the light it
 gathered with what it would gather without objects, and darkens the result by
@@ -685,7 +682,7 @@ through the air of levels with windows. It needs `WindowLight`, but not
   traces 256 directions around each static light once per level, which stops
   lamps from lighting dust through walls. Moving lights have no such map.
   `bSpecialLit` and dark lights are left out.
-- **Drawing.** Motes draw additively after the beams and before bloom, hidden by
+- **Drawing.** Motes draw additively after the beams, hidden by
   the depth buffer. Unlit motes draw nothing.
 
 Objects shade dust as they shade beams. Mirrors do not show dust.

@@ -391,7 +391,6 @@ impl ViewerApp {
 
                         ui.label("Effects");
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut self.renderer_settings.bloom, "Bloom");
                             ui.checkbox(&mut self.renderer_settings.volumetric_lighting, "Fog");
                         });
                         ui.end_row();

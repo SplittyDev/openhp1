@@ -56,7 +56,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if baseline {
         settings.ambient_occlusion = AmbientOcclusion::Off;
         settings.antialiasing = Antialiasing::Off;
-        settings.bloom = false;
         settings.volumetric_lighting = false;
     }
     settings.actor_pixel_lighting = !arguments.iter().any(|value| value == "--vertexlit");

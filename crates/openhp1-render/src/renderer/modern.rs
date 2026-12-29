@@ -24,10 +24,6 @@ pub(super) const COMPOSITE_SHADER: &str = concat!(
     include_str!("../shaders/modern/composite.wgsl"),
     include_str!("../shaders/modern/tone_mapping.wgsl"),
 );
-pub(super) const BLOOM_SHADER: &str = concat!(
-    include_str!("../shaders/modern/fullscreen.wgsl"),
-    include_str!("../shaders/modern/bloom.wgsl"),
-);
 
 pub(super) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -35,14 +31,9 @@ pub(super) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Fl
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ModernUniform {
     brightness_gamma: f32,
-    bloom_strength: f32,
     contrast: f32,
     tone_mapper: u32,
-}
-
-struct BloomTarget {
-    _texture: wgpu::Texture,
-    view: wgpu::TextureView,
+    _padding: u32,
 }
 
 pub(super) struct ModernRenderer {
@@ -51,25 +42,15 @@ pub(super) struct ModernRenderer {
     aa: Option<AaRenderer>,
     _scene_texture: wgpu::Texture,
     scene_view: wgpu::TextureView,
-    bloom_a: BloomTarget,
-    bloom_b: BloomTarget,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
     composite_layout: wgpu::BindGroupLayout,
-    bloom_layout: wgpu::BindGroupLayout,
     composite_bind_group: wgpu::BindGroup,
-    extract_bind_group: wgpu::BindGroup,
-    horizontal_bind_group: wgpu::BindGroup,
-    vertical_bind_group: wgpu::BindGroup,
     composite_pipeline: wgpu::RenderPipeline,
     overlay_composite_pipeline: wgpu::RenderPipeline,
-    extract_pipeline: wgpu::RenderPipeline,
-    horizontal_pipeline: wgpu::RenderPipeline,
-    vertical_pipeline: wgpu::RenderPipeline,
     size: [u32; 2],
     tone_mapper: ToneMapper,
     ambient_occlusion: AmbientOcclusion,
-    bloom: bool,
     volumetric_debug_view: VolumetricDebugView,
 }
 
@@ -85,8 +66,6 @@ impl ModernRenderer {
         let (device, queue) = gpu;
         let size = valid_size(size);
         let (scene_texture, scene_view) = scene_target(device, size);
-        let bloom_a = BloomTarget::new(device, bloom_size(size), "OpenHP1 bloom A");
-        let bloom_b = BloomTarget::new(device, bloom_size(size), "OpenHP1 bloom B");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("OpenHP1 modern post-process sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -126,16 +105,6 @@ impl ModernRenderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -145,51 +114,13 @@ impl ModernRenderer {
                 },
             ],
         });
-        let bloom_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("OpenHP1 bloom layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let composite_bind_group = composite_bind_group(
-            device,
-            &composite_layout,
-            &scene_view,
-            &bloom_a.view,
-            &sampler,
-            &uniform,
-        );
-        let extract_bind_group = bloom_bind_group(device, &bloom_layout, &scene_view, &sampler);
-        let horizontal_bind_group =
-            bloom_bind_group(device, &bloom_layout, &bloom_a.view, &sampler);
-        let vertical_bind_group = bloom_bind_group(device, &bloom_layout, &bloom_b.view, &sampler);
+        let composite_bind_group =
+            composite_bind_group(device, &composite_layout, &scene_view, &sampler, &uniform);
         let composite_shader = shader(device, "OpenHP1 modern composite shader", COMPOSITE_SHADER);
-        let bloom_shader = shader(device, "OpenHP1 bloom shader", BLOOM_SHADER);
         let composite_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("OpenHP1 modern composite pipeline layout"),
                 bind_group_layouts: &[Some(&composite_layout)],
-                immediate_size: 0,
-            });
-        let bloom_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("OpenHP1 bloom pipeline layout"),
-                bind_group_layouts: &[Some(&bloom_layout)],
                 immediate_size: 0,
             });
         let composite_pipeline = pipeline(
@@ -208,30 +139,6 @@ impl ModernRenderer {
             "fragment_overlay_composite",
             output_format,
         );
-        let extract_pipeline = pipeline(
-            device,
-            &bloom_pipeline_layout,
-            &bloom_shader,
-            "OpenHP1 bloom extract pipeline",
-            "fragment_bloom_extract",
-            HDR_FORMAT,
-        );
-        let horizontal_pipeline = pipeline(
-            device,
-            &bloom_pipeline_layout,
-            &bloom_shader,
-            "OpenHP1 bloom horizontal pipeline",
-            "fragment_bloom_horizontal",
-            HDR_FORMAT,
-        );
-        let vertical_pipeline = pipeline(
-            device,
-            &bloom_pipeline_layout,
-            &bloom_shader,
-            "OpenHP1 bloom vertical pipeline",
-            "fragment_bloom_vertical",
-            HDR_FORMAT,
-        );
         let volumetrics = settings
             .volumetric_lighting
             .then(|| VolumetricRenderer::new(device, depth_view, scene));
@@ -242,25 +149,15 @@ impl ModernRenderer {
             aa,
             _scene_texture: scene_texture,
             scene_view,
-            bloom_a,
-            bloom_b,
             sampler,
             uniform,
             composite_layout,
-            bloom_layout,
             composite_bind_group,
-            extract_bind_group,
-            horizontal_bind_group,
-            vertical_bind_group,
             composite_pipeline,
             overlay_composite_pipeline,
-            extract_pipeline,
-            horizontal_pipeline,
-            vertical_pipeline,
             size,
             tone_mapper: settings.tone_mapper,
             ambient_occlusion: settings.ambient_occlusion,
-            bloom: settings.bloom,
             volumetric_debug_view: VolumetricDebugView::Composite,
         }
     }
@@ -276,8 +173,6 @@ impl ModernRenderer {
             return;
         }
         let (scene_texture, scene_view) = scene_target(device, size);
-        let bloom_a = BloomTarget::new(device, bloom_size(size), "OpenHP1 bloom A");
-        let bloom_b = BloomTarget::new(device, bloom_size(size), "OpenHP1 bloom B");
         self.ao.resize(device, size, depth_view, &scene_view);
         if let Some(volumetrics) = &mut self.volumetrics {
             volumetrics.resize(device, depth_view);
@@ -289,20 +184,11 @@ impl ModernRenderer {
             device,
             &self.composite_layout,
             &scene_view,
-            &bloom_a.view,
             &self.sampler,
             &self.uniform,
         );
-        self.extract_bind_group =
-            bloom_bind_group(device, &self.bloom_layout, &scene_view, &self.sampler);
-        self.horizontal_bind_group =
-            bloom_bind_group(device, &self.bloom_layout, &bloom_a.view, &self.sampler);
-        self.vertical_bind_group =
-            bloom_bind_group(device, &self.bloom_layout, &bloom_b.view, &self.sampler);
         self._scene_texture = scene_texture;
         self.scene_view = scene_view;
-        self.bloom_a = bloom_a;
-        self.bloom_b = bloom_b;
         self.size = size;
     }
 
@@ -345,7 +231,7 @@ impl ModernRenderer {
     }
 
     /// Tone maps a `Canvas.DrawActor` layer with this frame's display
-    /// settings, without the scene-wide bloom, ambient occlusion,
+    /// settings, without the scene-wide ambient occlusion,
     /// volumetrics and antialiasing.
     pub(super) fn resolve_overlay(
         &self,
@@ -357,7 +243,6 @@ impl ModernRenderer {
         let bind_group = composite_bind_group(
             device,
             &self.composite_layout,
-            scene_view,
             scene_view,
             &self.sampler,
             &self.uniform,
@@ -385,15 +270,14 @@ impl ModernRenderer {
         elapsed_time: f32,
     ) -> usize {
         let debug = self.volumetric_debug_view != VolumetricDebugView::Composite;
-        let bloom = self.bloom && !debug;
         queue.write_buffer(
             &self.uniform,
             0,
             bytemuck::bytes_of(&ModernUniform {
                 brightness_gamma: display_gamma(brightness),
-                bloom_strength: if bloom { 1.5 } else { 0.0 },
                 contrast,
                 tone_mapper: tone_mapper_id(self.tone_mapper),
+                _padding: 0,
             }),
         );
         if debug {
@@ -438,29 +322,6 @@ impl ModernRenderer {
             let (view, size) = (&self.scene_view, self.size);
             dust.render(queue, encoder, view, camera, size, elapsed_time)
         });
-        if bloom {
-            draw_fullscreen(
-                encoder,
-                &self.bloom_a.view,
-                &self.extract_pipeline,
-                &self.extract_bind_group,
-                "OpenHP1 bloom extract pass",
-            );
-            draw_fullscreen(
-                encoder,
-                &self.bloom_b.view,
-                &self.horizontal_pipeline,
-                &self.horizontal_bind_group,
-                "OpenHP1 bloom horizontal pass",
-            );
-            draw_fullscreen(
-                encoder,
-                &self.bloom_a.view,
-                &self.vertical_pipeline,
-                &self.vertical_bind_group,
-                "OpenHP1 bloom vertical pass",
-            );
-        }
         let composite_target = self.aa.as_ref().map_or(output, AaRenderer::input_view);
         draw_fullscreen(
             encoder,
@@ -476,40 +337,13 @@ impl ModernRenderer {
             + dust_passes
             + ao_passes
             + usize::from(debug)
-            + (if bloom { 4 } else { 1 })
+            + 1
             + aa_passes
     }
 }
 
 fn valid_size(size: [u32; 2]) -> [u32; 2] {
     [size[0].max(1), size[1].max(1)]
-}
-
-fn bloom_size(size: [u32; 2]) -> [u32; 2] {
-    [(size[0] / 4).max(1), (size[1] / 4).max(1)]
-}
-
-impl BloomTarget {
-    fn new(device: &wgpu::Device, size: [u32; 2], label: &'static str) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: HDR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        Self {
-            view: texture.create_view(&Default::default()),
-            _texture: texture,
-        }
-    }
 }
 
 fn scene_target(device: &wgpu::Device, size: [u32; 2]) -> (wgpu::Texture, wgpu::TextureView) {
@@ -535,7 +369,6 @@ fn composite_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     scene_view: &wgpu::TextureView,
-    bloom_view: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
     uniform: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
@@ -553,33 +386,7 @@ fn composite_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: wgpu::BindingResource::TextureView(bloom_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
                 resource: uniform.as_entire_binding(),
-            },
-        ],
-    })
-}
-
-fn bloom_bind_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    texture: &wgpu::TextureView,
-    sampler: &wgpu::Sampler,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("OpenHP1 bloom bind group"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(texture),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
     })
@@ -668,27 +475,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bloom_target_is_quarter_resolution_and_never_empty() {
-        assert_eq!(bloom_size([800, 600]), [200, 150]);
-        assert_eq!(bloom_size(valid_size([0, 3])), [1, 1]);
-    }
-
-    #[test]
     fn modern_uniform_matches_shader_layout() {
         assert_eq!(size_of::<ModernUniform>(), 16);
-        assert_eq!(std::mem::offset_of!(ModernUniform, contrast), 8);
+        assert_eq!(std::mem::offset_of!(ModernUniform, contrast), 4);
     }
 
     #[test]
-    fn modern_post_process_shaders_are_valid_wgsl() {
-        for shader in [COMPOSITE_SHADER, BLOOM_SHADER] {
-            let module = wgpu::naga::front::wgsl::parse_str(shader).unwrap();
-            wgpu::naga::valid::Validator::new(
-                wgpu::naga::valid::ValidationFlags::all(),
-                wgpu::naga::valid::Capabilities::all(),
-            )
-            .validate(&module)
-            .unwrap();
-        }
+    fn modern_composite_shader_is_valid_wgsl() {
+        let module = wgpu::naga::front::wgsl::parse_str(COMPOSITE_SHADER).unwrap();
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
     }
 }

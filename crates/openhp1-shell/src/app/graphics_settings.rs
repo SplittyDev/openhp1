@@ -194,9 +194,6 @@ impl GraphicsSettings {
         renderer.antialiasing = config(console, &names.modern, "AntiAliasing", "AntiAliasing")
             .and_then(|value| value.parse().ok())
             .unwrap_or(renderer.antialiasing);
-        renderer.bloom = config(console, &names.modern, "Bloom", "Bloom")
-            .and_then(|value| parse_bool(&value))
-            .unwrap_or(renderer.bloom);
         renderer.volumetric_lighting = config(
             console,
             &names.modern,
@@ -386,7 +383,6 @@ impl GraphicsSettings {
                     "AntiAliasing",
                     self.renderer.antialiasing.label().to_owned(),
                 ),
-                ("Bloom", self.renderer.bloom.to_string()),
                 (
                     "VolumetricLighting",
                     self.renderer.volumetric_lighting.to_string(),
