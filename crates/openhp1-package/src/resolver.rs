@@ -5,6 +5,7 @@ use std::{
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
+    thread::JoinHandle,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -302,6 +303,8 @@ pub struct PackageStore {
     localized_paths: HashMap<String, PathBuf>,
     loaded: HashMap<String, Arc<Package>>,
     localized_loaded: HashMap<String, Arc<Package>>,
+    /// Packages `preload_localized` is reading on other threads, by path.
+    loading: HashMap<PathBuf, JoinHandle<crate::Result<Package>>>,
     /// The localization files `localize` has read, by lowercase name; a
     /// missing file has no values.
     localization_files: Mutex<HashMap<String, LocalizationValues>>,
@@ -426,6 +429,7 @@ impl PackageStore {
             localized_paths,
             loaded: HashMap::new(),
             localized_loaded: HashMap::new(),
+            loading: HashMap::new(),
             localization_files: Mutex::new(HashMap::new()),
             system_dir,
             settings: settings.clone(),
@@ -759,8 +763,9 @@ impl PackageStore {
             .get(&key)
             .ok_or_else(|| ResolveError::MissingPackage {
                 name: name.to_owned(),
-            })?;
-        let package = Arc::new(Package::open(path)?);
+            })?
+            .clone();
+        let package = Arc::new(self.open(&path)?);
         self.loaded.insert(key, Arc::clone(&package));
         Ok(package)
     }
@@ -773,9 +778,40 @@ impl PackageStore {
         let Some(path) = self.localized_paths.get(&key) else {
             return Ok(None);
         };
-        let package = Arc::new(Package::open(path)?);
+        let path = path.clone();
+        let package = Arc::new(self.open(&path)?);
         self.localized_loaded.insert(key, Arc::clone(&package));
         Ok(Some(package))
+    }
+
+    /// Starts reading the packages made for the selected language on other
+    /// threads. A game first asks for them in the middle of a conversation,
+    /// and HP2's spoken dialogue is 94 MB.
+    pub fn preload_localized(&mut self) {
+        // `AllDialog.usa_uax` sits among the base packages, chosen by suffix.
+        let by_suffix = self.paths.iter().filter(|(key, path)| {
+            !self.loaded.contains_key(*key) && language_suffix(path).is_some()
+        });
+        let by_directory = self
+            .localized_paths
+            .iter()
+            .filter(|(key, _)| !self.localized_loaded.contains_key(*key));
+        for (_, path) in by_suffix.chain(by_directory) {
+            if !self.loading.contains_key(path) {
+                let file = path.clone();
+                self.loading.insert(
+                    path.clone(),
+                    std::thread::spawn(move || Package::open(file)),
+                );
+            }
+        }
+    }
+
+    fn open(&mut self, path: &Path) -> crate::Result<Package> {
+        match self.loading.remove(path).map(JoinHandle::join) {
+            Some(Ok(package)) => package,
+            Some(Err(_)) | None => Package::open(path),
+        }
     }
 
     pub fn load_path(&mut self, path: impl AsRef<Path>) -> ResolveResult<Arc<Package>> {
@@ -790,7 +826,7 @@ impl PackageStore {
         if let Some(package) = self.loaded.get(&key) {
             return Ok(Arc::clone(package));
         }
-        let package = Arc::new(Package::open(path)?);
+        let package = Arc::new(self.open(path)?);
         self.paths
             .entry(key.clone())
             .or_insert_with(|| path.to_path_buf());
@@ -2373,6 +2409,21 @@ mod tests {
         assert_eq!(store.localize("Menu", "all", "Title"), "English");
         assert_eq!(store.localize("Menu", "all", "Only"), "Shared");
         assert_eq!(store.localize("Menu", "all", "Missing"), "");
+
+        // Only the selected language's packages are read ahead.
+        let mut store = store;
+        store.preload_localized();
+        let mut loading = store
+            .loading
+            .keys()
+            .filter_map(|path| path.file_name()?.to_str())
+            .collect::<Vec<_>>();
+        loading.sort_unstable();
+        assert_eq!(loading, ["Dialog.USA_uax", "Menu.USA_uax"]);
+        // These files hold only the magic, so loading reports the same error
+        // as without reading ahead.
+        assert!(store.load("Dialog").is_err());
+        assert_eq!(store.loading.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 

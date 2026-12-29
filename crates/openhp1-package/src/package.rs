@@ -1,5 +1,6 @@
 use std::{
-    fs,
+    fs::File,
+    io::{self, Read},
     path::Path,
     sync::{Arc, OnceLock},
 };
@@ -18,14 +19,26 @@ pub struct Package {
     children: OnceLock<Box<[Vec<u32>]>>,
 }
 
+/// Reads a file without the second copy that collecting it in a `Vec` needs;
+/// some packages are nearly 100 MB.
+fn read_shared(path: &Path) -> io::Result<Arc<[u8]>> {
+    let mut file = File::open(path)?;
+    let length = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
+    let mut bytes: Arc<[u8]> = std::iter::repeat_n(0, length).collect();
+    if let Some(bytes) = Arc::get_mut(&mut bytes) {
+        file.read_exact(bytes)?;
+    }
+    Ok(bytes)
+}
+
 impl Package {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let bytes = fs::read(path).map_err(|source| Error::Io {
+        let bytes = read_shared(path).map_err(|source| Error::Io {
             path: path.display().to_string(),
             source,
         })?;
-        Self::parse(path.display().to_string(), bytes.into())
+        Self::parse(path.display().to_string(), bytes)
     }
 
     pub fn parse(source: impl Into<Arc<str>>, bytes: Arc<[u8]>) -> Result<Self> {

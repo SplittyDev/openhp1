@@ -130,3 +130,7 @@ extension, including examples ending in `.int_uax`, `.spa_uax`, and
 `.hun_utx`. Discovery should follow the configured paths, compare package names
 case-insensitively, and confirm the package magic rather than filtering solely
 by extension.
+
+`PackageStore::preload_localized` reads the selected language's packages on
+other threads once a map has loaded, because the first spoken line otherwise
+waits for its package: HP2's `AllDialog.usa_uax` is 94 MB.

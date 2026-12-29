@@ -987,6 +987,7 @@ impl Graphics {
                 0,
             )
         };
+        runtime.preload_localized_packages();
         let player = runtime
             .player_actor()
             .context("the map has no registered PlayerPawn actor")?;

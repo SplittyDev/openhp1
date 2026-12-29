@@ -24,6 +24,12 @@ impl ScriptRuntime {
         Self::with_packages(PackageStore::scan_game_root(game_root, settings)?)
     }
 
+    /// Starts reading the selected language's packages in the background; see
+    /// [`PackageStore::preload_localized`].
+    pub fn preload_localized_packages(&mut self) {
+        self.packages.preload_localized();
+    }
+
     fn with_packages(packages: PackageStore) -> DispatchResult<Self> {
         Ok(Self {
             packages,
