@@ -194,6 +194,9 @@ Keep the focused notes in
   behavior; verify them against compiled defaults or bytecode before changing
   compatibility behavior. Do not tune guessed heuristics before tracing the
   authored and native path end to end.
+- Optional Modern-renderer visuals are deliberate enhancements and need no
+  original-game evidence. Each needs its own setting, must leave Classic
+  unchanged, and must not affect gameplay or runtime state.
 - Never add map-, actor-, asset-, coordinate-, or property-pattern workarounds
   for gameplay behavior. Model the shared engine or UnrealScript semantics that
   make the original game behave correctly; if that behavior cannot yet be
