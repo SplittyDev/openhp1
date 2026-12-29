@@ -76,6 +76,14 @@ the inverse square root from a table). Actor flag bit `0x10` (`bMeshCurvy`, HP1 
 `0x198`, HP2 `0x1bc`) replaces the sums with radial normals; OpenHP1 does not
 model that branch.
 
+Both routines draw a one-sided face only when this same normal points at the
+viewer (HP1 `0x10b11507..0x10b11530`), and `FLightManager::LightAndFog`
+brightens a vertex whose normal points at the light, so retail lights the side
+of a mesh that it shows. It keeps a skeletal mesh's serialized corner order.
+OpenHP1 reverses that order on decoding (see
+[Skeletal coordinates](#skeletal-coordinates)), so it negates a skeletal
+mesh's cross products to get the same outward normals.
+
 Retail draws in view space, so the padding applies at world scale. OpenHP1
 computes the normals from the drawn world-space positions, as a rigid view
 transform leaves the sums unchanged, and keeps the mesh-space orientation

@@ -187,7 +187,10 @@ pub(crate) fn lod_triangles(
             checked(vertices, index, "mesh attachment vertex")?;
         }
     }
-    let normals = vertex_normals(NormalRule::DrawLodMesh, vertices, &face_vertices);
+    let rule = NormalRule::DrawLodMesh {
+        mirrored: skeletal.is_some(),
+    };
+    let normals = vertex_normals(rule, vertices, &face_vertices);
     let mut triangles = Vec::with_capacity(faces.len());
     for ((indices, material_index), face_vertices) in faces.into_iter().zip(&face_vertices) {
         let &(poly_flags, texture_index) =
@@ -421,7 +424,11 @@ pub(crate) fn sample_triangles(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NormalRule {
     DrawMesh,
-    DrawLodMesh,
+    /// `mirrored` marks a skeletal mesh, whose faces `mirror_skeletal_face`
+    /// reversed on decoding.
+    DrawLodMesh {
+        mirrored: bool,
+    },
 }
 
 /// The vertex normals `Render.dll` lights a mesh with, computed each draw
@@ -438,6 +445,12 @@ pub(crate) enum NormalRule {
 /// `0x10b11373`). Faces that cancel, such as back-to-back faces sharing their
 /// vertices, therefore leave a near-zero normal instead of an arbitrary unit
 /// one. Retail reads both inverse square roots from a table.
+///
+/// Both routines draw a one-sided face only when this same normal points at
+/// the viewer (HP1 `0x10b11507..0x10b11530`), so retail lights the side of a
+/// mesh that it shows. Retail keeps a skeletal mesh's serialized corner order,
+/// which decoding reverses, so those cross products are taken the other way
+/// round.
 pub(crate) fn vertex_normals(
     rule: NormalRule,
     vertices: &[Vec3],
@@ -446,8 +459,10 @@ pub(crate) fn vertex_normals(
     let mut normals = vec![Vec3::ZERO; vertices.len()];
     for &[a, b, c] in faces {
         let mut normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
-        if rule == NormalRule::DrawMesh {
-            normal /= (normal.length_squared() + 0.001).sqrt();
+        match rule {
+            NormalRule::DrawMesh => normal /= (normal.length_squared() + 0.001).sqrt(),
+            NormalRule::DrawLodMesh { mirrored: true } => normal = -normal,
+            NormalRule::DrawLodMesh { mirrored: false } => {}
         }
         normals[a] += normal;
         normals[b] += normal;
@@ -457,7 +472,7 @@ pub(crate) fn vertex_normals(
         .into_iter()
         .map(|normal| match rule {
             NormalRule::DrawMesh => normal.normalize_or_zero(),
-            NormalRule::DrawLodMesh => normal / (normal.length_squared() + 0.001).sqrt(),
+            NormalRule::DrawLodMesh { .. } => normal / (normal.length_squared() + 0.001).sqrt(),
         })
         .collect()
 }
@@ -465,6 +480,8 @@ pub(crate) fn vertex_normals(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOD: NormalRule = NormalRule::DrawLodMesh { mirrored: false };
 
     #[test]
     fn converts_mesh_byte_uvs_with_the_native_256_divisor() {
@@ -479,7 +496,7 @@ mod tests {
     #[test]
     fn sums_face_cross_products_and_pads_the_normalization() {
         let vertices = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
-        let normals = vertex_normals(NormalRule::DrawLodMesh, &vertices, &[[0, 1, 2], [0, 3, 1]]);
+        let normals = vertex_normals(LOD, &vertices, &[[0, 1, 2], [0, 3, 1]]);
         assert_eq!(normals[0], Vec3::new(0.0, 1.0, 1.0) / 2.001_f32.sqrt());
         assert_eq!(normals[1], normals[0]);
         assert_eq!(normals[2], Vec3::Z / 1.001_f32.sqrt());
@@ -490,9 +507,24 @@ mod tests {
     fn weights_shared_vertex_normals_by_face_area() {
         // A face four times the area of the other dominates their vertex.
         let vertices = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Y * 2.0, Vec3::Z];
-        let normals = vertex_normals(NormalRule::DrawLodMesh, &vertices, &[[0, 1, 2], [0, 3, 1]]);
+        let normals = vertex_normals(LOD, &vertices, &[[0, 1, 2], [0, 3, 1]]);
         let sum = Vec3::new(0.0, 2.0, 4.0);
         assert_eq!(normals[0], sum / (sum.length_squared() + 0.001).sqrt());
+    }
+
+    #[test]
+    fn skeletal_normals_face_the_side_retail_draws() {
+        // A face as serialized, then as decoding mirrors it. Mirroring the
+        // positions alone turns the serialized order's normal around.
+        let serialized = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let mut face = [0u16, 1, 2];
+        mirror_skeletal_face(&mut face);
+        let mirrored = serialized.map(mirror_skeletal_position);
+        let skeletal = NormalRule::DrawLodMesh { mirrored: true };
+        assert_eq!(
+            vertex_normals(skeletal, &mirrored, &[face.map(usize::from)]),
+            vertex_normals(LOD, &mirrored, &[[0, 1, 2]])
+        );
     }
 
     #[test]
@@ -504,7 +536,7 @@ mod tests {
             Vec3::new(10.7, 0.9, -2.3),
             Vec3::new(-1.3, 9.1, 4.7),
         ];
-        let normals = vertex_normals(NormalRule::DrawLodMesh, &vertices, &[[0, 1, 2], [1, 0, 2]]);
+        let normals = vertex_normals(LOD, &vertices, &[[0, 1, 2], [1, 0, 2]]);
         for normal in normals {
             assert!(normal.length() < 0.01, "{normal:?}");
         }

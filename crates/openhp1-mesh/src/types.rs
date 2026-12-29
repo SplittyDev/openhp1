@@ -808,7 +808,7 @@ mod tests {
             default_animation: ObjectReference::None,
             vertices: Vec::new(),
             face_vertices: Vec::new(),
-            normal_rule: NormalRule::DrawLodMesh,
+            normal_rule: NormalRule::DrawLodMesh { mirrored: true },
             attachment_vertices: None,
             skeletal: Some(mesh.clone()),
         };
@@ -1087,7 +1087,7 @@ mod tests {
             default_animation: ObjectReference::None,
             vertices: Vec::new(),
             face_vertices: Vec::new(),
-            normal_rule: NormalRule::DrawLodMesh,
+            normal_rule: NormalRule::DrawLodMesh { mirrored: true },
             attachment_vertices: None,
             skeletal: Some(skeletal),
         };

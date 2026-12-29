@@ -140,7 +140,9 @@ impl Mesh {
             normal_rule: if class == "Mesh" {
                 NormalRule::DrawMesh
             } else {
-                NormalRule::DrawLodMesh
+                NormalRule::DrawLodMesh {
+                    mirrored: class == "SkeletalMesh",
+                }
             },
             attachment_vertices: geometry.attachment_vertices,
             skeletal: geometry.skeletal.map(|mesh| mesh.mesh),
