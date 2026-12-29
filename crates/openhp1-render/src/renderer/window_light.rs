@@ -391,7 +391,7 @@ fn lamp_reach(tracer: &Tracer, lights: &[([usize; 2], &RenderLight)]) -> Vec<f32
             let direction = octahedral_direction(point / LAMP_TILE as f32);
             let radius = light.world_radius.max(1.0);
             tracer
-                .trace(unreal_to_render(light.location), direction, radius)
+                .trace(light.location, direction, radius)
                 .map_or(radius, |hit| hit.distance)
         })
         .collect()

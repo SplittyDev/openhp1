@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use openhp1_scene::{RenderLight, RenderScene, unreal_to_render};
+use openhp1_scene::{LightAnimation, RenderLight, RenderScene};
 
 use super::{global_illumination::to_linear, modern::HDR_FORMAT, window_light::WindowLight};
 use crate::Camera;
@@ -180,12 +180,12 @@ impl WindowDust {
     pub(super) fn update(&mut self, scene: &RenderScene) {
         let fixed = self.sources.iter().filter_map(|&([lightmap, slot], tile)| {
             let light = scene.realtime_lightmaps.get(lightmap)?.lights.get(slot)?;
-            lamp(scene, light, tile)
+            lamp(&scene.light_animation, light, tile)
         });
         let moving = scene
             .dynamic_lights
             .iter()
-            .filter_map(|light| lamp(scene, light, -1.0));
+            .filter_map(|light| lamp(&scene.light_animation, light, -1.0));
         self.lamps = fixed.chain(moving).collect();
     }
 
@@ -260,19 +260,13 @@ pub(super) fn static_lights(scene: &RenderScene) -> Vec<([usize; 2], &RenderLigh
 }
 
 /// The light as the dust sees it, or `None` when it gives none.
-fn lamp(scene: &RenderScene, light: &RenderLight, tile: f32) -> Option<Lamp> {
+fn lamp(animation: &LightAnimation, light: &RenderLight, tile: f32) -> Option<Lamp> {
     if light.dark || light.special_lit {
         return None;
     }
-    let color = to_linear(
-        light
-            .animated_color(&scene.light_animation)
-            .clamp(Vec3::ZERO, Vec3::ONE),
-    );
+    let color = to_linear(light.animated_color(animation).clamp(Vec3::ZERO, Vec3::ONE));
     (color.max_element() > 0.0 && light.world_radius > 0.0).then(|| Lamp {
-        position: unreal_to_render(light.location)
-            .extend(light.world_radius)
-            .to_array(),
+        position: light.location.extend(light.world_radius).to_array(),
         color: color.extend(tile).to_array(),
     })
 }
@@ -324,6 +318,8 @@ fn bind_group(
 
 #[cfg(test)]
 mod tests {
+    use openhp1_scene::LightVisibility;
+
     use super::*;
 
     #[test]
@@ -341,5 +337,37 @@ mod tests {
         );
         let many = vec![close; MAX_LAMPS + 5];
         assert_eq!(nearest_lamps(&many, Vec3::ZERO).len(), MAX_LAMPS);
+    }
+    #[test]
+    fn lamps_stay_where_the_scene_puts_them() {
+        let light = RenderLight {
+            actor_index: 0,
+            source_texture: None,
+            location: Vec3::new(1.0, 2.0, 3.0),
+            direction: Vec3::X,
+            light_type: 1,
+            effect: 0,
+            brightness: 255,
+            hue: 0,
+            saturation: 255,
+            radius: 1,
+            world_radius: 50.0,
+            inner_falloff_scale: 1.0,
+            cone: 0,
+            period: 0,
+            phase: 0,
+            dark: false,
+            special_lit: false,
+            volume_brightness: 0,
+            volume_fog: 0,
+            volume_radius: 0,
+            visibility: LightVisibility {
+                width: 1,
+                height: 1,
+                values: vec![255],
+            },
+        };
+        let lamp = lamp(&LightAnimation::default(), &light, 0.0).unwrap();
+        assert_eq!(lamp.position, [1.0, 2.0, 3.0, 50.0]);
     }
 }
