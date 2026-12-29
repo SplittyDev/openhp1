@@ -342,7 +342,7 @@ modern post pass provides:
 - selectable FXAA or three-pass SMAA 1x after tone mapping, with SMAA enabled
   by default;
 - authored UE1 coronas drawn through the original persistent visibility cache;
-- optional depth-clipped HDR scattering for the fog volumes that levels place
+- depth-clipped HDR scattering, on by default, for the fog volumes that levels place
   around their lights; and
 - sRGB output encoding followed by hue-preserving display-space contrast and
   the existing brightness adjustment after tone mapping.

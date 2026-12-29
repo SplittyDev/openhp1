@@ -233,7 +233,7 @@ impl Default for RendererSettings {
             tone_mapper: ToneMapper::default(),
             ambient_occlusion: AmbientOcclusion::default(),
             antialiasing: Antialiasing::Smaa,
-            volumetric_lighting: false,
+            volumetric_lighting: true,
             actor_pixel_lighting: true,
             actor_shadows: true,
             global_illumination: true,
@@ -290,7 +290,7 @@ mod tests {
             RendererSettings::default().ambient_occlusion,
             AmbientOcclusion::XeGtao
         );
-        assert!(!RendererSettings::default().volumetric_lighting);
+        assert!(RendererSettings::default().volumetric_lighting);
         assert!(RendererSettings::default().actor_pixel_lighting);
         assert!(RendererSettings::default().actor_shadows);
         assert!(RendererSettings::default().global_illumination);

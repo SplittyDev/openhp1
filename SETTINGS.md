@@ -71,7 +71,7 @@ AgXBrightness=0.6
 AgXContrast=0.9
 AmbientOcclusion=XeGTAO
 AntiAliasing=SMAA
-VolumetricLighting=false
+VolumetricLighting=true
 ActorPixelLighting=true
 ActorShadows=true
 GlobalIllumination=true
@@ -177,7 +177,7 @@ These settings apply when `Renderer=Modern`.
 | `AgXContrast` | `0.9` | `0.5` to `2.0` | Sets contrast when using AgX. Values outside this range are moved to the nearest limit. |
 | `AmbientOcclusion` | `XeGTAO` | `Off`, `SSAO`, `XeGTAO` | Chooses the Modern renderer's screen-space contact-shadow method, or disables it. |
 | `AntiAliasing` | `SMAA` | `Off`, `FXAA`, `SMAA` | Chooses the Modern renderer's edge-smoothing method, or disables it. |
-| `VolumetricLighting` | `false` | `true`, `false` | Shows the fog that a few levels place around their lights. For light in the air around windows and lamps, see `Godrays`, `Dust` and `LampGlow`. |
+| `VolumetricLighting` | `true` | `true`, `false` | Shows the fog that a few levels place around their lights. For light in the air around windows and lamps, see `Godrays`, `Dust` and `LampGlow`. |
 | `ActorPixelLighting` | `true` | `true`, `false` | Lights characters and objects smoothly at every pixel. When false, light is calculated only at the corners of their polygons, as in the original. |
 | `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. With `WindowLight` on, they also block the light of windows, which breaks up the beams of `Godrays`. |
 | `GlobalIllumination` | `true` | `true`, `false` | Adds the light that walls, floors and ceilings reflect, so shaded corners pick up the colour of lit surfaces nearby. Loading a level takes a little longer, by well under a second on a recent computer. |
