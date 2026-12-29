@@ -3135,6 +3135,7 @@ fn player_input_populates_authored_channels() {
             mouse_x: 192.0,
             mouse_y: -96.0,
             jump: true,
+            broom_yaw_left: true,
             broom_pitch_up: true,
             broom_boost: true,
             broom_brake: true,
@@ -3158,6 +3159,19 @@ fn player_input_populates_authored_channels() {
         assert_eq!(
             instance.get(&fields[name]),
             Some(&StoredValue::Value(value))
+        );
+    }
+    // A held broom action needs no jump: HP2 kicks with the left mouse button.
+    for held in [true, false] {
+        runtime
+            .set_player_input(PlayerInput {
+                broom_action: held,
+                ..PlayerInput::default()
+            })
+            .unwrap();
+        assert_eq!(
+            runtime.instances[&player].get(&fields["bBroomAction"]),
+            Some(&StoredValue::Value(Value::Byte(u8::from(held))))
         );
     }
     runtime

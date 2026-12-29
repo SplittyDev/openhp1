@@ -183,7 +183,12 @@ bBroomAction | Button bVendorReply`, and the trade box's
 `VendorManager.VendorTransaction.PlayerInput` accepts Yes or No only while
 `bVendorReply` is 1 and the console cursor is over that button.
 `HPConsole.KeyEvent` returns false for a left-mouse press, so the click
-reaches the bindings. HP2 binds `Enter=button bSkipCutScene`; while `myHUD` is in cut
+reaches the bindings. `bBroomAction` is one of the explicit fields: it is 1
+while a held input's binding names it and also for the frame of a jump. In
+HP2's Quidditch match `BroomHarry.PlayerInput` turns its rising edge into a kick
+or push at the nearest opponent, or into the catch once the Snitch is in reach.
+A match is lost when the opposing Seeker's `fHealth` recovers to 100, and only
+kicks and bumps lower it. HP2 binds `Enter=button bSkipCutScene`; while `myHUD` is in cut
 scene mode, `harry.PlayerInput` then calls `HPConsole.StartFastForward`, which
 fast-forwards every playing `CutScene`, and `HandleFastForward` restores
 normal play once none is still fast-forwarding.

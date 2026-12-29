@@ -1552,8 +1552,11 @@ impl ScriptRuntime {
                 ("aBroomYaw", Value::Float(input.mouse_x)),
                 ("aBroomPitch", Value::Float(-input.mouse_y)),
                 ("bAltFire", Value::Byte(u8::from(input.alt_fire))),
-                ("bBroomYawLeft", Value::Byte(u8::from(input.base_x < 0.0))),
-                ("bBroomYawRight", Value::Byte(u8::from(input.base_x > 0.0))),
+                ("bBroomYawLeft", Value::Byte(u8::from(input.broom_yaw_left))),
+                (
+                    "bBroomYawRight",
+                    Value::Byte(u8::from(input.broom_yaw_right)),
+                ),
                 ("bBroomPitchUp", Value::Byte(u8::from(input.broom_pitch_up))),
                 (
                     "bBroomPitchDown",
@@ -1561,7 +1564,10 @@ impl ScriptRuntime {
                 ),
                 ("bBroomBoost", Value::Byte(u8::from(input.broom_boost))),
                 ("bBroomBrake", Value::Byte(u8::from(input.broom_brake))),
-                ("bBroomAction", Value::Byte(u8::from(input.jump))),
+                (
+                    "bBroomAction",
+                    Value::Byte(u8::from(input.jump || input.broom_action)),
+                ),
                 ("bPressedJump", Value::Bool(pressed_jump)),
             ] {
                 self.set_actor_value(&class, &mut instance, name, value)

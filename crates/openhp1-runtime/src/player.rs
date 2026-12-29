@@ -11,10 +11,15 @@ pub struct PlayerInput {
     pub space_pressed: bool,
     pub space_released: bool,
     pub jump: bool,
+    pub broom_yaw_left: bool,
+    pub broom_yaw_right: bool,
     pub broom_pitch_up: bool,
     pub broom_pitch_down: bool,
     pub broom_boost: bool,
     pub broom_brake: bool,
+    /// A held input's binding sets `bBroomAction`. `jump` also sets it for its
+    /// frame.
+    pub broom_action: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

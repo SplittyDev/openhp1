@@ -590,11 +590,27 @@ impl InputState {
         keys
     }
 
+    /// The `Button` commands the held inputs' bindings name.
+    fn held_buttons(&self) -> Vec<(String, bool)> {
+        self.key_buttons.held(|input| match input {
+            BoundInput::Key(key) => self.keys.contains(&key),
+            BoundInput::Mouse(button) => self.buttons.contains(&button),
+        })
+    }
+
+    fn button_held(&self, name: &str) -> bool {
+        self.held_buttons()
+            .iter()
+            .any(|(button, held)| *held && button.eq_ignore_ascii_case(name))
+    }
+
     fn player_input(&mut self, delta_time: f32) -> PlayerInput {
         let pressed = |keys: &HashSet<KeyCode>, choices: &[KeyCode]| {
             choices.iter().any(|key| keys.contains(key)) as u8 as f32
         };
         let movement = self.key_axes.held(|key| self.keys.contains(&key));
+        let broom_yaw_left = pressed(&self.keys, &[KeyCode::KeyA, KeyCode::ArrowLeft]) != 0.0;
+        let broom_yaw_right = pressed(&self.keys, &[KeyCode::KeyD, KeyCode::ArrowRight]) != 0.0;
         let broom_pitch_up = pressed(&self.keys, &[KeyCode::KeyW, KeyCode::ArrowUp]) != 0.0;
         let broom_pitch_down = pressed(&self.keys, &[KeyCode::KeyS, KeyCode::ArrowDown]) != 0.0;
         let casting =
@@ -611,10 +627,13 @@ impl InputState {
             space_pressed: self.space_requested,
             space_released: self.space_release_requested,
             jump: self.jump_requested,
+            broom_yaw_left,
+            broom_yaw_right,
             broom_pitch_up,
             broom_pitch_down,
             broom_boost: pressed(&self.keys, &[KeyCode::KeyZ]) != 0.0,
             broom_brake: pressed(&self.keys, &[KeyCode::KeyX]) != 0.0,
+            broom_action: self.button_held("bBroomAction"),
         };
         self.mouse_delta = (0.0, 0.0);
         self.cast_requested = false;
@@ -2141,10 +2160,7 @@ impl Graphics {
         for (key, down) in (0..=u8::MAX).zip(self.input.keys_down()) {
             self.runtime.set_key_down(key, down);
         }
-        let buttons = self.input.key_buttons.held(|input| match input {
-            BoundInput::Key(key) => self.input.keys.contains(&key),
-            BoundInput::Mouse(button) => self.input.buttons.contains(&button),
-        });
+        let buttons = self.input.held_buttons();
         self.runtime
             .set_script_console(self.game_ui.script_console());
         match self
@@ -3041,6 +3057,53 @@ mod tests {
     }
 
     #[test]
+    fn hp2_broom_kicks_with_a_held_click_and_steers_with_both_key_sets() {
+        // HP2's `DefUser.ini`: a left click is a broom action but no jump, and
+        // A and D strafe instead of turning.
+        let lookup = |key: &str| {
+            [
+                (
+                    "LeftMouse",
+                    "AltFire | Button bBroomAction | Button bVendorReply",
+                ),
+                ("Left", "Axis aBaseX Speed=-200.0 | Button bBroomYawLeft"),
+                ("Right", "Axis aBaseX Speed=+200.0 | Button bBroomYawRight"),
+                ("A", "Axis aStrafe Speed=-300.0"),
+                ("D", "Axis aStrafe Speed=+300.0"),
+            ]
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, binding)| (*binding).to_owned())
+        };
+        let mut input = InputState {
+            key_axes: KeyAxes::from_config(lookup),
+            key_buttons: KeyButtons::from_config(lookup),
+            ..InputState::default()
+        };
+        input.set_mouse_button(MouseButton::Left, ElementState::Pressed);
+        for _ in 0..2 {
+            let player = input.player_input(1.0 / 60.0);
+            assert!(player.broom_action);
+            assert!(!player.jump);
+        }
+        input.set_mouse_button(MouseButton::Left, ElementState::Released);
+        assert!(!input.player_input(1.0 / 60.0).broom_action);
+
+        for (key, left) in [
+            (KeyCode::KeyA, true),
+            (KeyCode::ArrowLeft, true),
+            (KeyCode::KeyD, false),
+            (KeyCode::ArrowRight, false),
+        ] {
+            input.set_key(key, ElementState::Pressed);
+            let player = input.player_input(1.0 / 60.0);
+            assert_eq!(player.broom_yaw_left, left);
+            assert_eq!(player.broom_yaw_right, !left);
+            input.set_key(key, ElementState::Released);
+        }
+    }
+
+    #[test]
     fn console_toggle_accepts_physical_and_logical_backquote_keys() {
         assert!(is_console_toggle_key(
             PhysicalKey::Code(KeyCode::Backquote),
@@ -3094,12 +3157,14 @@ mod tests {
             jump: true,
             broom_boost: true,
             broom_brake: true,
+            broom_action: true,
             ..PlayerInput::default()
         });
         assert_eq!(repeated.base_y, 6_000.0);
         assert!(repeated.alt_fire);
         assert!(repeated.broom_boost);
         assert!(repeated.broom_brake);
+        assert!(repeated.broom_action);
         assert!(!repeated.alt_fire_pressed);
         assert!(!repeated.space_pressed);
         assert!(!repeated.space_released);
