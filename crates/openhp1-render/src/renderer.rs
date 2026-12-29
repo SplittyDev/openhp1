@@ -60,6 +60,8 @@ const MAX_WARP_PORTAL_DEPTH: usize = 3;
 const PIPELINES_PER_MODE: usize = 8;
 const PIPELINE_COUNT: usize = 56;
 const AUTO_UV_PER_SECOND: f32 = 64.0;
+/// Vertices per upload when the scene grows.
+const VERTEX_BLOCK: usize = 1024;
 const CHECKERBOARD_MEMORY_BYTES: usize = 2 * 2 * 4;
 const SCENE_SHADER: &str = concat!(
     include_str!("shaders/scene.wgsl"),
@@ -146,6 +148,14 @@ impl Vertex {
             detail_texture_coordinates: self.detail_texture_coordinates,
             attachment_flags: self.attachment_flags,
         }
+    }
+
+    fn set_dynamic_part(&mut self, part: DynamicVertex) {
+        self.position = part.position;
+        self.vertex_color = part.vertex_color;
+        self.normal = part.normal;
+        self.flags = part.flags;
+        self.actor_lighting = part.actor_lighting;
     }
 
     fn dynamic_part(&self) -> DynamicVertex {
@@ -628,7 +638,7 @@ impl Renderer {
             neutral_lightmap,
             settings,
         );
-        let bounds = scene_bounds(&vertices);
+        let bounds = scene_bounds(scene.mesh.positions.iter().copied().map(unreal_to_render));
         let (material_bindings, surface_bindings) =
             material_bindings(scene, fallback_texture, settings.detail_textures);
         let mirror_geometries = mirror_geometries(scene, &surface_bindings);
@@ -1414,11 +1424,6 @@ impl Renderer {
         if self.sky_zone != scene.sky_zone
             || self.coronas.is_some() == scene.coronas.is_empty()
             || scene.textures.len() + 1 < self.textures.len()
-            || self.world != world_fingerprint(scene)
-            || self
-                .lighting
-                .as_ref()
-                .is_some_and(|lighting| !lighting.lights_same_surfaces(scene))
             || (self.lighting.is_none()
                 && (scene.lightmaps.len() != self.lightmap_rectangles.len()
                     || scene.lightmaps.iter().zip(&self.lightmap_rectangles).any(
@@ -1427,6 +1432,17 @@ impl Renderer {
                         },
                     )))
         {
+            return false;
+        }
+        let (same_world, same_lights) = rayon::join(
+            || self.world == world_fingerprint(scene),
+            || {
+                self.lighting
+                    .as_ref()
+                    .is_none_or(|lighting| lighting.lights_same_surfaces(scene))
+            },
+        );
+        if !same_world || !same_lights {
             return false;
         }
         let fallback_texture = scene.textures.len();
@@ -1452,7 +1468,8 @@ impl Renderer {
         }
         self.add_textures(device, queue, &scene.textures);
 
-        let vertices = scene_vertices(
+        let known = self.vertices.len();
+        let vertex = authored_vertex(
             scene,
             &self.lightmap_rectangles,
             [
@@ -1462,26 +1479,40 @@ impl Renderer {
             self.neutral_lightmap,
             self.settings,
         );
-        update_vertex_part(
-            device,
-            queue,
-            &mut self.vertex_buffer,
-            &self.vertices,
-            &vertices,
-            Vertex::static_part,
-            static_vertex_buffer,
+        let vertices = &mut self.vertices;
+        let count = scene.mesh.positions.len();
+        let (changed, (submission, bounds)) = rayon::join(
+            || update_authored_vertices(vertices, count, vertex),
+            || {
+                rayon::join(
+                    || SubmissionGeometry::new(scene, surface_bindings),
+                    || scene_bounds(scene.mesh.positions.iter().copied().map(unreal_to_render)),
+                )
+            },
         );
-        update_vertex_part(
-            device,
-            queue,
-            &mut self.dynamic_vertex_buffer,
-            &self.vertices,
-            &vertices,
-            Vertex::dynamic_part,
-            dynamic_vertex_buffer,
-        );
-        self.vertices = vertices;
-        self.bounds = scene_bounds(&self.vertices);
+        self.submission = submission;
+        self.bounds = bounds;
+        if (count * size_of::<StaticVertex>()) as u64 > self.vertex_buffer.size() {
+            self.vertex_buffer = static_vertex_buffer(device, &self.vertices);
+        } else {
+            for start in changed {
+                let end = (start + VERTEX_BLOCK).min(count);
+                let parts = self.vertices[start..end]
+                    .iter()
+                    .map(Vertex::static_part)
+                    .collect::<Vec<_>>();
+                queue.write_buffer(
+                    &self.vertex_buffer,
+                    (start * size_of::<StaticVertex>()) as u64,
+                    bytemuck::cast_slice(&parts),
+                );
+            }
+        }
+        if (count * size_of::<DynamicVertex>()) as u64 > self.dynamic_vertex_buffer.size() {
+            self.dynamic_vertex_buffer = dynamic_vertex_buffer(device, &self.vertices);
+        } else if known < count {
+            self.pending_vertices.spans.push(known..count);
+        }
 
         let indices = scene.mesh.indices.len();
         let buffers = std::iter::once((&mut self.blended_index_buffer, INDEX_LABEL))
@@ -1506,7 +1537,6 @@ impl Renderer {
             }
         }
 
-        self.submission = SubmissionGeometry::new(scene, surface_bindings);
         self.actor_bounds_current = false;
         if bindings != self.material_bindings {
             self.material_bindings = bindings;
@@ -2758,44 +2788,39 @@ fn vertex_part_buffer<T: Pod + Send>(
     buffer
 }
 
-/// Brings a buffer of vertex parts from `old` to `new`, uploading only what
-/// differs, or replaces it when it is too small.
-fn update_vertex_part<T: Pod + Send>(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    buffer: &mut wgpu::Buffer,
-    old: &[Vertex],
-    new: &[Vertex],
-    part: fn(&Vertex) -> T,
-    create: fn(&wgpu::Device, &[Vertex]) -> wgpu::Buffer,
-) {
-    if (new.len() * size_of::<T>()) as u64 > buffer.size() {
-        *buffer = create(device, new);
-        return;
+/// Brings the authored fields of `vertices` to those of `scene`, adding and
+/// dropping vertices at the end, and returns the first index of each changed
+/// block of `VERTEX_BLOCK`. Vertices that stay keep their per-frame fields,
+/// which `refresh_scene_vertices` updates.
+fn update_authored_vertices(
+    vertices: &mut Vec<Vertex>,
+    count: usize,
+    vertex: impl Fn(usize) -> Vertex + Sync,
+) -> Vec<usize> {
+    let known = vertices.len().min(count);
+    if count > vertices.capacity() {
+        vertices.reserve_exact(with_headroom(count) - vertices.len());
     }
-    const BLOCK: usize = 1024;
-    let changed = new
-        .par_chunks(BLOCK)
+    vertices.resize(count, Vertex::zeroed());
+    vertices
+        .par_chunks_mut(VERTEX_BLOCK)
         .enumerate()
         .filter_map(|(block, vertices)| {
-            let start = block * BLOCK;
-            let parts = vertices.iter().map(part).collect::<Vec<_>>();
-            let old = old.get(start..start + vertices.len());
-            let same = old.is_some_and(|old| {
-                old.iter()
-                    .zip(&parts)
-                    .all(|(old, new)| bytemuck::bytes_of(&part(old)) == bytemuck::bytes_of(new))
-            });
-            (!same).then_some((start, parts))
+            let start = block * VERTEX_BLOCK;
+            let mut changed = false;
+            for (index, current) in (start..).zip(vertices) {
+                let mut updated = vertex(index);
+                if index < known {
+                    updated.set_dynamic_part(current.dynamic_part());
+                }
+                if index >= known || bytemuck::bytes_of(&updated) != bytemuck::bytes_of(current) {
+                    *current = updated;
+                    changed = true;
+                }
+            }
+            changed.then_some(start)
         })
-        .collect::<Vec<_>>();
-    for (start, parts) in changed {
-        queue.write_buffer(
-            buffer,
-            (start * size_of::<T>()) as u64,
-            bytemuck::cast_slice(&parts),
-        );
-    }
+        .collect()
 }
 
 /// The vertices that changed since the last drawn frame. Uploading them is
@@ -2826,8 +2851,8 @@ impl VertexUpload<'_> {
     }
 }
 
-/// Every vertex as the GPU buffers hold it, with light-map coordinates into an
-/// atlas of `atlas_size`. Unlit vertices use `neutral_lightmap`.
+/// Every vertex as the GPU buffers hold it: the authored fields and, on top,
+/// what `refresh_scene_vertices` keeps current each frame.
 fn scene_vertices(
     scene: &RenderScene,
     lightmap_rectangles: &[AtlasRectangle],
@@ -2835,158 +2860,170 @@ fn scene_vertices(
     neutral_lightmap: [f32; 2],
     settings: RendererSettings,
 ) -> Vec<Vertex> {
-    let modern = settings.mode == RendererMode::Modern;
-    let mut vertices: Vec<_> = scene
-        .mesh
-        .positions
-        .par_iter()
-        .copied()
-        .enumerate()
-        .map(|(vertex_index, position)| {
-            let position = unreal_to_render(position);
-            let surface = scene.mesh.vertex_surfaces[vertex_index];
-            let material = scene
-                .surface_materials
-                .get(surface)
-                .copied()
-                .unwrap_or_default();
-            let texture = material.texture.and_then(|index| scene.textures.get(index));
-            let dimensions = texture_coordinate_dimensions(texture);
-            let coordinates = scene.mesh.texture_coordinates[vertex_index];
-            let attachment_draw_scale = |draw_scale: f32| {
-                if draw_scale.is_finite() && draw_scale != 0.0 {
-                    draw_scale
-                } else {
-                    1.0
-                }
-            };
-            let attachment_pixel_scale = |texture: Option<usize>| {
-                texture
-                    .and_then(|index| scene.textures.get(index))
-                    .map_or([1.0; 2], |texture| {
-                        [
-                            texture.width as f32 / texture.logical_width.max(1) as f32,
-                            texture.height as f32 / texture.logical_height.max(1) as f32,
-                        ]
-                    })
-            };
-            let lightmap_index = scene
-                .surface_materials
-                .get(surface)
-                .filter(|material| !material.unlit)
-                .and_then(|_| {
-                    scene
-                        .mesh
-                        .vertex_lightmaps
-                        .get(vertex_index)
-                        .copied()
-                        .flatten()
-                });
-            let lightmap_rectangle = lightmap_index
-                .and_then(|lightmap| lightmap_rectangles.get(lightmap))
-                .copied();
-            let lightmap_coordinates = lightmap_rectangle.map_or(neutral_lightmap, |rectangle| {
-                let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
-                [
-                    (rectangle.x as f32 + coordinates.x) / atlas_size[0] as f32,
-                    (rectangle.y as f32 + coordinates.y) / atlas_size[1] as f32,
-                ]
-            });
-            let lighting_coordinates = lightmap_index
-                .and_then(|index| scene.lightmaps.get(index))
-                .map_or([0.0; 2], |lightmap| {
-                    let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
-                    [
-                        coordinates.x / lightmap.width as f32,
-                        coordinates.y / lightmap.height as f32,
-                    ]
-                });
-            let macro_coordinates = macro_attachment_coordinates(
-                coordinates.to_array(),
-                material.bsp_texture_pan,
-                attachment_draw_scale(material.macro_draw_scale),
-            );
-            let macro_scale = attachment_pixel_scale(material.macro_texture);
-            let detail_coordinates = detail_attachment_coordinates(
-                coordinates.to_array(),
-                material.bsp_texture_pan,
-                attachment_draw_scale(material.detail_draw_scale),
-            );
-            let detail_scale = attachment_pixel_scale(material.detail_texture);
-            Vertex {
-                position: position.to_array(),
-                texture_coordinates: [coordinates.x / dimensions[0], coordinates.y / dimensions[1]],
-                texture_pan_speeds: scene.mesh.texture_pan_speeds.get(vertex_index).map_or(
-                    [0.0; 4],
-                    |speeds| {
-                        [
-                            speeds[0] / dimensions[0],
-                            speeds[1] / dimensions[1],
-                            speeds[2] / dimensions[0],
-                            speeds[3] / dimensions[1],
-                        ]
-                    },
-                ),
-                lightmap_coordinates,
-                has_lightmap: f32::from(lightmap_rectangle.is_some()),
-                vertex_color: pack_vertex_color(
-                    scene
-                        .mesh
-                        .vertex_colors
-                        .get(vertex_index)
-                        .copied()
-                        .unwrap_or(Vec3::ONE),
-                    material.opacity,
-                ),
-                normal: unreal_to_render(
-                    scene
-                        .mesh
-                        .normals
-                        .get(vertex_index)
-                        .copied()
-                        .unwrap_or(Vec3::ZERO),
-                )
-                .normalize_or_zero()
-                .to_array(),
-                flags: vertex_flags(material),
-                actor_lighting: u32::MAX,
-                lighting_coordinates,
-                lighting_index: lightmap_index
-                    .filter(|&index| index < scene.realtime_lightmaps.len())
-                    .and_then(|index| u32::try_from(index).ok())
-                    .unwrap_or(u32::MAX),
-                uv_effect_scale: if material.environment_map {
-                    [material.texture_draw_scale, 0.0]
-                } else {
-                    normalized_small_wavy_scale(material.small_wavy, dimensions)
-                },
-                node_plane_normal: unreal_to_render(
-                    scene
-                        .mesh
-                        .node_plane_normals
-                        .get(vertex_index)
-                        .copied()
-                        .unwrap_or(Vec3::ZERO),
-                )
-                .to_array(),
-                macro_texture_coordinates: [
-                    macro_coordinates[0] * macro_scale[0],
-                    macro_coordinates[1] * macro_scale[1],
-                ],
-                detail_texture_coordinates: [
-                    detail_coordinates[0] * detail_scale[0],
-                    detail_coordinates[1] * detail_scale[1],
-                ],
-                attachment_flags: attachment_enabled(material, settings.detail_textures)
-                    .map(u32::from),
-            }
-        })
-        .collect();
-    if modern {
+    let vertex = authored_vertex(
+        scene,
+        lightmap_rectangles,
+        atlas_size,
+        neutral_lightmap,
+        settings,
+    );
+    let mut vertices = (0..scene.mesh.positions.len())
+        .into_par_iter()
+        .map(vertex)
+        .collect::<Vec<_>>();
+    if settings.mode == RendererMode::Modern {
         refresh_scene_vertices(&mut vertices, scene, true, settings.actor_pixel_lighting);
     }
     apply_vertex_opacities(&mut vertices, scene, &mut DirtyVertexSpans::default());
     vertices
+}
+
+/// Builds the scene vertex with a given index.
+fn authored_vertex<'a>(
+    scene: &'a RenderScene,
+    lightmap_rectangles: &'a [AtlasRectangle],
+    atlas_size: [u32; 2],
+    neutral_lightmap: [f32; 2],
+    settings: RendererSettings,
+) -> impl Fn(usize) -> Vertex + Sync + 'a {
+    move |vertex_index| {
+        let position = unreal_to_render(scene.mesh.positions[vertex_index]);
+        let surface = scene.mesh.vertex_surfaces[vertex_index];
+        let material = scene
+            .surface_materials
+            .get(surface)
+            .copied()
+            .unwrap_or_default();
+        let texture = material.texture.and_then(|index| scene.textures.get(index));
+        let dimensions = texture_coordinate_dimensions(texture);
+        let coordinates = scene.mesh.texture_coordinates[vertex_index];
+        let attachment_draw_scale = |draw_scale: f32| {
+            if draw_scale.is_finite() && draw_scale != 0.0 {
+                draw_scale
+            } else {
+                1.0
+            }
+        };
+        let attachment_pixel_scale = |texture: Option<usize>| {
+            texture
+                .and_then(|index| scene.textures.get(index))
+                .map_or([1.0; 2], |texture| {
+                    [
+                        texture.width as f32 / texture.logical_width.max(1) as f32,
+                        texture.height as f32 / texture.logical_height.max(1) as f32,
+                    ]
+                })
+        };
+        let lightmap_index = scene
+            .surface_materials
+            .get(surface)
+            .filter(|material| !material.unlit)
+            .and_then(|_| {
+                scene
+                    .mesh
+                    .vertex_lightmaps
+                    .get(vertex_index)
+                    .copied()
+                    .flatten()
+            });
+        let lightmap_rectangle = lightmap_index
+            .and_then(|lightmap| lightmap_rectangles.get(lightmap))
+            .copied();
+        let lightmap_coordinates = lightmap_rectangle.map_or(neutral_lightmap, |rectangle| {
+            let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
+            [
+                (rectangle.x as f32 + coordinates.x) / atlas_size[0] as f32,
+                (rectangle.y as f32 + coordinates.y) / atlas_size[1] as f32,
+            ]
+        });
+        let lighting_coordinates = lightmap_index
+            .and_then(|index| scene.lightmaps.get(index))
+            .map_or([0.0; 2], |lightmap| {
+                let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
+                [
+                    coordinates.x / lightmap.width as f32,
+                    coordinates.y / lightmap.height as f32,
+                ]
+            });
+        let macro_coordinates = macro_attachment_coordinates(
+            coordinates.to_array(),
+            material.bsp_texture_pan,
+            attachment_draw_scale(material.macro_draw_scale),
+        );
+        let macro_scale = attachment_pixel_scale(material.macro_texture);
+        let detail_coordinates = detail_attachment_coordinates(
+            coordinates.to_array(),
+            material.bsp_texture_pan,
+            attachment_draw_scale(material.detail_draw_scale),
+        );
+        let detail_scale = attachment_pixel_scale(material.detail_texture);
+        Vertex {
+            position: position.to_array(),
+            texture_coordinates: [coordinates.x / dimensions[0], coordinates.y / dimensions[1]],
+            texture_pan_speeds: scene.mesh.texture_pan_speeds.get(vertex_index).map_or(
+                [0.0; 4],
+                |speeds| {
+                    [
+                        speeds[0] / dimensions[0],
+                        speeds[1] / dimensions[1],
+                        speeds[2] / dimensions[0],
+                        speeds[3] / dimensions[1],
+                    ]
+                },
+            ),
+            lightmap_coordinates,
+            has_lightmap: f32::from(lightmap_rectangle.is_some()),
+            vertex_color: pack_vertex_color(
+                scene
+                    .mesh
+                    .vertex_colors
+                    .get(vertex_index)
+                    .copied()
+                    .unwrap_or(Vec3::ONE),
+                material.opacity,
+            ),
+            normal: unreal_to_render(
+                scene
+                    .mesh
+                    .normals
+                    .get(vertex_index)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO),
+            )
+            .normalize_or_zero()
+            .to_array(),
+            flags: vertex_flags(material),
+            actor_lighting: u32::MAX,
+            lighting_coordinates,
+            lighting_index: lightmap_index
+                .filter(|&index| index < scene.realtime_lightmaps.len())
+                .and_then(|index| u32::try_from(index).ok())
+                .unwrap_or(u32::MAX),
+            uv_effect_scale: if material.environment_map {
+                [material.texture_draw_scale, 0.0]
+            } else {
+                normalized_small_wavy_scale(material.small_wavy, dimensions)
+            },
+            node_plane_normal: unreal_to_render(
+                scene
+                    .mesh
+                    .node_plane_normals
+                    .get(vertex_index)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO),
+            )
+            .to_array(),
+            macro_texture_coordinates: [
+                macro_coordinates[0] * macro_scale[0],
+                macro_coordinates[1] * macro_scale[1],
+            ],
+            detail_texture_coordinates: [
+                detail_coordinates[0] * detail_scale[0],
+                detail_coordinates[1] * detail_scale[1],
+            ],
+            attachment_flags: attachment_enabled(material, settings.detail_textures).map(u32::from),
+        }
+    }
 }
 
 fn detail_attachment_coordinates(
@@ -3368,18 +3405,14 @@ fn texture_coordinate_dimensions(texture: Option<&TextureImage>) -> [f32; 2] {
     })
 }
 
-fn scene_bounds(vertices: &[Vertex]) -> SceneBounds {
-    let mut minimum = Vec3::splat(f32::INFINITY);
-    let mut maximum = Vec3::splat(f32::NEG_INFINITY);
-    for vertex in vertices {
-        let position = Vec3::from_array(vertex.position);
-        minimum = minimum.min(position);
-        maximum = maximum.max(position);
-    }
-    if vertices.is_empty() {
-        minimum = Vec3::ZERO;
-        maximum = Vec3::ONE;
-    }
+fn scene_bounds(positions: impl IntoIterator<Item = Vec3>) -> SceneBounds {
+    let (minimum, maximum) = positions
+        .into_iter()
+        .fold(None, |bounds, position| {
+            let (minimum, maximum) = bounds.unwrap_or((position, position));
+            Some((minimum.min(position), maximum.max(position)))
+        })
+        .unwrap_or((Vec3::ZERO, Vec3::ONE));
     SceneBounds { minimum, maximum }
 }
 
@@ -3639,46 +3672,40 @@ mod tests {
     }
 
     #[test]
+    fn growing_vertices_keeps_per_frame_fields_and_reports_changed_blocks() {
+        let vertex = |has_lightmap: f32| {
+            move |index: usize| Vertex {
+                has_lightmap,
+                position: [index as f32, 0.0, 0.0],
+                ..Vertex::zeroed()
+            }
+        };
+        let mut vertices = Vec::new();
+        assert_eq!(
+            update_authored_vertices(&mut vertices, VERTEX_BLOCK + 1, vertex(0.0)),
+            [0, VERTEX_BLOCK]
+        );
+        vertices[3].position = [7.0; 3];
+
+        // Only the block with the added vertex differs.
+        let count = VERTEX_BLOCK + 2;
+        assert_eq!(
+            update_authored_vertices(&mut vertices, count, vertex(0.0)),
+            [VERTEX_BLOCK]
+        );
+        assert_eq!(vertices[3].position, [7.0; 3]);
+        assert_eq!(vertices[count - 1].position[0], (count - 1) as f32);
+
+        // A changed authored field leaves the per-frame ones alone.
+        assert_eq!(update_authored_vertices(&mut vertices, 4, vertex(1.0)), [0]);
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(vertices[3].has_lightmap, 1.0);
+        assert_eq!(vertices[3].position, [7.0; 3]);
+    }
+
+    #[test]
     fn computes_scene_bounds() {
-        let vertices = [
-            Vertex {
-                position: [-2.0, 3.0, 1.0],
-                texture_coordinates: [0.0; 2],
-                texture_pan_speeds: [0.0; 4],
-                lightmap_coordinates: [0.0; 2],
-                has_lightmap: 0.0,
-                vertex_color: [255; 4],
-                normal: [0.0, 1.0, 0.0],
-                flags: 0,
-                actor_lighting: u32::MAX,
-                lighting_coordinates: [0.0; 2],
-                lighting_index: u32::MAX,
-                uv_effect_scale: [0.0; 2],
-                node_plane_normal: [0.0; 3],
-                macro_texture_coordinates: [0.0; 2],
-                detail_texture_coordinates: [0.0; 2],
-                attachment_flags: [0; 2],
-            },
-            Vertex {
-                position: [4.0, -1.0, 7.0],
-                texture_coordinates: [0.0; 2],
-                texture_pan_speeds: [0.0; 4],
-                lightmap_coordinates: [0.0; 2],
-                has_lightmap: 0.0,
-                vertex_color: [255; 4],
-                normal: [0.0, 1.0, 0.0],
-                flags: 0,
-                actor_lighting: u32::MAX,
-                lighting_coordinates: [0.0; 2],
-                lighting_index: u32::MAX,
-                uv_effect_scale: [0.0; 2],
-                node_plane_normal: [0.0; 3],
-                macro_texture_coordinates: [0.0; 2],
-                detail_texture_coordinates: [0.0; 2],
-                attachment_flags: [0; 2],
-            },
-        ];
-        let bounds = scene_bounds(&vertices);
+        let bounds = scene_bounds([Vec3::new(-2.0, 3.0, 1.0), Vec3::new(4.0, -1.0, 7.0)]);
         assert_eq!(bounds.minimum, Vec3::new(-2.0, -1.0, 1.0));
         assert_eq!(bounds.maximum, Vec3::new(4.0, 3.0, 7.0));
     }

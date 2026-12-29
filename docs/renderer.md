@@ -202,7 +202,8 @@ on world BSP geometry.
    it, so the scene mesh keeps its size. When the scene does grow,
    `Renderer::reload_geometry` first grows the existing buffers in place:
    they are allocated a quarter larger than needed, and only the new and
-   changed parts are written. It rebuilds the geometry whole when that is not
+   changed parts are written. Vertices that stay are updated in place, in
+   parallel, while the draw data is rebuilt beside them. It rebuilds the geometry whole when that is not
    possible, and keeps its textures, scene pipelines and layouts either way.
    A changed actor material binding rebuilds only the material bind groups,
    unless the scene has mirrors.
