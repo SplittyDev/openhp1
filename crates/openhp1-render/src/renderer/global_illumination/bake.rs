@@ -365,7 +365,7 @@ pub(super) fn ray_directions() -> [Vec3; RAYS] {
 
 /// The direction of a point of the octahedral map's unit square. Matches
 /// `octahedral` in `scene.wgsl`.
-fn octahedral_direction(point: Vec2) -> Vec3 {
+pub(in crate::renderer) fn octahedral_direction(point: Vec2) -> Vec3 {
     let point = point * 2.0 - 1.0;
     let mut direction = Vec3::new(point.x, point.y, 1.0 - point.x.abs() - point.y.abs());
     if direction.z < 0.0 {

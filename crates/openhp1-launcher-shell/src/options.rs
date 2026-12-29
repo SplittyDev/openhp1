@@ -438,6 +438,10 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.label("Godrays");
                     ui.checkbox(&mut settings.renderer.godrays, "");
                     ui.end_row();
+
+                    ui.label("Dust");
+                    ui.checkbox(&mut settings.renderer.dust, "");
+                    ui.end_row();
                 }
             }
         });

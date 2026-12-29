@@ -230,6 +230,9 @@ impl GraphicsSettings {
         renderer.godrays = config(console, &names.modern, "Godrays", "Godrays")
             .and_then(|value| parse_bool(&value))
             .unwrap_or(renderer.godrays);
+        renderer.dust = config(console, &names.modern, "Dust", "Dust")
+            .and_then(|value| parse_bool(&value))
+            .unwrap_or(renderer.dust);
         if let Some(override_settings) = renderer_override {
             renderer = override_settings;
         }
@@ -396,6 +399,7 @@ impl GraphicsSettings {
                 ),
                 ("WindowLight", self.renderer.window_light.to_string()),
                 ("Godrays", self.renderer.godrays.to_string()),
+                ("Dust", self.renderer.dust.to_string()),
             ],
         )?;
         console.remove_config_section(names.config, &names.legacy)

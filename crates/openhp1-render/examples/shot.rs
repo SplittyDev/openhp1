@@ -136,6 +136,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     settings.global_illumination = !a.iter().any(|v| v == "--nogi");
     settings.window_light = !a.iter().any(|v| v == "--nowindows");
     settings.godrays = !a.iter().any(|value| value == "--norays");
+    settings.dust = !a.iter().any(|value| value == "--nodust");
     settings.actor_shadows = !a.iter().any(|v| v == "--noshadows");
     if a.iter().any(|v| v == "--noao") {
         settings.ambient_occlusion = openhp1_render::AmbientOcclusion::Off;
@@ -184,6 +185,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         view_formats: &[],
     });
     let view = output.create_view(&Default::default());
+    // Lets things that move by themselves, such as dust, go on for a while.
+    if let Some(at) = a.iter().position(|v| v == "--after") {
+        renderer.advance_time(a[at + 1].parse()?);
+    }
     for _ in 0..3 {
         render_frame(
             &device,

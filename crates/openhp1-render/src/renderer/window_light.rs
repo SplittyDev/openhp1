@@ -11,12 +11,17 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3, Vec4};
-use openhp1_scene::{RenderScene, SurfaceMode, TextureImage, TransmissionMask, unreal_to_render};
+use openhp1_scene::{
+    RenderLight, RenderScene, SurfaceMode, TextureImage, TransmissionMask, unreal_to_render,
+};
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
-use super::global_illumination::{Tracer, WorldTriangles, to_linear, world_fingerprint};
+use super::global_illumination::{
+    Tracer, WorldTriangles, octahedral_direction, to_linear, world_fingerprint,
+};
 use super::modern::aperture_mask;
+use super::window_dust::static_lights;
 
 /// The most windows a level lights, limited by the cells' eight-bit entries.
 /// Matches the array in `windows.wgsl`.
@@ -39,6 +44,10 @@ const GLOW: f32 = 5.0;
 const MIN_CELL: f32 = 96.0;
 const MAX_CELLS: usize = 1 << 20;
 const WINDOWS_PER_CELL: usize = 4;
+/// Directions along each side of a lamp's map of how far its light gets, and
+/// the lamps in a row of such maps. Match `window_dust.wgsl`.
+const LAMP_TILE: usize = 16;
+const LAMP_TILES_ACROSS: usize = 64;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -142,6 +151,10 @@ struct Windows {
     origin: Vec3,
     cell: f32,
     size: [usize; 3],
+    /// The static lights by actor index, which also light the dust.
+    lamps: HashMap<usize, usize>,
+    /// How far each lamp's light gets, in rows of [`LAMP_TILES_ACROSS`] maps.
+    lamp_reach: Vec<f32>,
     /// Up to four windows per cell, counted from one.
     cells: Vec<[u8; WINDOWS_PER_CELL]>,
 }
@@ -197,6 +210,13 @@ impl Windows {
                     .map_or(RANGE, |hit| hit.distance + 1.0)
             })
             .collect::<Vec<_>>();
+        let lights = static_lights(scene);
+        let lamp_reach = lamp_reach(&tracer, &lights);
+        let lamps = lights
+            .iter()
+            .enumerate()
+            .map(|(tile, (_, light))| (light.actor_index, tile))
+            .collect();
         let mut cell = MIN_CELL;
         let size = loop {
             let size = ((maximum - minimum) / cell + 1.0).ceil().as_uvec3();
@@ -214,6 +234,8 @@ impl Windows {
             origin: minimum - 0.5 * cell,
             cell,
             size,
+            lamps,
+            lamp_reach,
             cells: Vec::new(),
         };
         result.cells = result.reached_cells();
@@ -351,6 +373,28 @@ impl Windows {
         }
         light
     }
+}
+
+/// Traces how far each light gets in every direction.
+fn lamp_reach(tracer: &Tracer, lights: &[([usize; 2], &RenderLight)]) -> Vec<f32> {
+    let width = LAMP_TILE * LAMP_TILES_ACROSS;
+    let rows = lights.len().div_ceil(LAMP_TILES_ACROSS).max(1);
+    (0..width * rows * LAMP_TILE)
+        .into_par_iter()
+        .map(|texel| {
+            let (x, y) = (texel % width, texel / width);
+            let tile = y / LAMP_TILE * LAMP_TILES_ACROSS + x / LAMP_TILE;
+            let Some((_, light)) = lights.get(tile) else {
+                return 0.0;
+            };
+            let point = Vec2::new((x % LAMP_TILE) as f32, (y % LAMP_TILE) as f32) + 0.5;
+            let direction = octahedral_direction(point / LAMP_TILE as f32);
+            let radius = light.world_radius.max(1.0);
+            tracer
+                .trace(unreal_to_render(light.location), direction, radius)
+                .map_or(radius, |hit| hit.distance)
+        })
+        .collect()
 }
 
 /// How much light is left `distance` from the glass. Matches `window_light.wgsl`.
@@ -662,6 +706,12 @@ pub(super) struct WindowLight {
     pub(super) picture_view: wgpu::TextureView,
     pub(super) depth_view: wgpu::TextureView,
     pub(super) sampler: wgpu::Sampler,
+    /// How far each lamp's light gets.
+    pub(super) lamp_view: wgpu::TextureView,
+    /// The windows for shaders that light the air, at the scene shader's
+    /// bindings.
+    pub(super) air_layout: wgpu::BindGroupLayout,
+    pub(super) air: wgpu::BindGroup,
 }
 
 impl WindowLight {
@@ -677,6 +727,7 @@ impl WindowLight {
         let mut cells = vec![[0; WINDOWS_PER_CELL]];
         let mut pictures = vec![0; mip_bytes()];
         let mut depths = vec![0.0; DEPTH_SIZE * DEPTH_SIZE];
+        let mut lamp_reach = vec![0.0; LAMP_TILE * LAMP_TILE * LAMP_TILES_ACROSS];
         if let Some(windows) = &windows {
             size = windows.size.map(|size| size as u32);
             gpu.origin = windows.origin.extend(windows.cell).to_array();
@@ -705,6 +756,7 @@ impl WindowLight {
             cells.clone_from(&windows.cells);
             pictures = windows.pictures.iter().flat_map(Picture::encoded).collect();
             depths.clone_from(&windows.depths);
+            lamp_reach.clone_from(&windows.lamp_reach);
         }
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("OpenHP1 windows"),
@@ -773,6 +825,16 @@ impl WindowLight {
             bytemuck::cast_slice(&depths),
         )
         .create_view(&array);
+        let lamp_width = LAMP_TILE * LAMP_TILES_ACROSS;
+        let lamp_view = texture(
+            "OpenHP1 lamp reach",
+            [lamp_width as u32, (lamp_reach.len() / lamp_width) as u32, 1],
+            1,
+            wgpu::TextureDimension::D2,
+            wgpu::TextureFormat::R32Float,
+            bytemuck::cast_slice(&lamp_reach),
+        )
+        .create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("OpenHP1 window picture sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -782,6 +844,33 @@ impl WindowLight {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let air_layout = air_layout(device);
+        let air = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("OpenHP1 windows in the air"),
+            layout: &air_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: wgpu::BindingResource::TextureView(&cell_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::TextureView(&picture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 19,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
         Self {
             windows,
             fingerprint: enabled.then(|| world_fingerprint(scene)),
@@ -790,6 +879,9 @@ impl WindowLight {
             picture_view,
             depth_view,
             sampler,
+            lamp_view,
+            air_layout,
+            air,
         }
     }
 
@@ -811,6 +903,16 @@ impl WindowLight {
         self.fingerprint.is_some()
     }
 
+    /// Whether the level has windows and they are on.
+    pub(super) fn shines(&self) -> bool {
+        self.windows.is_some()
+    }
+
+    /// The static light's tile of [`Self::lamp_view`].
+    pub(super) fn lamp_tile(&self, actor_index: usize) -> Option<usize> {
+        self.windows.as_ref()?.lamps.get(&actor_index).copied()
+    }
+
     /// Every window's beam, or none when off.
     pub(super) fn beams(&self) -> Vec<BeamBox> {
         self.windows.as_ref().map_or_else(Vec::new, Windows::beams)
@@ -828,9 +930,60 @@ impl WindowLight {
             size_of::<GpuWindows>()
                 + size_of_val(windows.cells.as_slice())
                 + size_of_val(windows.depths.as_slice())
+                + size_of_val(windows.lamp_reach.as_slice())
                 + windows.pictures.len() * mip_bytes()
         })
     }
+}
+
+fn air_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension,
+            multisampled: false,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("OpenHP1 windows in the air layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 15,
+                visibility,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            texture(
+                16,
+                wgpu::TextureSampleType::Uint,
+                wgpu::TextureViewDimension::D3,
+            ),
+            texture(
+                17,
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::D2Array,
+            ),
+            texture(
+                18,
+                wgpu::TextureSampleType::Float { filterable: false },
+                wgpu::TextureViewDimension::D2Array,
+            ),
+            wgpu::BindGroupLayoutEntry {
+                binding: 19,
+                visibility,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    })
 }
 
 /// The size of one encoded picture with all its levels.

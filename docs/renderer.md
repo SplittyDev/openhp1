@@ -717,6 +717,30 @@ window shafts of `VolumetricLighting` stay off.
 
 Actors and movers do not block beams, and mirrors do not show them.
 
+### Dust
+
+`Dust` is a Modern enhancement without original counterpart. Fine motes drift
+through the air of levels with windows. It needs `WindowLight`, but not
+`Godrays`.
+
+- **Motes.** The vertex shader computes 8,192 motes from their number and the
+  renderer's time, so nothing is simulated or stored. They fill a box of 900
+  units around the camera and wrap around its sides, but keep their place in the
+  world as the camera moves. They fade out before the sides and close to the
+  camera. A mote smaller than a pixel keeps a steady size and gets dimmer, which
+  avoids flicker.
+- **Windows.** A mote reads the same window pictures and traced distances as the
+  beams, so it takes the colour of the pane that lights it.
+- **Lamps.** Up to 32 lights within reach also light the motes, with their
+  current colour and brightness, mostly close to the light. `window_light.rs`
+  traces 256 directions around each static light once per level, which stops
+  lamps from lighting dust through walls. Moving lights have no such map.
+  `bSpecialLit` and dark lights are left out.
+- **Drawing.** Motes draw additively after the beams and before bloom, hidden by
+  the depth buffer. Unlit motes draw nothing.
+
+Actors and movers do not shade dust, and mirrors do not show it.
+
 ## Verified maps
 
 `Quid_RavenA.unr` was visually verified on macOS through eframe's Metal-backed

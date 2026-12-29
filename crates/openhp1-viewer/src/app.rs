@@ -407,6 +407,7 @@ impl ViewerApp {
                             );
                             ui.checkbox(&mut self.renderer_settings.window_light, "Window light");
                             ui.checkbox(&mut self.renderer_settings.godrays, "Godrays");
+                            ui.checkbox(&mut self.renderer_settings.dust, "Dust");
                             ui.checkbox(
                                 &mut self.renderer_settings.actor_pixel_lighting,
                                 "Actor pixel lighting",

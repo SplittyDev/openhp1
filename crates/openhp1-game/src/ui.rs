@@ -2374,6 +2374,20 @@ impl GameUi {
                     self.graphics.renderer.godrays = !self.graphics.renderer.godrays;
                     self.action = Some(Action::ApplyGraphics(self.graphics));
                 }
+                if option_checkbox(
+                    ui,
+                    scale,
+                    345.0,
+                    410.0,
+                    &self.textures.checkbox_off,
+                    &self.textures.checkbox_on,
+                    "Dust",
+                    LABEL,
+                    self.graphics.renderer.dust,
+                ) {
+                    self.graphics.renderer.dust = !self.graphics.renderer.dust;
+                    self.action = Some(Action::ApplyGraphics(self.graphics));
+                }
             }
         }
 

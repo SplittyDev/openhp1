@@ -24,6 +24,7 @@ mod pipeline;
 mod submission;
 mod target;
 mod window_beams;
+mod window_dust;
 mod window_light;
 
 use crate::camera::{reflected_view, warp_view};
@@ -46,6 +47,7 @@ use pipeline::{
 use submission::{SubmissionCommand, SubmissionGeometry, SubmissionPlan};
 use target::{DepthTarget, SampledTarget};
 use window_beams::WindowBeams;
+use window_dust::WindowDust;
 use window_light::WindowLight;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -307,6 +309,7 @@ pub struct Renderer {
     global_illumination: Option<GlobalIllumination>,
     window_light: Option<WindowLight>,
     window_beams: Option<WindowBeams>,
+    window_dust: Option<WindowDust>,
     sky_target: Option<SampledTarget>,
     bounds: SceneBounds,
     sky_zone: Option<openhp1_scene::SkyZone>,
@@ -1249,6 +1252,10 @@ impl Renderer {
             .as_ref()
             .filter(|_| settings.godrays)
             .and_then(|light| WindowBeams::new(device, viewport_size, &depth.view, light));
+        let window_dust = window_light
+            .as_ref()
+            .filter(|_| settings.dust)
+            .and_then(|light| WindowDust::new(device, &depth.view, light, scene));
         if let Some(modern) = modern.as_mut().filter(|_| window_beams.is_some()) {
             modern.set_window_shafts(scene, false);
         }
@@ -1317,6 +1324,7 @@ impl Renderer {
             global_illumination,
             window_light,
             window_beams,
+            window_dust,
             sky_target,
             bounds,
             sky_zone: scene.sky_zone,
@@ -1485,6 +1493,9 @@ impl Renderer {
         }
         if let Some(shadows) = &mut self.actor_shadows {
             shadows.update_scene(scene);
+        }
+        if let Some(dust) = &mut self.window_dust {
+            dust.update(scene);
         }
         self.lighting
             .as_mut()
@@ -1678,6 +1689,9 @@ impl Renderer {
             }
             if let Some(beams) = self.window_beams.as_mut() {
                 beams.resize(device, viewport_size, &self.depth.view);
+            }
+            if let Some(dust) = self.window_dust.as_mut() {
+                dust.resize(device, &self.depth.view);
             }
             if let Some(classic_display) = self.classic_display.as_mut() {
                 classic_display.resize(device, viewport_size);
@@ -2360,6 +2374,8 @@ impl Renderer {
                 display.contrast,
                 camera,
                 self.window_beams.as_ref(),
+                self.window_dust.as_ref(),
+                self.auto_uv / AUTO_UV_PER_SECOND,
             );
             draw_calls += self.flash.render(queue, encoder, target, flash);
         } else if let Some(classic_display) = &self.classic_display {
@@ -3141,6 +3157,7 @@ mod tests {
         for shader in [
             SCENE_SHADER,
             window_beams::SHADER,
+            window_dust::SHADER,
             include_str!("shaders/corona.wgsl"),
             include_str!("shaders/flash.wgsl"),
         ] {

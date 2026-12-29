@@ -97,53 +97,13 @@ impl WindowBeams {
                 texture_entry(2, unfiltered, wgpu::TextureViewDimension::D2),
             ],
         });
-        let window_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("OpenHP1 window beam source layout"),
-            entries: &[
-                uniform_entry(15, wgpu::ShaderStages::FRAGMENT),
-                texture_entry(
-                    17,
-                    wgpu::TextureSampleType::Float { filterable: true },
-                    wgpu::TextureViewDimension::D2Array,
-                ),
-                texture_entry(18, unfiltered, wgpu::TextureViewDimension::D2Array),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 19,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let windows = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("OpenHP1 window beam sources"),
-            layout: &window_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 15,
-                    resource: light.buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 17,
-                    resource: wgpu::BindingResource::TextureView(&light.picture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 18,
-                    resource: wgpu::BindingResource::TextureView(&light.depth_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 19,
-                    resource: wgpu::BindingResource::Sampler(&light.sampler),
-                },
-            ],
-        });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("OpenHP1 window beam shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("OpenHP1 window beam pipeline layout"),
-            bind_group_layouts: &[Some(&layout), None, Some(&window_layout)],
+            bind_group_layouts: &[Some(&layout), None, Some(&light.air_layout)],
             immediate_size: 0,
         });
         let pipeline = |label, vertex, fragment, buffers: &[_], cull_mode| {
@@ -220,7 +180,7 @@ impl WindowBeams {
             boxes,
             box_buffer,
             camera,
-            windows,
+            windows: light.air.clone(),
             layout,
             march,
             resolve,

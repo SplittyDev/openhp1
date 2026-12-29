@@ -245,6 +245,9 @@ pub struct RendererSettings {
     pub window_light: bool,
     /// Shows soft beams of window light in the air. Needs `window_light`.
     pub godrays: bool,
+    /// Lets dust drift through the light of windows and lamps. Needs
+    /// `window_light`.
+    pub dust: bool,
 }
 
 impl Default for RendererSettings {
@@ -263,6 +266,7 @@ impl Default for RendererSettings {
             global_illumination: true,
             window_light: true,
             godrays: true,
+            dust: true,
         }
     }
 }
@@ -319,6 +323,7 @@ mod tests {
         assert!(RendererSettings::default().global_illumination);
         assert!(RendererSettings::default().window_light);
         assert!(RendererSettings::default().godrays);
+        assert!(RendererSettings::default().dust);
         assert!(!RendererSettings::default().detail_textures);
         assert!(!RendererSettings::default().crt_effect);
         assert_eq!(
