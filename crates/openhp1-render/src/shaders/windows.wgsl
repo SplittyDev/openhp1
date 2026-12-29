@@ -47,6 +47,14 @@ var window_depths: texture_2d_array<f32>;
 @group(2) @binding(19)
 var window_sampler: sampler;
 
+// Keeps a sample of a window's picture at `level` inside the window. Pictures
+// repeat, so one across the edge would show glass from the opposite side.
+fn inside_window(window: Window, uv: vec2<f32>, level: f32) -> vec2<f32> {
+    let extent = window.bounds.zw - window.bounds.xy;
+    let margin = min(vec2(0.5 * exp2(ceil(level)) / WINDOW_PICTURE_SIZE), extent * 0.5);
+    return clamp(uv, window.bounds.xy + margin, window.bounds.zw - margin);
+}
+
 // How much of the window a point `depth` from it sees past the walls.
 fn window_visibility(window: Window, layer: i32, uv: vec2<f32>, edge: vec2<f32>, depth: f32) -> f32 {
     let extent = window.bounds.zw - window.bounds.xy;

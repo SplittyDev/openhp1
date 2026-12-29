@@ -33,7 +33,13 @@ fn window_light(input: VertexOutput) -> vec3<f32> {
         if world && abs(depth) < 1.5 && dot(normal, normalize(window.depth.xyz)) > 0.95 {
             if all(uv >= window.bounds.xy - scale) && all(uv <= window.bounds.zw + scale) {
                 let level = log2(max(pixel * max(scale.x, scale.y) * WINDOW_PICTURE_SIZE, 1.0));
-                let through = textureSampleLevel(window_pictures, window_sampler, uv, i32(window.color.w), level).a;
+                let through = textureSampleLevel(
+                    window_pictures,
+                    window_sampler,
+                    inside_window(window, uv, level),
+                    i32(window.color.w),
+                    level,
+                ).a;
                 light += window.color.rgb * through * WINDOW_GLOW;
             }
             continue;
@@ -69,7 +75,7 @@ fn window_picture(window: Window, uv: vec2<f32>, edge: vec2<f32>) -> vec3<f32> {
             total += weight * textureSampleLevel(
                 window_pictures,
                 window_sampler,
-                uv + vec2(f32(x), f32(y)) * edge * 0.5,
+                inside_window(window, uv + vec2(f32(x), f32(y)) * edge * 0.5, level),
                 i32(window.color.w),
                 level,
             ).rgb;

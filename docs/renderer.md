@@ -679,6 +679,12 @@ and cast their picture into the room. It is independent of
   backdrops, is a window. Pieces the BSP cut from one window are joined again
   where they continue the same texture. A scene without transmission masks has no
   window light, which leaves HP2 to its authored `LightRay` cards.
+- **Masks.** Only what a mask marks as glass glows. Every window texture of the
+  shipped HP1 levels has a mask in `window_masks/`; textures without glass have
+  an empty one. The brightness fallback for textures without a mask can take
+  sunlit stone for glass, which shows as a bright rectangle around the window.
+  Pictures repeat, so samples stay half a texel inside the window; otherwise
+  glass at one edge would show as a thin line at the opposite one.
 - **Colour.** The average of a window's light map sets its light, because the
   level designers lit each window with the colour it should shine in. Clear glass
   casts that colour. Painted glass casts its paint's colours in white light.
