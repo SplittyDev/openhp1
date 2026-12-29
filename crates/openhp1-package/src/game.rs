@@ -14,6 +14,7 @@ pub struct GameProfile {
     windows_install_dirs: &'static [&'static [&'static str]],
     windows_registry_keys: &'static [&'static str],
     disc: Option<GameDiscFiles>,
+    saves_on_level_entry: bool,
 }
 
 /// What a game's disc holds outside its installer cabinet.
@@ -33,6 +34,7 @@ impl GameProfile {
         windows_install_dirs: &[&["EA Games", "Harry Potter TM"]],
         windows_registry_keys: &[],
         disc: None,
+        saves_on_level_entry: true,
     };
 
     /// Harry Potter and the Chamber of Secrets. Its conventional install
@@ -51,11 +53,20 @@ impl GameProfile {
         disc: Some(GameDiscFiles {
             system_files: &["hgame.u"],
         }),
+        saves_on_level_entry: false,
     };
 
     /// Product name, used for the settings folder, INI file, and sections.
     pub fn name(self) -> &'static str {
         self.name
+    }
+
+    /// Whether every level the player travels to is saved to the active slot.
+    /// HP1's console calls `SaveSelectedSlot` on a new level's first tick. HP2's
+    /// `SaveSelectedSlot` is empty: its scripts save only at save points, at
+    /// `SmartStart`s that set `bDoLevelSave`, and in cutscenes.
+    pub fn saves_on_level_entry(self) -> bool {
+        self.saves_on_level_entry
     }
 
     /// Environment variable that overrides the settings folder.
@@ -177,6 +188,12 @@ impl GameSettings {
 #[cfg(test)]
 mod tests {
     use super::{GameProfile, GameSettings};
+
+    #[test]
+    fn only_hp1_saves_on_level_entry() {
+        assert!(GameProfile::HP1.saves_on_level_entry());
+        assert!(!GameProfile::HP2.saves_on_level_entry());
+    }
 
     #[test]
     fn hp1_names_are_unchanged() {

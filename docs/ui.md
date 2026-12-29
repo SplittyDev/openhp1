@@ -61,7 +61,9 @@ advancing. `HPConsole.ChangeLevel` marks the destination as newly loaded, and
 its first destination tick saves the selected slot before play continues.
 OpenHP1 performs that same entry save after a new game and each authored level
 travel, so quitting during the opening lesson resumes at the entered level
-rather than replaying the storybook.
+rather than replaying the storybook. This entry save is HP1's alone
+(`GameProfile::saves_on_level_entry`); see
+[`hp2-compatibility.md`](hp2-compatibility.md) for HP2.
 
 The shipped `FEOptionsPage` exposes resolution, colour depth, texture detail,
 object detail, and brightness directly. OpenHP1 replaces that Video block with

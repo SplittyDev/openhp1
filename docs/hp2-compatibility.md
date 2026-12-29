@@ -442,6 +442,14 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
     starts the game with `--save-slot <n>` and `--new-game 0` or `--save 0`.
     `--save-slot` makes `Saves/Slot<n>` the run's save folder, so the
     script's `SaveGame 0` and `LoadGame 0` use `Saves/Slot<n>/save0.usa`.
+    Entering a level does not save by itself: only save points, arrival at a
+    `SmartStart` with `bDoLevelSave`, and a cutscene's `SaveGame` do. The shell
+    once applied HP1's entry save here too, so the end credits overwrote the
+    slot. That save cannot be left: `Credits.unr` runs
+    `FEBook.RunTheCredits`, which sets `bInEndGame`, and then Escape and
+    `CloseBook` only switch between the credits and the in-game page. The flag
+    lives in the console, so it survives travel and ends with the session. As
+    in retail, quitting is the only way out, and the last real save loads.
     The folder also holds a `<map>_pa.cache` file for each map the player has
     left; see "Persistent actors" in [`runtime.md`](runtime.md).
     The retail `Save0.bmp` thumbnail and the `Save%i%i.usa` files that

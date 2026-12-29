@@ -309,6 +309,7 @@ impl ApplicationHandler for GameApp {
                         Ok(mut replacement) => {
                             replacement.last_save_slot = save_slot;
                             if let Some(slot) = save_slot
+                                && settings.profile().saves_on_level_entry()
                                 && let Err(error) = replacement.save_game(slot)
                             {
                                 error!(
