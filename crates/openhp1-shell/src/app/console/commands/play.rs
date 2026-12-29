@@ -35,11 +35,9 @@ fn execute(graphics: &mut Graphics, arguments: &str) -> Result<String> {
     let (view, actions) = graphics.runtime.player_view(location, rotation)?;
     graphics.apply_actions(actions);
     graphics.view_actor = view.actor;
-    graphics.camera = camera_from_player_view(
-        view,
-        PhysicalSize::new(graphics.config.width, graphics.config.height),
-        graphics.camera.far,
-    );
+    let config = &graphics.drawing.wait().config;
+    let window_size = PhysicalSize::new(config.width, config.height);
+    graphics.camera = camera_from_player_view(view, window_size, graphics.camera.far);
     if graphics.scene.update_sprite_billboards(
         Vec3::from_array(view.location),
         Rotator {

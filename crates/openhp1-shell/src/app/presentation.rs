@@ -258,7 +258,7 @@ pub(super) fn fit(source: [u32; 2], surface: [u32; 2]) -> Destination {
     }
 }
 
-fn valid_size(size: [u32; 2]) -> [u32; 2] {
+pub(super) fn valid_size(size: [u32; 2]) -> [u32; 2] {
     [size[0].max(1), size[1].max(1)]
 }
 

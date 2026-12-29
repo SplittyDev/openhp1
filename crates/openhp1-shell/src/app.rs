@@ -25,7 +25,6 @@ use openhp1_scene::{
     unreal_to_render,
 };
 use tracing::error;
-use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize, Size},
@@ -38,9 +37,10 @@ use winit::{
 use self::{
     audio_device::{AudioDevice, audio_settings},
     console::DeveloperConsole,
+    drawing::{Drawing, Painter},
     graphics_settings::window_size,
     key_axes::{BoundInput, KeyAxes, KeyButtons},
-    presentation::Presentation,
+    presentation::{Presentation, valid_size},
 };
 pub use self::{
     gameplay_settings::GameplaySettings,
@@ -54,6 +54,7 @@ use crate::{
 mod audio_device;
 mod canvas;
 mod console;
+mod drawing;
 mod gameplay_settings;
 mod graphics_settings;
 mod input_key;
@@ -108,8 +109,11 @@ impl GameApp {
     }
 }
 
-fn next_redraw_deadline(frame_started: Instant, now: Instant) -> Instant {
-    (frame_started + FRAME_INTERVAL).max(now)
+/// When the frame after the one meant to start at `deadline` starts. Counting
+/// from the deadline instead of the actual start keeps the timer's late
+/// wake-ups from adding up to a lower frame rate.
+fn next_redraw_deadline(deadline: Instant, now: Instant) -> Instant {
+    (deadline + FRAME_INTERVAL).max(now)
 }
 
 fn input_should_be_captured(game_ui_open: bool, console_open: bool) -> bool {
@@ -217,7 +221,8 @@ impl ApplicationHandler for GameApp {
             self.next_redraw = None;
             match graphics.render() {
                 RenderOutcome::Continue => {
-                    let deadline = next_redraw_deadline(graphics.last_frame, Instant::now());
+                    let deadline = next_redraw_deadline(graphics.frame_deadline, Instant::now());
+                    graphics.frame_deadline = deadline;
                     self.next_redraw = Some(deadline);
                     event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
                     self.graphics = Some(graphics);
@@ -682,12 +687,8 @@ fn is_console_toggle_key(physical: PhysicalKey, logical: &Key) -> bool {
 
 struct Graphics {
     window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
     device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: SurfaceConfiguration,
-    presentation: Presentation,
-    renderer: Renderer,
+    drawing: Drawing,
     camera: Camera,
     scene: LoadedScene,
     runtime: ScriptRuntime,
@@ -697,12 +698,18 @@ struct Graphics {
     player: usize,
     input: InputState,
     last_frame: Instant,
+    /// When this frame was meant to start.
+    frame_deadline: Instant,
     last_error: Option<String>,
     deferred_calls: usize,
     view_actor: usize,
     render_stats: RenderStats,
     frame_time_ms: f32,
     vertices_dirty: bool,
+    /// Game time the renderer's animations have yet to follow.
+    undrawn_seconds: f32,
+    /// Scene textures to upload before the next frame.
+    changed_textures: Vec<usize>,
     overlay_visible: bool,
     debug_console: DeveloperConsole,
     game_ui: Box<dyn DynFrontend>,
@@ -710,7 +717,6 @@ struct Graphics {
     pending_level_travel: Option<String>,
     fly_camera_active: bool,
     egui: egui_winit::State,
-    egui_renderer: egui_wgpu::Renderer,
     screenshot_dir: PathBuf,
     save_dir: PathBuf,
     last_save_slot: Option<u32>,
@@ -1127,12 +1133,19 @@ impl Graphics {
         )?;
         let mut graphics = Self {
             window,
-            surface,
+            drawing: Drawing::new(Painter {
+                device: device.clone(),
+                queue,
+                surface,
+                config,
+                hidden: false,
+                presentation,
+                renderer,
+                egui_renderer,
+                stats: RenderStats::default(),
+                error: None,
+            }),
             device,
-            queue,
-            config,
-            presentation,
-            renderer,
             camera,
             scene,
             runtime,
@@ -1142,12 +1155,15 @@ impl Graphics {
             player,
             input: InputState::default(),
             last_frame: Instant::now(),
+            frame_deadline: Instant::now(),
             last_error,
             deferred_calls,
             view_actor: player_view.actor,
             render_stats: RenderStats::default(),
             frame_time_ms: 0.0,
             vertices_dirty: false,
+            undrawn_seconds: 0.0,
+            changed_textures: Vec::new(),
             overlay_visible: false,
             debug_console: DeveloperConsole::new(),
             game_ui,
@@ -1155,7 +1171,6 @@ impl Graphics {
             pending_level_travel: None,
             fly_camera_active: false,
             egui,
-            egui_renderer,
             screenshot_dir,
             save_dir,
             last_save_slot: None,
@@ -1177,9 +1192,10 @@ impl Graphics {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        self.config.width = size.width;
-        self.config.height = size.height;
-        self.surface.configure(&self.device, &self.config);
+        let painter = self.drawing.wait();
+        painter.config.width = size.width;
+        painter.config.height = size.height;
+        painter.surface.configure(&painter.device, &painter.config);
     }
 
     fn mouse_button(&mut self, button: MouseButton, state: ElementState) {
@@ -1337,7 +1353,7 @@ impl Graphics {
                 &mut self.camera,
                 &self.input,
                 delta_time,
-                (self.renderer.bounds().radius() * 0.35).max(200.0),
+                (self.drawing.wait().renderer.bounds().radius() * 0.35).max(200.0),
             );
             let _ = self.input.player_input(delta_time);
             PlayerInput::default()
@@ -1368,7 +1384,7 @@ impl Graphics {
                 self,
                 ticks,
                 |app| {
-                    app.renderer.advance_time(delta_time);
+                    app.undrawn_seconds += delta_time;
                     app.update_animations(delta_time);
                     app.update_runtime(delta_time, input);
                     input = repeated_player_input(input);
@@ -1482,9 +1498,19 @@ impl Graphics {
             }
         }
         let (eye, rotation) = self.light_view;
-        let drawn =
-            self.renderer
-                .drawn_actors(&self.scene.render, &self.camera, self.presentation.size());
+        let painter = self.drawing.wait();
+        self.render_stats = painter.stats;
+        if let Some(error) = painter.error.take() {
+            self.last_error = Some(error);
+        }
+        painter
+            .renderer
+            .advance_time(std::mem::take(&mut self.undrawn_seconds));
+        let drawn = painter.renderer.drawn_actors(
+            &self.scene.render,
+            &self.camera,
+            painter.presentation.size(),
+        );
         match self
             .scene
             .light_actors(eye, rotation, real_delta_time, drawn.as_deref())
@@ -1495,6 +1521,7 @@ impl Graphics {
                 self.last_error = Some(format!("actor lighting failed: {error:#}"));
             }
         }
+        self.upload_textures();
         if self.vertices_dirty {
             self.update_vertices();
         }
@@ -1503,36 +1530,27 @@ impl Graphics {
             outcome => return outcome,
         }
 
-        let frame = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(frame) => frame,
-            CurrentSurfaceTexture::Suboptimal(frame) => {
-                self.surface.configure(&self.device, &self.config);
-                frame
-            }
-            CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
-                self.submit_pending_writes();
+        // A window known to be hidden is asked for here, so that nothing is
+        // drawn until it shows again. Otherwise the drawing thread asks, as
+        // the answer may take until the display is done with an older frame.
+        let painter = self.drawing.wait();
+        let mut frame = None;
+        if painter.hidden {
+            frame = painter.next_frame();
+            if painter.hidden {
+                painter.submit_pending_writes();
                 return RenderOutcome::Continue;
             }
-            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
-                self.submit_pending_writes();
-                return RenderOutcome::Continue;
-            }
-            CurrentSurfaceTexture::Validation => {
-                self.last_error = Some("wgpu rejected the game surface".to_owned());
-                self.submit_pending_writes();
-                return RenderOutcome::Continue;
-            }
-        };
-        let view = frame.texture.create_view(&Default::default());
+        }
+
         let egui_context = self.egui.egui_ctx().clone();
         let mut egui_input = self.egui.take_egui_input(&self.window);
-        self.presentation.transform_input(
+        painter.presentation.transform_input(
             &mut egui_input,
-            [self.config.width, self.config.height],
+            [painter.config.width, painter.config.height],
             self.window.scale_factor() as f32,
         );
-        let render_size = self.presentation.size();
+        let render_size = painter.presentation.size();
         let canvas_size = self.graphics_settings.hud_scale.canvas_size(render_size);
         let canvas = if self.game_ui.draws_script_canvas() {
             let [width, height] = canvas_size;
@@ -1550,12 +1568,14 @@ impl Graphics {
             CanvasFrame::default()
         };
         let canvas_layers = self.canvas.layers(&canvas.actors);
-        self.renderer
+        let painter = self.drawing.wait();
+        painter
+            .renderer
             .prepare_overlay_layers(&self.device, render_size, canvas_layers.len());
         let layer_textures = self.canvas.layer_textures(
-            &mut self.egui_renderer,
+            &mut painter.egui_renderer,
             &self.device,
-            &self.renderer,
+            &painter.renderer,
             canvas_layers.len(),
         );
         let painted_layers = canvas_layers
@@ -1588,139 +1608,157 @@ impl Graphics {
             egui_cursor_icon(platform_output.cursor_icon, self.input.captured);
         self.egui
             .handle_platform_output(&self.window, platform_output);
-        for (id, deltas) in &egui_output.textures_delta.set {
-            for delta in deltas {
-                self.egui_renderer
-                    .update_texture(&self.device, &self.queue, *id, delta);
+        let paint_jobs = egui_context.tessellate(egui_output.shapes, egui_output.pixels_per_point);
+        let textures_delta = egui_output.textures_delta;
+        for draw in canvas_layers.iter().flat_map(|layer| &layer.draws) {
+            if let Err(error) = self.scene.light_canvas_actor(draw.actor) {
+                self.last_error = Some(format!("canvas actor lighting failed: {error:#}"));
             }
         }
-        let paint_jobs = egui_context.tessellate(egui_output.shapes, egui_output.pixels_per_point);
-        let render_size = self.presentation.size();
+        let overlay_actors = canvas_layers
+            .iter()
+            .map(|layer| {
+                layer
+                    .draws
+                    .iter()
+                    .filter_map(|draw| {
+                        let (vertices, positions) =
+                            self.scene.actor_render_positions(draw.actor)?;
+                        let colors = self.scene.actor_render_colors(vertices.clone())?;
+                        Some(openhp1_render::OverlayActor {
+                            actor_index: draw.actor,
+                            vertices,
+                            positions: positions.to_vec(),
+                            colors: colors.to_vec(),
+                            clear_z: draw.clear_z,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let render_size = self.drawing.wait().presentation.size();
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: render_size,
             pixels_per_point: egui_output.pixels_per_point,
         };
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("OpenHP1 game frame"),
-            });
-        self.render_stats = self.renderer.render(
-            &self.queue,
-            &mut encoder,
-            self.presentation.view(),
-            &self.camera,
-            self.scene.actors.get(self.player).map_or_else(
-                || render_to_unreal(self.camera.position),
-                |actor| actor.location,
-            ),
-            render_size,
-            self.display_settings,
-            if self.view_is_empty && !self.fly_camera_active {
-                [0.0; 4]
-            } else {
-                self.graphics_settings.visible_flash(self.screen_flash)
-            },
+        let camera = self.camera.clone();
+        let listener = self.scene.actors.get(self.player).map_or_else(
+            || render_to_unreal(self.camera.position),
+            |actor| actor.location,
         );
-        if !canvas_layers.is_empty() {
-            for draw in canvas_layers.iter().flat_map(|layer| &layer.draws) {
-                if let Err(error) = self.scene.light_canvas_actor(draw.actor) {
-                    self.last_error = Some(format!("canvas actor lighting failed: {error:#}"));
-                }
-            }
-            let overlay_actors = canvas_layers
-                .iter()
-                .map(|layer| {
-                    layer
-                        .draws
-                        .iter()
-                        .filter_map(|draw| {
-                            let (vertices, positions) =
-                                self.scene.actor_render_positions(draw.actor)?;
-                            let colors = self.scene.actor_render_colors(vertices.clone())?;
-                            Some(openhp1_render::OverlayActor {
-                                actor_index: draw.actor,
-                                vertices,
-                                positions: positions.to_vec(),
-                                colors: colors.to_vec(),
-                                clear_z: draw.clear_z,
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>();
-            self.render_stats.draw_calls += self.renderer.render_overlays(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                render_size,
-                &overlay_actors,
-            );
-        }
-        let screenshots = match prepare_screenshots(
-            &self.device,
-            &mut encoder,
-            self.presentation.texture(),
-            self.config.format,
-            render_size[0],
-            render_size[1],
-            &self.screenshot_dir,
-            std::mem::take(&mut self.pending_screenshots),
-        ) {
-            Ok(screenshots) => screenshots,
-            Err(error) => {
-                self.last_error = Some(format!("could not capture screenshot: {error}"));
-                Vec::new()
-            }
+        let display_settings = self.display_settings;
+        let flash = if self.view_is_empty && !self.fly_camera_active {
+            [0.0; 4]
+        } else {
+            self.graphics_settings.visible_flash(self.screen_flash)
         };
-        let mut commands = self.egui_renderer.update_buffers(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &paint_jobs,
-            &screen,
-        );
-        {
-            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("OpenHP1 diagnostics overlay"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: self.presentation.view(),
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            self.egui_renderer
-                .render(&mut pass.forget_lifetime(), &paint_jobs, &screen);
-        }
-        self.presentation.draw(
-            &mut encoder,
-            &view,
-            [self.config.width, self.config.height],
+        let color_depth =
             if self.graphics_settings.renderer.mode == openhp1_render::RendererMode::Classic {
                 self.graphics_settings.color_depth
             } else {
                 ColorDepth::TrueColor
-            },
-        );
-        commands.push(encoder.finish());
-        self.queue.submit(commands);
-        for id in &egui_output.textures_delta.free {
-            self.egui_renderer.free_texture(id);
-        }
-        self.queue.present(frame);
-        for screenshot in screenshots {
-            if let Err(error) = write_screenshot(&self.device, screenshot) {
-                self.last_error = Some(format!("could not save screenshot: {error}"));
+            };
+        let pending_screenshots = std::mem::take(&mut self.pending_screenshots);
+        let screenshot_dir = self.screenshot_dir.clone();
+        self.drawing.start(move |painter| {
+            let frame = frame.or_else(|| painter.next_frame());
+            let Painter {
+                device,
+                queue,
+                config,
+                presentation,
+                renderer,
+                egui_renderer,
+                stats,
+                error: last_error,
+                ..
+            } = painter;
+            for (id, deltas) in &textures_delta.set {
+                for delta in deltas {
+                    egui_renderer.update_texture(device, queue, *id, delta);
+                }
             }
-        }
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("OpenHP1 game frame"),
+            });
+            *stats = renderer.render(
+                queue,
+                &mut encoder,
+                presentation.view(),
+                &camera,
+                listener,
+                render_size,
+                display_settings,
+                flash,
+            );
+            if !overlay_actors.is_empty() {
+                stats.draw_calls += renderer.render_overlays(
+                    device,
+                    queue,
+                    &mut encoder,
+                    render_size,
+                    &overlay_actors,
+                );
+            }
+            let screenshots = match prepare_screenshots(
+                device,
+                &mut encoder,
+                presentation.texture(),
+                config.format,
+                render_size[0],
+                render_size[1],
+                &screenshot_dir,
+                pending_screenshots,
+            ) {
+                Ok(screenshots) => screenshots,
+                Err(error) => {
+                    *last_error = Some(format!("could not capture screenshot: {error}"));
+                    Vec::new()
+                }
+            };
+            let mut commands =
+                egui_renderer.update_buffers(device, queue, &mut encoder, &paint_jobs, &screen);
+            {
+                let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("OpenHP1 diagnostics overlay"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: presentation.view(),
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                egui_renderer.render(&mut pass.forget_lifetime(), &paint_jobs, &screen);
+            }
+            if let Some(frame) = &frame {
+                presentation.draw(
+                    &mut encoder,
+                    &frame.texture.create_view(&Default::default()),
+                    [config.width, config.height],
+                    color_depth,
+                );
+            }
+            commands.push(encoder.finish());
+            queue.submit(commands);
+            for id in &textures_delta.free {
+                egui_renderer.free_texture(id);
+            }
+            if let Some(frame) = frame {
+                queue.present(frame);
+            }
+            for screenshot in screenshots {
+                if let Err(error) = write_screenshot(device, screenshot) {
+                    *last_error = Some(format!("could not save screenshot: {error}"));
+                }
+            }
+        });
         match self.game_ui.take_action() {
             Some(FrontendAction::Exit) => RenderOutcome::Exit,
             Some(FrontendAction::LoadSave(slot)) => match self.open_save(slot) {
@@ -1841,20 +1879,24 @@ impl Graphics {
     fn apply_graphics_settings(&mut self, settings: GraphicsSettings) {
         let resolution_changed = self.graphics_settings.resolution != settings.resolution;
         let renderer_changed = self.graphics_settings.renderer != settings.renderer;
+        let painter = self.drawing.wait();
         if resolution_changed {
-            self.presentation
-                .resize(&self.device, self.config.format, settings.resolution);
+            painter
+                .presentation
+                .resize(&self.device, painter.config.format, settings.resolution);
         }
         if renderer_changed {
-            self.renderer.change_settings(
+            painter.renderer.change_settings(
                 &self.device,
-                &self.queue,
+                &painter.queue,
                 &self.scene.render,
-                self.presentation.size(),
+                painter.presentation.size(),
                 settings.renderer,
             );
         } else if resolution_changed {
-            self.renderer.resize(&self.device, self.presentation.size());
+            painter
+                .renderer
+                .resize(&self.device, painter.presentation.size());
         }
         self.graphics_settings = settings;
         self.display_settings = settings.display();
@@ -1895,8 +1937,10 @@ impl Graphics {
                     if let Some(brightness) = classic_brightness {
                         self.graphics_settings.classic_display.brightness = brightness;
                     }
-                    self.renderer
-                        .reload_scene(&self.device, &self.queue, &self.scene.render);
+                    let painter = self.drawing.wait();
+                    painter
+                        .renderer
+                        .reload_scene(&self.device, &painter.queue, &self.scene.render);
                     self.display_settings = self.graphics_settings.display();
                     self.game_ui.set_graphics_settings(self.graphics_settings);
                 }
@@ -1947,14 +1991,6 @@ impl Graphics {
         } else {
             RenderOutcome::Continue
         }
-    }
-
-    /// Submits the buffer and texture writes queued this frame when no frame
-    /// is drawn. wgpu holds queued writes until the next submit, so a hidden
-    /// or occluded window would otherwise accumulate every frame's vertex
-    /// upload in memory.
-    fn submit_pending_writes(&self) {
-        self.queue.submit(std::iter::empty());
     }
 
     fn save_game(&mut self, slot: u32) -> Result<()> {
@@ -2104,18 +2140,16 @@ impl Graphics {
             self.last_error = Some(format!("animation pose sync failed: {error:#}"));
         }
         match self.scene.tick_textures(delta_time) {
-            Ok((mut changed, materials_changed)) => {
-                changed.extend(self.tick_scripted_textures());
+            Ok((changed, materials_changed)) => {
+                self.changed_textures.extend(changed);
+                let scripted = self.tick_scripted_textures();
+                self.changed_textures.extend(scripted);
                 if materials_changed {
-                    self.renderer
-                        .reload_scene(&self.device, &self.queue, &self.scene.render);
-                } else if !self.renderer.update_textures(
-                    &self.device,
-                    &self.queue,
-                    &self.scene.render.textures,
-                    &changed,
-                ) {
-                    self.last_error = Some("animation changed the scene textures".to_owned());
+                    self.changed_textures.clear();
+                    let painter = self.drawing.wait();
+                    painter
+                        .renderer
+                        .reload_scene(&self.device, &painter.queue, &self.scene.render);
                 }
             }
             Err(error) => self.last_error = Some(format!("texture animation failed: {error:#}")),
@@ -2264,7 +2298,7 @@ impl Graphics {
                 if !self.fly_camera_active {
                     self.camera = camera_from_player_view(
                         view,
-                        PhysicalSize::new(self.presentation.size()[0], self.presentation.size()[1]),
+                        PhysicalSize::from(valid_size(self.graphics_settings.resolution)),
                         self.camera.far,
                     );
                     if self.scene.update_sprite_billboards(
@@ -2376,25 +2410,34 @@ impl Graphics {
         }
     }
 
+    /// Uploads the textures this frame's ticks changed.
+    fn upload_textures(&mut self) {
+        self.changed_textures.sort_unstable();
+        self.changed_textures.dedup();
+        let painter = self.drawing.wait();
+        if !painter.renderer.update_textures(
+            &self.device,
+            &painter.queue,
+            &self.scene.render.textures,
+            &self.changed_textures,
+        ) {
+            self.last_error = Some("animation changed the scene textures".to_owned());
+        }
+        self.changed_textures.clear();
+    }
+
     fn update_vertices(&mut self) {
         self.vertices_dirty = false;
+        let Painter {
+            renderer, queue, ..
+        } = self.drawing.wait();
         let changed_lightmaps = self.scene.take_changed_lightmaps();
         let scene_updated =
-            self.renderer
-                .update_scene_with_device(&self.device, &self.queue, &self.scene.render);
+            renderer.update_scene_with_device(&self.device, queue, &self.scene.render);
         let lightmaps_updated = scene_updated
-            && self.renderer.update_lightmaps(
-                &self.queue,
-                &self.scene.render.lightmaps,
-                &changed_lightmaps,
-            );
+            && renderer.update_lightmaps(queue, &self.scene.render.lightmaps, &changed_lightmaps);
         if !scene_updated || !lightmaps_updated {
-            self.renderer.reload_geometry(
-                &self.device,
-                &self.queue,
-                &self.scene.render,
-                &changed_lightmaps,
-            );
+            renderer.reload_geometry(&self.device, queue, &self.scene.render, &changed_lightmaps);
         }
     }
 }
@@ -2880,15 +2923,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn redraw_deadline_caps_frames_at_sixty_hertz_without_sleeping_after_overruns() {
-        let started = Instant::now();
+    fn redraw_deadlines_keep_sixty_hertz_and_never_sleep_after_overruns() {
+        let deadline = Instant::now();
+        // A late wake-up does not move the next frame.
         assert_eq!(
-            next_redraw_deadline(started, started + Duration::from_millis(1)),
-            started + FRAME_INTERVAL
+            next_redraw_deadline(deadline, deadline + Duration::from_millis(1)),
+            deadline + FRAME_INTERVAL
         );
         assert_eq!(
-            next_redraw_deadline(started, started + Duration::from_millis(20)),
-            started + Duration::from_millis(20)
+            next_redraw_deadline(deadline, deadline + Duration::from_millis(20)),
+            deadline + Duration::from_millis(20)
         );
     }
 

@@ -152,7 +152,7 @@ fn report_text(graphics: &Graphics, issue: &str, captured: Duration) -> String {
     )
     .unwrap();
 
-    let settings = graphics.renderer.settings();
+    let settings = graphics.graphics_settings.renderer;
     writeln!(report, "\n## Renderer\n").unwrap();
     writeln!(report, "- Mode: `{:?}`", settings.mode).unwrap();
     writeln!(report, "- Tone mapper: `{:?}`", settings.tone_mapper).unwrap();

@@ -92,6 +92,11 @@ committed copies.
   event loop, presentation, input, runtime and audio wiring, saves, settings,
   and the developer console. Do not make eframe own the game loop, raw input,
   cursor grabbing, fullscreen behavior, or frame scheduling.
+- The shell draws and presents each frame on its own thread while the next game
+  tick runs. The renderer, queue, surface, and egui renderer live in
+  `app/drawing.rs`'s `Painter` and are reachable only through `Drawing::wait`.
+  Keep waits out of the tick, and hand a frame owned data rather than
+  references into the scene.
 - Each game executable, `openhp1-game` and `openhp2-game`, is a thin binary
   that supplies its menus and HUD as an `openhp1_shell::Frontend` and calls
   `openhp1_shell::run` with its `GameProfile`. Put game-specific UI, script
