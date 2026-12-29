@@ -1058,7 +1058,7 @@ line misses.
 
 Runtime-spawned actors use the same class-default mesh, material, lighting, and
 animation assembly as actors serialized in the map. Adding their geometry may
-grow the scene topology, so render consumers reload their GPU scene resources
+grow the scene topology, so render consumers call `Renderer::reload_geometry`
 when an in-place vertex update no longer fits.
 Local player setup lazily spawns the concrete class in `PlayerPawn.HUDType` and
 stores it in `myHUD`; authored HUD types may be `HPHud` subclasses such as

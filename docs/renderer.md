@@ -165,8 +165,9 @@ on world BSP geometry.
    flicker entry and the line-check stagger. "Drawn" means inside the main
    or sky-zone frustum; the original also requires `SetupDynamics`'s
    distance and owner tests and `OccludeBsp`'s span test, so OpenHP1 still
-   gathers for some actors the original would not draw. With a mirror or
-   warp portal in the map, every actor is lit. `GCache` can evict an unused
+   gathers for some actors the original would not draw. An actor inside a
+   visible mirror's reflected frustum also counts as drawn. With a warp
+   portal in the map, every actor is lit. `GCache` can evict an unused
    cache under memory pressure, which is not modelled. Some single-actor
    updates also relight an actor that is not drawn. A gather repeated in the
    same frame does not fade further.
@@ -198,10 +199,16 @@ on world BSP geometry.
    order, so results match a sequential pass.
    Destroyed or rebuilt runtime actors and particle systems return their
    scene block to a free list, and a later block of the same shape reuses
-   it, so the scene mesh keeps its size. When the scene does grow, the
-   renderer rebuilds its geometry but keeps its textures, scene pipelines
-   and layouts. A changed actor material binding rebuilds only the
-   material bind groups, unless the scene has mirrors.
+   it, so the scene mesh keeps its size. When the scene does grow,
+   `Renderer::reload_geometry` first grows the existing buffers in place:
+   they are allocated a quarter larger than needed, and only the new and
+   changed parts are written. It rebuilds the geometry whole when that is not
+   possible, and keeps its textures, scene pipelines and layouts either way.
+   A changed actor material binding rebuilds only the material bind groups,
+   unless the scene has mirrors.
+   `update_scene` only records which vertices and shadow casters changed;
+   `render` uploads them. A caller that updates must therefore render before
+   it expects the GPU to hold the change.
 11. `openhp1-viewer` presents an offscreen `Rgba8Unorm` target inside egui and
     exposes searchable actor state and diagnostics.
 12. `openhp1-shell` renders the scene and its UI into the selected internal
@@ -835,6 +842,9 @@ renderer modes. The reflected pass clips world and actor fragments to the
 viewer's side of the authored plane, matching the half-space retained by UE1's
 mirror-portal BSP traversal. Geometry physically behind a mirror therefore
 cannot cover or leak into its reflection.
+Only the main pass shows a mirror's or warp portal's image, so an image whose
+surface lies outside the view frustum is not drawn, and a mirror's own image
+submits only the actors inside its reflected frustum.
 
 `PF_Portal` (`0x04000000`) surfaces whose BSP zone is owned by a
 `WarpZoneInfo` use that actor's serialized `WarpCoords` and live

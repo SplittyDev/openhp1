@@ -146,6 +146,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Starts without gathered lights and rebuilds, as a spawn does mid-game.
     let reload = a.iter().any(|v| v == "--reload");
     let gathered = reload.then(|| std::mem::take(&mut scene.render.actor_lighting));
+    // Starts without the last actors and textures and adds them after some
+    // frames, as spawns do. `--warm` draws the same frames of the whole scene.
+    let grow = a.iter().any(|v| v == "--grow");
+    let warm = grow || a.iter().any(|v| v == "--warm");
+    let whole = grow.then(|| {
+        let whole = scene.render.clone();
+        truncate(&mut scene.render);
+        whole
+    });
     let start = std::time::Instant::now();
     let mut renderer = Renderer::new_with_settings(
         &device,
@@ -169,7 +178,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         if !renderer.update_scene(&queue, &scene.render) {
             eprintln!("update_scene asked for a rebuild");
         }
-        renderer.reload_geometry(&device, &queue, &scene.render);
+        renderer.reload_geometry(&device, &queue, &scene.render, &[]);
     }
     let camera = Camera::looking_at(unreal_to_render(eye), unreal_to_render(target), 30000.0);
     let output = device.create_texture(&wgpu::TextureDescriptor {
@@ -187,6 +196,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         view_formats: &[],
     });
     let view = output.create_view(&Default::default());
+    if warm {
+        for _ in 0..3 {
+            render_frame(
+                &device,
+                &queue,
+                &mut renderer,
+                &view,
+                &camera,
+                SIZE,
+                mode,
+                None,
+            );
+        }
+    }
+    if let Some(whole) = whole {
+        scene.render = whole;
+        if !renderer.update_scene_with_device(&device, &queue, &scene.render) {
+            eprintln!("update_scene asked for a rebuild");
+        }
+        let start = std::time::Instant::now();
+        renderer.reload_geometry(&device, &queue, &scene.render, &[]);
+        eprintln!("grown in {:.1?}", start.elapsed());
+    }
     // Lets things that move by themselves, such as dust, go on for a while.
     if let Some(at) = a.iter().position(|v| v == "--after") {
         renderer.advance_time(a[at + 1].parse()?);
@@ -258,6 +290,42 @@ fn main() -> Result<(), Box<dyn Error>> {
         f.write_all(&px[..3])?;
     }
     Ok(())
+}
+
+/// Drops the second half of the actors' triangles, the vertices only they
+/// use, and two textures.
+fn truncate(scene: &mut openhp1_render::RenderScene) {
+    let mesh = &mut scene.mesh;
+    let world = mesh.triangle_nodes.len();
+    let middle = world + (mesh.triangle_surfaces.len() - world) / 2;
+    scene
+        .actor_submissions
+        .retain(|actor| actor.indices.end <= middle * 3);
+    let triangles = scene
+        .actor_submissions
+        .iter()
+        .map(|actor| actor.indices.end / 3)
+        .max()
+        .unwrap_or(world);
+    let before = mesh.positions.len();
+    mesh.indices.truncate(triangles * 3);
+    mesh.triangle_surfaces.truncate(triangles);
+    let vertices = mesh
+        .indices
+        .iter()
+        .max()
+        .map_or(0, |&last| last as usize + 1);
+    mesh.positions.truncate(vertices);
+    mesh.normals.truncate(vertices);
+    mesh.node_plane_normals.truncate(vertices);
+    mesh.texture_coordinates.truncate(vertices);
+    mesh.lightmap_coordinates.truncate(vertices);
+    mesh.vertex_lightmaps.truncate(vertices);
+    mesh.vertex_colors.truncate(vertices);
+    mesh.vertex_surfaces.truncate(vertices);
+    mesh.texture_pan_speeds.truncate(vertices);
+    scene.textures.truncate(scene.textures.len() - 2);
+    eprintln!("{vertices} of {before} vertices kept");
 }
 
 #[allow(clippy::too_many_arguments)]

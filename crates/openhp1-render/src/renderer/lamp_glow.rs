@@ -207,6 +207,23 @@ impl LampGlow {
     }
 
     /// Follows lamps that are lit, put out or flicker.
+    /// Finds each light's corona again after coronas were added or removed.
+    pub(super) fn relink_coronas(&mut self, scene: &RenderScene) {
+        for source in &mut self.sources {
+            let [lightmap, slot] = source.place;
+            let light = scene
+                .realtime_lightmaps
+                .get(lightmap)
+                .and_then(|lights| lights.lights.get(slot));
+            source.corona = light.and_then(|light| {
+                scene
+                    .coronas
+                    .iter()
+                    .position(|corona| corona.actor_index == light.actor_index)
+            });
+        }
+    }
+
     pub(super) fn update(&mut self, scene: &RenderScene) {
         let mut flames = Vec::new();
         for source in &self.sources {

@@ -62,16 +62,21 @@ impl WindowShadows {
         scene: &RenderScene,
         light: &WindowLight,
     ) -> Self {
-        if scene.mesh.indices.len() > self.index_capacity {
-            self.index_capacity = scene.mesh.indices.len();
-            self.indices = index_buffer(device, self.index_capacity);
-        }
         self.layers = (0..light.shadow_texture.depth_or_array_layers())
             .map(|layer| face(device, &self.layout, &light.shadow_texture, layer))
             .collect();
         self.boxes = light.beams();
-        self.update_scene(scene);
+        self.grow(device, scene);
         self
+    }
+
+    /// Follows a scene with more triangles.
+    pub(super) fn grow(&mut self, device: &wgpu::Device, scene: &RenderScene) {
+        if scene.mesh.indices.len() > self.index_capacity {
+            self.index_capacity = scene.mesh.indices.len();
+            self.indices = index_buffer(device, self.index_capacity);
+        }
+        self.update_scene(scene);
     }
 
     pub(super) fn update_scene(&mut self, scene: &RenderScene) {

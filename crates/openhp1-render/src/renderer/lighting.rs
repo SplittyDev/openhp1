@@ -412,25 +412,31 @@ impl ModernLighting {
         self.memory_bytes
     }
 
-    pub(super) fn update(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
-        if scene.dynamic_lights.len() > self.dynamic_light_slots
-            || scene.actor_lighting.len() > self.actors.len()
-            || scene.realtime_lightmaps.len() != self.lightmaps.len()
-            || scene
+    /// Whether every surface still has the lights and visibility masks it was
+    /// built with.
+    pub(super) fn lights_same_surfaces(&self, scene: &RenderScene) -> bool {
+        scene.realtime_lightmaps.len() == self.lightmaps.len()
+            && scene
                 .realtime_lightmaps
                 .iter()
                 .map(|lightmap| lightmap.lights.len())
                 .sum::<usize>()
-                != self.lights.len()
-            || scene
+                == self.lights.len()
+            && scene
                 .realtime_lightmaps
                 .iter()
                 .flat_map(|lightmap| &lightmap.lights)
                 .zip(&self.visibility_rectangles)
-                .any(|(light, rectangle)| {
-                    light.visibility.width != rectangle.width
-                        || light.visibility.height != rectangle.height
+                .all(|(light, rectangle)| {
+                    light.visibility.width == rectangle.width
+                        && light.visibility.height == rectangle.height
                 })
+    }
+
+    pub(super) fn update(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
+        if scene.dynamic_lights.len() > self.dynamic_light_slots
+            || scene.actor_lighting.len() > self.actors.len()
+            || !self.lights_same_surfaces(scene)
         {
             return false;
         }

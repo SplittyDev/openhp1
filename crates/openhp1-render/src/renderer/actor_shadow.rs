@@ -176,12 +176,17 @@ impl ActorShadows {
     /// Follows a geometry rebuild, keeping the lights that cast shadows so
     /// that a spawned actor does not restart their fades.
     pub(super) fn rebuilt(mut self, device: &wgpu::Device, scene: &RenderScene) -> Self {
+        self.grow(device, scene);
+        self
+    }
+
+    /// Follows a scene with more triangles.
+    pub(super) fn grow(&mut self, device: &wgpu::Device, scene: &RenderScene) {
         if self.enabled && scene.mesh.indices.len() > self.index_capacity {
             self.index_capacity = scene.mesh.indices.len();
             self.indices = index_buffer(device, self.index_capacity);
         }
         self.update_scene(scene);
-        self
     }
 
     /// Collects the lights that reach each actor.

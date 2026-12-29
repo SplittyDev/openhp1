@@ -1,9 +1,8 @@
 use std::mem::size_of;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec3, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use rayon::prelude::*;
-use wgpu::util::DeviceExt;
 
 use crate::{
     Camera, DisplaySettings, RenderScene, RendererMode, RendererSettings, SceneBounds,
@@ -36,7 +35,7 @@ use atlas::{AtlasRectangle, build_lightmap_atlas, lightmap_patch};
 use batch::{MaterialBinding, attachment_enabled, material_bindings, mirror_geometries};
 use classic::ClassicDisplay;
 use corona::CoronaRenderer;
-use global_illumination::GlobalIllumination;
+use global_illumination::{GlobalIllumination, world_fingerprint};
 use lamp_glow::LampGlow;
 use lamp_reach::LampReach;
 use lighting::ModernLighting;
@@ -300,12 +299,16 @@ pub struct Renderer {
     vertex_buffer: wgpu::Buffer,
     dynamic_vertex_buffer: wgpu::Buffer,
     dynamic_upload: Vec<DynamicVertex>,
+    /// Vertices to upload before the next frame is drawn.
+    pending_vertices: DirtyVertexSpans,
     mirrors: Vec<Mirror>,
     warp_portals: Vec<WarpPortal>,
     nested_warp_targets: Vec<SampledTarget>,
     blended_index_buffer: wgpu::Buffer,
     sky_blended_index_buffer: Option<wgpu::Buffer>,
     submission: SubmissionGeometry,
+    /// The static world the light maps, probes and windows belong to.
+    world: u64,
     depth: DepthTarget,
     classic_display: Option<ClassicDisplay>,
     coronas: Option<CoronaRenderer>,
@@ -333,6 +336,7 @@ pub struct Renderer {
     lightmap_texture: wgpu::Texture,
     lightmap_view: wgpu::TextureView,
     lightmap_rectangles: Vec<AtlasRectangle>,
+    neutral_lightmap: [f32; 2],
     lightmap_sampler: wgpu::Sampler,
     auto_uv: f32,
     stats: RenderStats,
@@ -446,11 +450,35 @@ impl FlashPass {
     }
 }
 
+/// The reflected camera a mirror's image is drawn with.
+struct MirrorView {
+    position: Vec3,
+    world_to_view: Mat4,
+    view_projection: Mat4,
+}
+
+impl Mirror {
+    fn view(&self, camera: &Camera, aspect: f32) -> MirrorView {
+        let (position, world_to_view) = camera.reflected_view(self.plane.0, self.plane.1);
+        let projection = glam::camera::rh::proj::directx::perspective(
+            camera.vertical_fov,
+            aspect,
+            camera.near,
+            camera.far,
+        );
+        MirrorView {
+            position,
+            world_to_view,
+            view_projection: projection * world_to_view,
+        }
+    }
+}
+
 impl PortalView {
     fn new(
         device: &wgpu::Device,
         camera_layout: &wgpu::BindGroupLayout,
-        blended_index_count: usize,
+        index_capacity: usize,
     ) -> Self {
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("OpenHP1 warp-portal camera"),
@@ -466,12 +494,7 @@ impl PortalView {
                 resource: camera_buffer.as_entire_binding(),
             }],
         });
-        let blended_index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("OpenHP1 warp-portal blended indices"),
-            size: (blended_index_count * size_of::<u32>()).max(size_of::<u32>()) as u64,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let blended_index_buffer = index_buffer(device, PORTAL_INDEX_LABEL, index_capacity);
         Self {
             camera_buffer,
             camera_bind_group,
@@ -596,218 +619,28 @@ impl Renderer {
             device.limits().max_texture_dimension_2d,
         );
         let fallback_texture = scene.textures.len();
-        let mut vertices: Vec<_> = scene
-            .mesh
-            .positions
-            .par_iter()
-            .copied()
-            .enumerate()
-            .map(|(vertex_index, position)| {
-                let position = unreal_to_render(position);
-                let surface = scene.mesh.vertex_surfaces[vertex_index];
-                let material = scene
-                    .surface_materials
-                    .get(surface)
-                    .copied()
-                    .unwrap_or_default();
-                let texture = material.texture.and_then(|index| scene.textures.get(index));
-                let dimensions = texture_coordinate_dimensions(texture);
-                let coordinates = scene.mesh.texture_coordinates[vertex_index];
-                let attachment_draw_scale = |draw_scale: f32| {
-                    if draw_scale.is_finite() && draw_scale != 0.0 {
-                        draw_scale
-                    } else {
-                        1.0
-                    }
-                };
-                let attachment_pixel_scale = |texture: Option<usize>| {
-                    texture.and_then(|index| scene.textures.get(index)).map_or(
-                        [1.0; 2],
-                        |texture| {
-                            [
-                                texture.width as f32 / texture.logical_width.max(1) as f32,
-                                texture.height as f32 / texture.logical_height.max(1) as f32,
-                            ]
-                        },
-                    )
-                };
-                let lightmap_index = scene
-                    .surface_materials
-                    .get(surface)
-                    .filter(|material| !material.unlit)
-                    .and_then(|_| {
-                        scene
-                            .mesh
-                            .vertex_lightmaps
-                            .get(vertex_index)
-                            .copied()
-                            .flatten()
-                    });
-                let lightmap_rectangle = lightmap_index
-                    .and_then(|lightmap| lightmap_atlas.rectangles.get(lightmap))
-                    .copied();
-                let lightmap_coordinates =
-                    lightmap_rectangle.map_or(lightmap_atlas.neutral_coordinates(), |rectangle| {
-                        let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
-                        [
-                            (rectangle.x as f32 + coordinates.x)
-                                / lightmap_atlas.image.width as f32,
-                            (rectangle.y as f32 + coordinates.y)
-                                / lightmap_atlas.image.height as f32,
-                        ]
-                    });
-                let lighting_coordinates = lightmap_index
-                    .and_then(|index| scene.lightmaps.get(index))
-                    .map_or([0.0; 2], |lightmap| {
-                        let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
-                        [
-                            coordinates.x / lightmap.width as f32,
-                            coordinates.y / lightmap.height as f32,
-                        ]
-                    });
-                let macro_coordinates = macro_attachment_coordinates(
-                    coordinates.to_array(),
-                    material.bsp_texture_pan,
-                    attachment_draw_scale(material.macro_draw_scale),
-                );
-                let macro_scale = attachment_pixel_scale(material.macro_texture);
-                let detail_coordinates = detail_attachment_coordinates(
-                    coordinates.to_array(),
-                    material.bsp_texture_pan,
-                    attachment_draw_scale(material.detail_draw_scale),
-                );
-                let detail_scale = attachment_pixel_scale(material.detail_texture);
-                Vertex {
-                    position: position.to_array(),
-                    texture_coordinates: [
-                        coordinates.x / dimensions[0],
-                        coordinates.y / dimensions[1],
-                    ],
-                    texture_pan_speeds: scene.mesh.texture_pan_speeds.get(vertex_index).map_or(
-                        [0.0; 4],
-                        |speeds| {
-                            [
-                                speeds[0] / dimensions[0],
-                                speeds[1] / dimensions[1],
-                                speeds[2] / dimensions[0],
-                                speeds[3] / dimensions[1],
-                            ]
-                        },
-                    ),
-                    lightmap_coordinates,
-                    has_lightmap: f32::from(lightmap_rectangle.is_some()),
-                    vertex_color: pack_vertex_color(
-                        scene
-                            .mesh
-                            .vertex_colors
-                            .get(vertex_index)
-                            .copied()
-                            .unwrap_or(Vec3::ONE),
-                        material.opacity,
-                    ),
-                    normal: unreal_to_render(
-                        scene
-                            .mesh
-                            .normals
-                            .get(vertex_index)
-                            .copied()
-                            .unwrap_or(Vec3::ZERO),
-                    )
-                    .normalize_or_zero()
-                    .to_array(),
-                    flags: vertex_flags(material),
-                    actor_lighting: u32::MAX,
-                    lighting_coordinates,
-                    lighting_index: lightmap_index
-                        .filter(|&index| index < scene.realtime_lightmaps.len())
-                        .and_then(|index| u32::try_from(index).ok())
-                        .unwrap_or(u32::MAX),
-                    uv_effect_scale: if material.environment_map {
-                        [material.texture_draw_scale, 0.0]
-                    } else {
-                        normalized_small_wavy_scale(material.small_wavy, dimensions)
-                    },
-                    node_plane_normal: unreal_to_render(
-                        scene
-                            .mesh
-                            .node_plane_normals
-                            .get(vertex_index)
-                            .copied()
-                            .unwrap_or(Vec3::ZERO),
-                    )
-                    .to_array(),
-                    macro_texture_coordinates: [
-                        macro_coordinates[0] * macro_scale[0],
-                        macro_coordinates[1] * macro_scale[1],
-                    ],
-                    detail_texture_coordinates: [
-                        detail_coordinates[0] * detail_scale[0],
-                        detail_coordinates[1] * detail_scale[1],
-                    ],
-                    attachment_flags: attachment_enabled(material, settings.detail_textures)
-                        .map(u32::from),
-                }
-            })
-            .collect();
-        if modern_enabled {
-            refresh_scene_vertices(&mut vertices, scene, true, settings.actor_pixel_lighting);
-        }
-        apply_vertex_opacities(&mut vertices, scene, &mut DirtyVertexSpans::default());
+        let atlas_size = [lightmap_atlas.image.width, lightmap_atlas.image.height];
+        let neutral_lightmap = lightmap_atlas.neutral_coordinates();
+        let vertices = scene_vertices(
+            scene,
+            &lightmap_atlas.rectangles,
+            atlas_size,
+            neutral_lightmap,
+            settings,
+        );
         let bounds = scene_bounds(&vertices);
         let (material_bindings, surface_bindings) =
             material_bindings(scene, fallback_texture, settings.detail_textures);
         let mirror_geometries = mirror_geometries(scene, &surface_bindings);
-        let warp_portal_geometries = scene
-            .warp_portals
-            .iter()
-            .filter_map(|portal| {
-                let indices = scene
-                    .mesh
-                    .indices
-                    .chunks_exact(3)
-                    .zip(&scene.mesh.triangle_surfaces)
-                    .filter(|(_, surface)| **surface == portal.surface)
-                    .flat_map(|(triangle, _)| triangle.iter().copied())
-                    .collect::<Vec<_>>();
-                (!indices.is_empty()).then_some((*portal, indices))
-            })
-            .collect::<Vec<_>>();
         let submission_index_count = scene.mesh.indices.len();
         let submission = SubmissionGeometry::new(scene, surface_bindings.clone());
-        let static_vertices = vertices
-            .par_iter()
-            .map(Vertex::static_part)
-            .collect::<Vec<_>>();
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("OpenHP1 static scene vertices"),
-            contents: bytemuck::cast_slice(&static_vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        drop(static_vertices);
-        let dynamic_vertices = vertices
-            .par_iter()
-            .map(Vertex::dynamic_part)
-            .collect::<Vec<_>>();
-        let dynamic_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("OpenHP1 dynamic scene vertices"),
-            contents: bytemuck::cast_slice(&dynamic_vertices),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
-        drop(dynamic_vertices);
-        let blended_index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("OpenHP1 blended BSP indices"),
-            size: (submission_index_count * size_of::<u32>()).max(size_of::<u32>()) as u64,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let sky_blended_index_buffer = scene.sky_zone.map(|_| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("OpenHP1 sky blended BSP indices"),
-                size: (submission_index_count * size_of::<u32>()).max(size_of::<u32>()) as u64,
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        });
+        let vertex_buffer = static_vertex_buffer(device, &vertices);
+        let dynamic_vertex_buffer = dynamic_vertex_buffer(device, &vertices);
+        let index_capacity = with_headroom(submission_index_count);
+        let blended_index_buffer = index_buffer(device, INDEX_LABEL, index_capacity);
+        let sky_blended_index_buffer = scene
+            .sky_zone
+            .map(|_| index_buffer(device, SKY_INDEX_LABEL, index_capacity));
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("OpenHP1 camera"),
             size: size_of::<CameraUniform>() as u64,
@@ -1163,13 +996,7 @@ impl Renderer {
                         resource: camera_buffer.as_entire_binding(),
                     }],
                 });
-                let blended_index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("OpenHP1 mirror blended indices"),
-                    size: (scene.mesh.indices.len() * size_of::<u32>()).max(size_of::<u32>())
-                        as u64,
-                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
+                let blended_index_buffer = index_buffer(device, MIRROR_INDEX_LABEL, index_capacity);
                 Some(Mirror {
                     surface: geometry.surface,
                     binding: geometry.binding,
@@ -1192,9 +1019,8 @@ impl Renderer {
                 })
             })
             .collect();
-        let warp_portals = warp_portal_geometries
-            .into_iter()
-            .filter_map(|(portal, _)| {
+        let warp_portals = visible_warp_portals(scene)
+            .filter_map(|portal| {
                 let plane = mirror_plane(scene, &vertices, portal.surface)?;
                 Some(WarpPortal {
                     surface: portal.surface,
@@ -1204,9 +1030,9 @@ impl Renderer {
                     destination: portal.destination,
                     plane,
                     bounds: surface_bounds(scene, &vertices, portal.surface)?,
-                    view: PortalView::new(device, &camera_layout, submission_index_count),
+                    view: PortalView::new(device, &camera_layout, index_capacity),
                     nested_views: (1..MAX_WARP_PORTAL_DEPTH)
-                        .map(|_| PortalView::new(device, &camera_layout, submission_index_count))
+                        .map(|_| PortalView::new(device, &camera_layout, index_capacity))
                         .collect(),
                     pipeline: usize::from(scene.surface_materials[portal.surface].two_sided),
                     no_smooth: scene.surface_materials[portal.surface].no_smooth,
@@ -1338,12 +1164,14 @@ impl Renderer {
             vertex_buffer,
             dynamic_vertex_buffer,
             dynamic_upload: Vec::new(),
+            pending_vertices: DirtyVertexSpans::default(),
             mirrors,
             warp_portals,
             nested_warp_targets,
             blended_index_buffer,
             sky_blended_index_buffer,
             submission,
+            world: world_fingerprint(scene),
             depth,
             classic_display,
             coronas,
@@ -1370,6 +1198,7 @@ impl Renderer {
             lightmap_texture,
             lightmap_view,
             lightmap_rectangles: lightmap_atlas.rectangles,
+            neutral_lightmap,
             lightmap_sampler,
             auto_uv: 0.0,
             stats,
@@ -1383,7 +1212,7 @@ impl Renderer {
         self.bounds
     }
 
-    pub fn update_vertices(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
+    fn update_vertices(&mut self, scene: &RenderScene) -> bool {
         let mesh = &scene.mesh;
         if mesh.positions.len() != self.vertices.len() {
             return false;
@@ -1391,7 +1220,7 @@ impl Renderer {
         let mut dirty = refresh_scene_vertices(
             &mut self.vertices,
             scene,
-            self.lighting.is_some(),
+            self.settings.mode == RendererMode::Modern,
             self.settings.actor_pixel_lighting,
         );
         apply_vertex_opacities(&mut self.vertices, scene, &mut dirty);
@@ -1415,21 +1244,10 @@ impl Renderer {
             };
             portal.bounds = bounds;
         }
-        // Only animated or recolored vertices change between frames; upload
-        // just those spans instead of the whole scene buffer.
-        // Only the per-frame fields can change here, so only the dynamic
-        // buffer is written.
-        for span in dirty.finish() {
-            let offset = (span.start * size_of::<DynamicVertex>()) as wgpu::BufferAddress;
-            self.dynamic_upload.clear();
-            self.dynamic_upload
-                .extend(self.vertices[span].iter().map(Vertex::dynamic_part));
-            queue.write_buffer(
-                &self.dynamic_vertex_buffer,
-                offset,
-                bytemuck::cast_slice(&self.dynamic_upload),
-            );
-        }
+        self.pending_vertices.spans.extend(dirty.spans);
+        self.pending_vertices = DirtyVertexSpans {
+            spans: std::mem::take(&mut self.pending_vertices).finish(),
+        };
         true
     }
 
@@ -1457,8 +1275,39 @@ impl Renderer {
     ) -> bool {
         if scene.textures.len() + 1 != self.textures.len()
             || self.coronas.is_some() != !scene.coronas.is_empty()
-            || !self.update_vertices(queue, scene)
         {
+            return false;
+        }
+        // The light tables and shadow casters only read the scene, so they
+        // are refreshed alongside the geometry.
+        let mut lighting = self.lighting.take();
+        let mut modern = self.modern.take();
+        let (geometry, effects) = rayon::join(
+            || self.update_geometry(device, scene),
+            || {
+                rayon::join(
+                    || {
+                        lighting
+                            .as_mut()
+                            .is_none_or(|lighting| lighting.update(queue, scene))
+                    },
+                    || {
+                        modern
+                            .as_mut()
+                            .is_none_or(|modern| modern.update_scene(device, queue, scene))
+                    },
+                )
+            },
+        );
+        self.lighting = lighting;
+        self.modern = modern;
+        geometry && effects == (true, true)
+    }
+
+    /// Follows the scene's vertices, materials and draw order, and what
+    /// depends on them.
+    fn update_geometry(&mut self, device: Option<&wgpu::Device>, scene: &RenderScene) -> bool {
+        if !self.update_vertices(scene) {
             return false;
         }
         // Material bindings depend only on parts of the surface materials and
@@ -1479,17 +1328,8 @@ impl Renderer {
             let Some(device) = device.filter(|_| self.mirrors.is_empty()) else {
                 return false;
             };
-            self.material_bind_groups = build_material_bind_groups(
-                device,
-                &self.texture_layout,
-                &self.texture_samplers,
-                &self.textures,
-                self.textures.len() - 1,
-                &self.lightmap_view,
-                &self.lightmap_sampler,
-                &bindings,
-            );
             self.material_bindings = bindings;
+            self.material_bind_groups = self.build_material_bind_groups(device);
         }
         if !self.submission.refresh(scene, surface_bindings) {
             return false;
@@ -1523,13 +1363,7 @@ impl Renderer {
         if let Some(glow) = &mut self.lamp_glow {
             glow.update(scene);
         }
-        self.lighting
-            .as_mut()
-            .is_none_or(|lighting| lighting.update(queue, scene))
-            && self
-                .modern
-                .as_mut()
-                .is_none_or(|modern| modern.update_scene(queue, scene))
+        true
     }
 
     pub fn reload_scene(
@@ -1541,15 +1375,23 @@ impl Renderer {
         self.rebuild(device, queue, scene, None);
     }
 
-    /// Rebuilds after the scene's geometry grew, such as a spawned actor or a
-    /// particle system needing more slots. Textures are kept current by
-    /// `update_textures`, so they are reused instead of re-uploaded.
+    /// Follows a scene that `update_scene` could not, such as after a spawned
+    /// actor or a particle system needing more slots. Grown geometry and added
+    /// textures are followed in place; anything else rebuilds the renderer.
+    /// `changed_lightmaps` are those changed since the last update.
     pub fn reload_geometry(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &RenderScene,
+        changed_lightmaps: &[usize],
     ) {
+        if self.grow(device, queue, scene)
+            && self.update_scene_inner(Some(device), queue, scene)
+            && self.update_lightmaps(queue, &scene.lightmaps, changed_lightmaps)
+        {
+            return;
+        }
         let reuse = ReusedGpu {
             textures: self.textures.clone(),
             camera_layout: self.camera_layout.clone(),
@@ -1563,6 +1405,183 @@ impl Renderer {
             window_shadows: self.window_shadows.take(),
         };
         self.rebuild(device, queue, scene, Some(reuse));
+    }
+
+    /// Resizes what depends on the number of vertices, triangles, surfaces and
+    /// textures. Returns `false` if something else changed, which only a
+    /// rebuild follows.
+    fn grow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
+        if self.sky_zone != scene.sky_zone
+            || self.coronas.is_some() == scene.coronas.is_empty()
+            || scene.textures.len() + 1 < self.textures.len()
+            || self.world != world_fingerprint(scene)
+            || self
+                .lighting
+                .as_ref()
+                .is_some_and(|lighting| !lighting.lights_same_surfaces(scene))
+            || (self.lighting.is_none()
+                && (scene.lightmaps.len() != self.lightmap_rectangles.len()
+                    || scene.lightmaps.iter().zip(&self.lightmap_rectangles).any(
+                        |(image, rectangle)| {
+                            [image.width, image.height] != [rectangle.width, rectangle.height]
+                        },
+                    )))
+        {
+            return false;
+        }
+        let fallback_texture = scene.textures.len();
+        let (bindings, surface_bindings) =
+            material_bindings(scene, fallback_texture, self.settings.detail_textures);
+        // Which surfaces reflect or lead elsewhere is settled at construction.
+        let mirrors = mirror_geometries(scene, &surface_bindings);
+        if !mirrors
+            .iter()
+            .map(|mirror| (mirror.surface, mirror.pipeline, mirror.no_smooth))
+            .eq(self
+                .mirrors
+                .iter()
+                .map(|mirror| (mirror.surface, mirror.pipeline, mirror.no_smooth)))
+            || !visible_warp_portals(scene)
+                .map(|portal| portal.surface)
+                .eq(self.warp_portals.iter().map(|portal| portal.surface))
+        {
+            return false;
+        }
+        for (mirror, geometry) in self.mirrors.iter_mut().zip(mirrors) {
+            mirror.binding = geometry.binding;
+        }
+        self.add_textures(device, queue, &scene.textures);
+
+        let vertices = scene_vertices(
+            scene,
+            &self.lightmap_rectangles,
+            [
+                self.lightmap_texture.width(),
+                self.lightmap_texture.height(),
+            ],
+            self.neutral_lightmap,
+            self.settings,
+        );
+        update_vertex_part(
+            device,
+            queue,
+            &mut self.vertex_buffer,
+            &self.vertices,
+            &vertices,
+            Vertex::static_part,
+            static_vertex_buffer,
+        );
+        update_vertex_part(
+            device,
+            queue,
+            &mut self.dynamic_vertex_buffer,
+            &self.vertices,
+            &vertices,
+            Vertex::dynamic_part,
+            dynamic_vertex_buffer,
+        );
+        self.vertices = vertices;
+        self.bounds = scene_bounds(&self.vertices);
+
+        let indices = scene.mesh.indices.len();
+        let buffers = std::iter::once((&mut self.blended_index_buffer, INDEX_LABEL))
+            .chain(
+                self.sky_blended_index_buffer
+                    .as_mut()
+                    .map(|buffer| (buffer, SKY_INDEX_LABEL)),
+            )
+            .chain(
+                self.mirrors
+                    .iter_mut()
+                    .map(|mirror| (&mut mirror.blended_index_buffer, MIRROR_INDEX_LABEL)),
+            )
+            .chain(self.warp_portals.iter_mut().flat_map(|portal| {
+                std::iter::once(&mut portal.view)
+                    .chain(&mut portal.nested_views)
+                    .map(|view| (&mut view.blended_index_buffer, PORTAL_INDEX_LABEL))
+            }));
+        for (buffer, label) in buffers {
+            if (indices * size_of::<u32>()) as u64 > buffer.size() {
+                *buffer = index_buffer(device, label, with_headroom(indices));
+            }
+        }
+
+        self.submission = SubmissionGeometry::new(scene, surface_bindings);
+        self.actor_bounds_current = false;
+        if bindings != self.material_bindings {
+            self.material_bindings = bindings;
+            self.material_bind_groups = self.build_material_bind_groups(device);
+        }
+        self.material_binding_inputs = Some((fallback_texture, self.settings.detail_textures));
+
+        if let Some(shadows) = &mut self.actor_shadows {
+            shadows.grow(device, scene);
+        }
+        if let Some(shadows) = &mut self.window_shadows {
+            shadows.grow(device, scene);
+        }
+        if let Some(glow) = &mut self.lamp_glow {
+            glow.relink_coronas(scene);
+        }
+        if let Some(lighting) = &mut self.lighting
+            && !lighting.update(queue, scene)
+        {
+            let (Some(layout), Some(shadows), Some(indirect), Some(windows)) = (
+                &self.lighting_layout,
+                &self.actor_shadows,
+                &self.global_illumination,
+                &self.window_light,
+            ) else {
+                return false;
+            };
+            *lighting =
+                ModernLighting::new(device, queue, layout, scene, shadows, indirect, windows);
+        }
+        true
+    }
+
+    /// Uploads the scene textures the renderer does not have yet. Known ones
+    /// are kept current by `update_textures`.
+    fn add_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        images: &[TextureImage],
+    ) {
+        // The fallback stays last.
+        let known = self.textures.len() - 1;
+        for (index, image) in images.iter().enumerate().skip(known) {
+            let texture = texture(device, queue, "OpenHP1 texture", image);
+            let view = texture.create_view(&Default::default());
+            for (filter, groups) in self.texture_bind_groups.iter_mut().enumerate() {
+                groups.insert(
+                    index,
+                    texture_bind_group(
+                        device,
+                        &self.texture_layout,
+                        &self.texture_samplers[filter],
+                        &view,
+                        &self.lightmap_view,
+                        &self.lightmap_sampler,
+                    ),
+                );
+            }
+            self.textures.insert(index, texture);
+            self.stats.texture_memory_bytes += image.byte_len();
+        }
+    }
+
+    fn build_material_bind_groups(&self, device: &wgpu::Device) -> Vec<wgpu::BindGroup> {
+        build_material_bind_groups(
+            device,
+            &self.texture_layout,
+            &self.texture_samplers,
+            &self.textures,
+            self.textures.len() - 1,
+            &self.lightmap_view,
+            &self.lightmap_sampler,
+            &self.material_bindings,
+        )
     }
 
     fn rebuild(
@@ -1604,11 +1623,13 @@ impl Renderer {
         images: &[TextureImage],
         changed: &[usize],
     ) -> bool {
-        if images.len() + 1 != self.textures.len() {
+        // Added textures wait for `reload_geometry`.
+        let known = self.textures.len() - 1;
+        if images.len() < known {
             return false;
         }
         let mut recreated = false;
-        for &index in changed {
+        for &index in changed.iter().filter(|&&index| index < known) {
             let Some(image) = images.get(index) else {
                 return false;
             };
@@ -1640,16 +1661,7 @@ impl Renderer {
             }
         }
         if recreated {
-            self.material_bind_groups = build_material_bind_groups(
-                device,
-                &self.texture_layout,
-                &self.texture_samplers,
-                &self.textures,
-                self.textures.len() - 1,
-                &self.lightmap_view,
-                &self.lightmap_sampler,
-                &self.material_bindings,
-            );
+            self.material_bind_groups = self.build_material_bind_groups(device);
         }
         self.stats.texture_memory_bytes =
             images.iter().map(TextureImage::byte_len).sum::<usize>() + CHECKERBOARD_MEMORY_BYTES;
@@ -1799,17 +1811,14 @@ impl Renderer {
     /// Actor lighting uses it to light only drawn actors, as `Render.dll`
     /// gathers an actor's lights only in its draw functions. The main and
     /// sky passes then cull with these same bounds. `None` means any actor
-    /// may be drawn, because mirror and warp-portal views are not culled.
+    /// may be drawn, because warp-portal views are not culled.
     pub fn drawn_actors(
         &mut self,
         scene: &RenderScene,
         camera: &Camera,
         viewport_size: [u32; 2],
     ) -> Option<Vec<bool>> {
-        if !self.mirrors.is_empty()
-            || !self.warp_portals.is_empty()
-            || scene.mesh.positions.len() != self.vertices.len()
-        {
+        if !self.warp_portals.is_empty() || scene.mesh.positions.len() != self.vertices.len() {
             return None;
         }
         self.submission
@@ -1831,6 +1840,17 @@ impl Renderer {
                 camera.for_sky_zone(sky_zone).view_projection(aspect),
             ));
         }
+        let mirrors = self
+            .mirrors
+            .iter()
+            .filter(|mirror| !frusta[0].excludes(mirror.bounds.0, mirror.bounds.1))
+            .map(|mirror| {
+                submission::ViewFrustum::from_view_projection(
+                    mirror.view(camera, aspect).view_projection,
+                )
+            })
+            .collect::<Vec<_>>();
+        frusta.extend(mirrors);
         let mut drawn = Vec::new();
         self.submission.mark_drawn_actors(&frusta, &mut drawn);
         Some(drawn)
@@ -1911,10 +1931,32 @@ impl Renderer {
                 &self.material_bind_groups,
             );
         }
-        let main_plan = self.submission.plan(
-            camera.position,
-            Some(&main_frustum),
-            &self.material_bindings,
+        // Planning only reads the scene, and nothing above submits the vertex
+        // uploads, so all three run side by side.
+        let sky_camera = self.sky_zone.map(|zone| camera.for_sky_zone(zone));
+        let submission = &self.submission;
+        let bindings = &self.material_bindings;
+        let vertices = VertexUpload {
+            pending: std::mem::take(&mut self.pending_vertices).spans,
+            vertices: &self.vertices,
+            scratch: &mut self.dynamic_upload,
+            buffer: &self.dynamic_vertex_buffer,
+        };
+        let (main_plan, (sky_plan, ())) = rayon::join(
+            || submission.plan(camera.position, Some(&main_frustum), bindings),
+            || {
+                rayon::join(
+                    || {
+                        sky_camera.as_ref().map(|sky_camera| {
+                            let frustum = submission::ViewFrustum::from_view_projection(
+                                sky_camera.view_projection(aspect),
+                            );
+                            submission.plan(sky_camera.position, Some(&frustum), bindings)
+                        })
+                    },
+                    || vertices.write(queue),
+                )
+            },
         );
         if !main_plan.indices.is_empty() {
             queue.write_buffer(
@@ -1925,19 +1967,20 @@ impl Renderer {
         }
 
         if let (
-            Some(sky_zone),
+            Some(sky_camera),
+            Some(sky_plan),
             Some(sky_camera_buffer),
             Some(sky_camera_bind_group),
             Some(sky_blended_index_buffer),
             Some(sky_target),
         ) = (
-            self.sky_zone,
+            sky_camera,
+            sky_plan,
             self.sky_camera_buffer.as_ref(),
             self.sky_camera_bind_group.as_ref(),
             self.sky_blended_index_buffer.as_ref(),
             self.sky_target.as_ref(),
         ) {
-            let sky_camera = camera.for_sky_zone(sky_zone);
             queue.write_buffer(
                 sky_camera_buffer,
                 0,
@@ -1948,13 +1991,6 @@ impl Renderer {
                     auto_uv: [self.auto_uv, 0.0, 0.0, 0.0],
                     clip_plane: Vec4::ZERO.to_array(),
                 }),
-            );
-            let sky_frustum =
-                submission::ViewFrustum::from_view_projection(sky_camera.view_projection(aspect));
-            let sky_plan = self.submission.plan(
-                sky_camera.position,
-                Some(&sky_frustum),
-                &self.material_bindings,
             );
             if !sky_plan.indices.is_empty() {
                 queue.write_buffer(
@@ -2000,6 +2036,10 @@ impl Renderer {
 
         for root in 0..self.warp_portals.len() {
             let portal = &self.warp_portals[root];
+            // Only the main pass shows this portal's image.
+            if main_frustum.excludes(portal.bounds.0, portal.bounds.1) {
+                continue;
+            }
             let Some(destination) = portal.destination else {
                 continue;
             };
@@ -2287,30 +2327,31 @@ impl Renderer {
         }
 
         for mirror in &self.mirrors {
+            // Only the main pass shows this mirror's image.
+            if main_frustum.excludes(mirror.bounds.0, mirror.bounds.1) {
+                continue;
+            }
             let (plane_point, plane_normal) = mirror.plane;
-            let (mirror_camera_position, mirror_world_to_view) =
-                camera.reflected_view(plane_point, plane_normal);
+            let view = mirror.view(camera, aspect);
             let clip_plane = mirror_clip_plane(camera.position, plane_point, plane_normal);
             queue.write_buffer(
                 &mirror.camera_buffer,
                 0,
                 bytemuck::bytes_of(&CameraUniform {
-                    view_projection: (glam::camera::rh::proj::directx::perspective(
-                        camera.vertical_fov,
-                        aspect,
-                        camera.near,
-                        camera.far,
-                    ) * mirror_world_to_view)
-                        .to_cols_array_2d(),
-                    world_to_view: mirror_world_to_view.to_cols_array_2d(),
-                    camera_position: mirror_camera_position.extend(1.0).to_array(),
+                    view_projection: view.view_projection.to_cols_array_2d(),
+                    world_to_view: view.world_to_view.to_cols_array_2d(),
+                    camera_position: view.position.extend(1.0).to_array(),
                     auto_uv: [self.auto_uv, 0.0, 0.0, 0.0],
                     clip_plane: clip_plane.to_array(),
                 }),
             );
-            let plan = self
-                .submission
-                .plan(mirror_camera_position, None, &self.material_bindings);
+            let plan = self.submission.plan(
+                view.position,
+                Some(&submission::ViewFrustum::from_view_projection(
+                    view.view_projection,
+                )),
+                &self.material_bindings,
+            );
             if !plan.indices.is_empty() {
                 queue.write_buffer(
                     &mirror.blended_index_buffer,
@@ -2646,6 +2687,308 @@ fn build_material_bind_groups(
         .collect()
 }
 
+const INDEX_LABEL: &str = "OpenHP1 blended BSP indices";
+const SKY_INDEX_LABEL: &str = "OpenHP1 sky blended BSP indices";
+const MIRROR_INDEX_LABEL: &str = "OpenHP1 mirror blended indices";
+const PORTAL_INDEX_LABEL: &str = "OpenHP1 warp-portal blended indices";
+
+/// The warp portals with any triangles.
+fn visible_warp_portals(scene: &RenderScene) -> impl Iterator<Item = &openhp1_scene::WarpPortal> {
+    scene
+        .warp_portals
+        .iter()
+        .filter(|portal| scene.mesh.triangle_surfaces.contains(&portal.surface))
+}
+
+/// `count` elements plus room to grow, so that spawned actors and particles
+/// seldom need larger buffers.
+fn with_headroom(count: usize) -> usize {
+    (count + count / 4).max(1)
+}
+
+fn index_buffer(device: &wgpu::Device, label: &str, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (capacity * size_of::<u32>()) as u64,
+        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn static_vertex_buffer(device: &wgpu::Device, vertices: &[Vertex]) -> wgpu::Buffer {
+    vertex_part_buffer(
+        device,
+        "OpenHP1 static scene vertices",
+        vertices,
+        Vertex::static_part,
+    )
+}
+
+fn dynamic_vertex_buffer(device: &wgpu::Device, vertices: &[Vertex]) -> wgpu::Buffer {
+    vertex_part_buffer(
+        device,
+        "OpenHP1 dynamic scene vertices",
+        vertices,
+        Vertex::dynamic_part,
+    )
+}
+
+fn vertex_part_buffer<T: Pod + Send>(
+    device: &wgpu::Device,
+    label: &str,
+    vertices: &[Vertex],
+    part: fn(&Vertex) -> T,
+) -> wgpu::Buffer {
+    let parts = vertices.par_iter().map(part).collect::<Vec<_>>();
+    let bytes = bytemuck::cast_slice::<T, u8>(&parts);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (with_headroom(vertices.len()) * size_of::<T>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: true,
+    });
+    if !bytes.is_empty() {
+        buffer
+            .slice(..bytes.len() as u64)
+            .get_mapped_range_mut()
+            .expect("a new buffer is mapped")
+            .copy_from_slice(bytes);
+    }
+    buffer.unmap();
+    buffer
+}
+
+/// Brings a buffer of vertex parts from `old` to `new`, uploading only what
+/// differs, or replaces it when it is too small.
+fn update_vertex_part<T: Pod + Send>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &mut wgpu::Buffer,
+    old: &[Vertex],
+    new: &[Vertex],
+    part: fn(&Vertex) -> T,
+    create: fn(&wgpu::Device, &[Vertex]) -> wgpu::Buffer,
+) {
+    if (new.len() * size_of::<T>()) as u64 > buffer.size() {
+        *buffer = create(device, new);
+        return;
+    }
+    const BLOCK: usize = 1024;
+    let changed = new
+        .par_chunks(BLOCK)
+        .enumerate()
+        .filter_map(|(block, vertices)| {
+            let start = block * BLOCK;
+            let parts = vertices.iter().map(part).collect::<Vec<_>>();
+            let old = old.get(start..start + vertices.len());
+            let same = old.is_some_and(|old| {
+                old.iter()
+                    .zip(&parts)
+                    .all(|(old, new)| bytemuck::bytes_of(&part(old)) == bytemuck::bytes_of(new))
+            });
+            (!same).then_some((start, parts))
+        })
+        .collect::<Vec<_>>();
+    for (start, parts) in changed {
+        queue.write_buffer(
+            buffer,
+            (start * size_of::<T>()) as u64,
+            bytemuck::cast_slice(&parts),
+        );
+    }
+}
+
+/// The vertices that changed since the last drawn frame. Uploading them is
+/// part of drawing, not of `update_scene`, so that a game that draws on its
+/// own thread need not wait for it.
+struct VertexUpload<'a> {
+    pending: Vec<std::ops::Range<usize>>,
+    vertices: &'a [Vertex],
+    scratch: &'a mut Vec<DynamicVertex>,
+    buffer: &'a wgpu::Buffer,
+}
+
+impl VertexUpload<'_> {
+    /// Only the per-frame fields can change without `reload_geometry`, so
+    /// only the dynamic buffer is written.
+    fn write(self, queue: &wgpu::Queue) {
+        for span in self.pending {
+            let span = span.start..span.end.min(self.vertices.len());
+            if span.is_empty() {
+                continue;
+            }
+            let offset = (span.start * size_of::<DynamicVertex>()) as wgpu::BufferAddress;
+            self.scratch.clear();
+            self.scratch
+                .extend(self.vertices[span].iter().map(Vertex::dynamic_part));
+            queue.write_buffer(self.buffer, offset, bytemuck::cast_slice(self.scratch));
+        }
+    }
+}
+
+/// Every vertex as the GPU buffers hold it, with light-map coordinates into an
+/// atlas of `atlas_size`. Unlit vertices use `neutral_lightmap`.
+fn scene_vertices(
+    scene: &RenderScene,
+    lightmap_rectangles: &[AtlasRectangle],
+    atlas_size: [u32; 2],
+    neutral_lightmap: [f32; 2],
+    settings: RendererSettings,
+) -> Vec<Vertex> {
+    let modern = settings.mode == RendererMode::Modern;
+    let mut vertices: Vec<_> = scene
+        .mesh
+        .positions
+        .par_iter()
+        .copied()
+        .enumerate()
+        .map(|(vertex_index, position)| {
+            let position = unreal_to_render(position);
+            let surface = scene.mesh.vertex_surfaces[vertex_index];
+            let material = scene
+                .surface_materials
+                .get(surface)
+                .copied()
+                .unwrap_or_default();
+            let texture = material.texture.and_then(|index| scene.textures.get(index));
+            let dimensions = texture_coordinate_dimensions(texture);
+            let coordinates = scene.mesh.texture_coordinates[vertex_index];
+            let attachment_draw_scale = |draw_scale: f32| {
+                if draw_scale.is_finite() && draw_scale != 0.0 {
+                    draw_scale
+                } else {
+                    1.0
+                }
+            };
+            let attachment_pixel_scale = |texture: Option<usize>| {
+                texture
+                    .and_then(|index| scene.textures.get(index))
+                    .map_or([1.0; 2], |texture| {
+                        [
+                            texture.width as f32 / texture.logical_width.max(1) as f32,
+                            texture.height as f32 / texture.logical_height.max(1) as f32,
+                        ]
+                    })
+            };
+            let lightmap_index = scene
+                .surface_materials
+                .get(surface)
+                .filter(|material| !material.unlit)
+                .and_then(|_| {
+                    scene
+                        .mesh
+                        .vertex_lightmaps
+                        .get(vertex_index)
+                        .copied()
+                        .flatten()
+                });
+            let lightmap_rectangle = lightmap_index
+                .and_then(|lightmap| lightmap_rectangles.get(lightmap))
+                .copied();
+            let lightmap_coordinates = lightmap_rectangle.map_or(neutral_lightmap, |rectangle| {
+                let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
+                [
+                    (rectangle.x as f32 + coordinates.x) / atlas_size[0] as f32,
+                    (rectangle.y as f32 + coordinates.y) / atlas_size[1] as f32,
+                ]
+            });
+            let lighting_coordinates = lightmap_index
+                .and_then(|index| scene.lightmaps.get(index))
+                .map_or([0.0; 2], |lightmap| {
+                    let coordinates = scene.mesh.lightmap_coordinates[vertex_index];
+                    [
+                        coordinates.x / lightmap.width as f32,
+                        coordinates.y / lightmap.height as f32,
+                    ]
+                });
+            let macro_coordinates = macro_attachment_coordinates(
+                coordinates.to_array(),
+                material.bsp_texture_pan,
+                attachment_draw_scale(material.macro_draw_scale),
+            );
+            let macro_scale = attachment_pixel_scale(material.macro_texture);
+            let detail_coordinates = detail_attachment_coordinates(
+                coordinates.to_array(),
+                material.bsp_texture_pan,
+                attachment_draw_scale(material.detail_draw_scale),
+            );
+            let detail_scale = attachment_pixel_scale(material.detail_texture);
+            Vertex {
+                position: position.to_array(),
+                texture_coordinates: [coordinates.x / dimensions[0], coordinates.y / dimensions[1]],
+                texture_pan_speeds: scene.mesh.texture_pan_speeds.get(vertex_index).map_or(
+                    [0.0; 4],
+                    |speeds| {
+                        [
+                            speeds[0] / dimensions[0],
+                            speeds[1] / dimensions[1],
+                            speeds[2] / dimensions[0],
+                            speeds[3] / dimensions[1],
+                        ]
+                    },
+                ),
+                lightmap_coordinates,
+                has_lightmap: f32::from(lightmap_rectangle.is_some()),
+                vertex_color: pack_vertex_color(
+                    scene
+                        .mesh
+                        .vertex_colors
+                        .get(vertex_index)
+                        .copied()
+                        .unwrap_or(Vec3::ONE),
+                    material.opacity,
+                ),
+                normal: unreal_to_render(
+                    scene
+                        .mesh
+                        .normals
+                        .get(vertex_index)
+                        .copied()
+                        .unwrap_or(Vec3::ZERO),
+                )
+                .normalize_or_zero()
+                .to_array(),
+                flags: vertex_flags(material),
+                actor_lighting: u32::MAX,
+                lighting_coordinates,
+                lighting_index: lightmap_index
+                    .filter(|&index| index < scene.realtime_lightmaps.len())
+                    .and_then(|index| u32::try_from(index).ok())
+                    .unwrap_or(u32::MAX),
+                uv_effect_scale: if material.environment_map {
+                    [material.texture_draw_scale, 0.0]
+                } else {
+                    normalized_small_wavy_scale(material.small_wavy, dimensions)
+                },
+                node_plane_normal: unreal_to_render(
+                    scene
+                        .mesh
+                        .node_plane_normals
+                        .get(vertex_index)
+                        .copied()
+                        .unwrap_or(Vec3::ZERO),
+                )
+                .to_array(),
+                macro_texture_coordinates: [
+                    macro_coordinates[0] * macro_scale[0],
+                    macro_coordinates[1] * macro_scale[1],
+                ],
+                detail_texture_coordinates: [
+                    detail_coordinates[0] * detail_scale[0],
+                    detail_coordinates[1] * detail_scale[1],
+                ],
+                attachment_flags: attachment_enabled(material, settings.detail_textures)
+                    .map(u32::from),
+            }
+        })
+        .collect();
+    if modern {
+        refresh_scene_vertices(&mut vertices, scene, true, settings.actor_pixel_lighting);
+    }
+    apply_vertex_opacities(&mut vertices, scene, &mut DirtyVertexSpans::default());
+    vertices
+}
+
 fn detail_attachment_coordinates(
     coordinates: [f32; 2],
     bsp_pan: [f32; 2],
@@ -2943,15 +3286,16 @@ struct ReusedGpu {
 }
 
 /// Vertex index spans changed this frame. Spans closer than
-/// `DirtyVertexSpans::MERGE_GAP` vertices merge, trading a few unchanged
-/// vertices for fewer buffer writes.
+/// `DirtyVertexSpans::MERGE_GAP` vertices merge: wgpu allocates a staging
+/// buffer for every write, which costs more than copying that many unchanged
+/// vertices.
 #[derive(Default)]
 struct DirtyVertexSpans {
     spans: Vec<std::ops::Range<usize>>,
 }
 
 impl DirtyVertexSpans {
-    const MERGE_GAP: usize = 64;
+    const MERGE_GAP: usize = 2048;
 
     fn mark(&mut self, index: usize) {
         if let Some(last) = self.spans.last_mut()
@@ -3190,10 +3534,10 @@ mod tests {
     #[test]
     fn dirty_vertex_spans_merge_nearby_and_out_of_order_marks() {
         let mut dirty = DirtyVertexSpans::default();
-        for index in [10, 11, 12, 50, 500, 30] {
+        for index in [10, 11, 12, 50, 5000, 30] {
             dirty.mark(index);
         }
-        assert_eq!(dirty.finish(), vec![10..51, 500..501]);
+        assert_eq!(dirty.finish(), vec![10..51, 5000..5001]);
         assert!(DirtyVertexSpans::default().finish().is_empty());
     }
 

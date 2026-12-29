@@ -1,10 +1,11 @@
-use std::mem::size_of;
+use std::{cmp::Ordering, mem::size_of, ops::Range};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use openhp1_scene::{RenderScene, SurfaceMode};
-use wgpu::util::DeviceExt;
+use rayon::prelude::*;
 
+use super::super::super::with_headroom;
 use crate::unreal_to_render;
 
 #[repr(C)]
@@ -35,6 +36,11 @@ impl ShadowChangeBounds {
 pub(super) struct ShadowCasters {
     vertex_buffer: wgpu::Buffer,
     vertices: Vec<ShadowVertex>,
+    /// The scene triangle each triangle of `vertices` came from when their
+    /// number last changed.
+    triangles: Vec<u32>,
+    /// Vertices to upload before the next frame is drawn.
+    pending: Vec<Range<usize>>,
 }
 
 impl ShadowCasters {
@@ -49,39 +55,75 @@ impl ShadowCasters {
     }
 
     pub(super) fn new(device: &wgpu::Device, scene: &RenderScene) -> Self {
-        let vertices = shadow_vertices(scene);
-        let fallback_vertex = ShadowVertex::zeroed();
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("OpenHP1 volumetric shadow vertices"),
-            contents: if vertices.is_empty() {
-                bytemuck::bytes_of(&fallback_vertex)
-            } else {
-                bytemuck::cast_slice(&vertices)
-            },
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
+        let (triangles, vertices) = shadow_vertices(scene);
         Self {
-            vertex_buffer,
+            vertex_buffer: vertex_buffer(device, &vertices),
             vertices,
+            triangles,
+            pending: Vec::new(),
         }
     }
 
-    /// Returns where triangles changed, or `None` if the scene needs a rebuild.
+    /// Returns where triangles changed. Without a device it returns `None`
+    /// when their number changed.
     pub(super) fn update(
         &mut self,
+        device: Option<&wgpu::Device>,
         queue: &wgpu::Queue,
         scene: &RenderScene,
     ) -> Option<Vec<ShadowChangeBounds>> {
-        let vertices = shadow_vertices(scene);
-        if vertices.len() != self.vertices.len() {
-            return None;
+        let Some(updates) = refresh_shadow_vertices(&mut self.vertices, scene) else {
+            return Some(self.replace(device?, queue, scene));
+        };
+        let mut changes = Vec::new();
+        for update in updates {
+            if update.changes.is_empty() {
+                continue;
+            }
+            changes.extend(update.changes);
+            self.pending.push(update.vertices);
         }
-        let changes = changed_shadow_bounds(&self.vertices, &vertices);
-        if !changes.is_empty() {
-            queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
-        }
-        self.vertices = vertices;
+        self.pending.sort_unstable_by_key(|run| run.start);
+        self.pending.dedup_by(|next, run| {
+            let joined = next.start <= run.end + MERGE_GAP;
+            if joined {
+                run.end = run.end.max(next.end);
+            }
+            joined
+        });
         Some(changes)
+    }
+
+    /// Uploads the triangles that changed since the last drawn frame.
+    pub(super) fn upload(&mut self, queue: &wgpu::Queue) {
+        for run in self.pending.drain(..) {
+            queue.write_buffer(
+                &self.vertex_buffer,
+                (run.start * size_of::<ShadowVertex>()) as wgpu::BufferAddress,
+                bytemuck::cast_slice(&self.vertices[run]),
+            );
+        }
+    }
+
+    /// Takes another number of triangles and returns where they differ.
+    fn replace(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+    ) -> Vec<ShadowChangeBounds> {
+        let (triangles, vertices) = shadow_vertices(scene);
+        let changes = replaced_bounds((&self.triangles, &self.vertices), (&triangles, &vertices));
+        let bytes = bytemuck::cast_slice::<_, u8>(&vertices);
+        if bytes.len() as u64 > self.vertex_buffer.size() {
+            self.vertex_buffer = vertex_buffer(device, &vertices);
+        } else {
+            queue.write_buffer(&self.vertex_buffer, 0, bytes);
+        }
+        self.pending.clear();
+        self.vertices = vertices;
+        self.triangles = triangles;
+        changes
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -94,55 +136,196 @@ impl ShadowCasters {
     }
 }
 
-fn shadow_vertices(scene: &RenderScene) -> Vec<ShadowVertex> {
-    let mut vertices = Vec::new();
-    for (triangle, surface) in scene
-        .mesh
-        .indices
-        .chunks_exact(3)
-        .zip(&scene.mesh.triangle_surfaces)
-    {
-        if !is_shadow_caster(scene, *surface) {
-            continue;
-        }
-        let &[a, b, c] = triangle else {
-            continue;
-        };
-        let [Some(a), Some(b), Some(c)] =
-            [a, b, c].map(|index| scene.mesh.positions.get(index as usize).copied())
-        else {
-            continue;
-        };
-        let transmission = triangle_transmission(scene, triangle, *surface);
-        vertices.extend([a, b, c].into_iter().map(|position| ShadowVertex {
-            position: unreal_to_render(position).to_array(),
-            transmission,
-        }));
+/// Scene triangles one parallel job converts.
+const TRIANGLE_CHUNK: usize = 4 * 1024;
+/// Changed runs this many vertices apart are uploaded as one, because every
+/// buffer write allocates a staging buffer.
+const MERGE_GAP: usize = 4096;
+
+/// Room for `vertices` and some growth.
+fn vertex_buffer(device: &wgpu::Device, vertices: &[ShadowVertex]) -> wgpu::Buffer {
+    let bytes = bytemuck::cast_slice::<_, u8>(vertices);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("OpenHP1 volumetric shadow vertices"),
+        size: (with_headroom(vertices.len()) * size_of::<ShadowVertex>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: true,
+    });
+    if !bytes.is_empty() {
+        buffer
+            .slice(..bytes.len() as u64)
+            .get_mapped_range_mut()
+            .expect("a new buffer is mapped")
+            .copy_from_slice(bytes);
     }
-    vertices
+    buffer.unmap();
+    buffer
 }
 
-fn changed_shadow_bounds(
-    previous: &[ShadowVertex],
-    current: &[ShadowVertex],
-) -> Vec<ShadowChangeBounds> {
-    previous
-        .chunks_exact(3)
-        .zip(current.chunks_exact(3))
-        .filter(|(previous, current)| previous != current)
-        .map(|(previous, current)| {
-            previous.iter().chain(current).fold(
-                ShadowChangeBounds::new(Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-                |bounds, vertex| {
-                    let position = Vec3::from_array(vertex.position);
-                    ShadowChangeBounds::new(
-                        bounds.minimum.min(position),
-                        bounds.maximum.max(position),
+/// The casting triangles' places in the scene's index list and their vertices.
+fn shadow_vertices(scene: &RenderScene) -> (Vec<u32>, Vec<ShadowVertex>) {
+    let chunks = scene
+        .mesh
+        .indices
+        .par_chunks(TRIANGLE_CHUNK * 3)
+        .zip(scene.mesh.triangle_surfaces.par_chunks(TRIANGLE_CHUNK))
+        .enumerate()
+        .map(|(chunk, (indices, surfaces))| {
+            caster_triangles(scene, indices, surfaces)
+                .map(|(place, triangle, surface)| {
+                    (
+                        (chunk * TRIANGLE_CHUNK + place) as u32,
+                        shadow_triangle(scene, triangle, surface),
                     )
-                },
-            )
+                })
+                .collect::<(Vec<_>, Vec<_>)>()
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let mut triangles = Vec::new();
+    let mut vertices = Vec::new();
+    for (places, shadows) in chunks {
+        triangles.extend(places);
+        vertices.extend(shadows.into_iter().flatten());
+    }
+    (triangles, vertices)
+}
+
+fn shadow_triangle(scene: &RenderScene, triangle: [u32; 3], surface: usize) -> [ShadowVertex; 3] {
+    let transmission = triangle_transmission(scene, &triangle, surface);
+    triangle.map(|index| ShadowVertex {
+        position: unreal_to_render(scene.mesh.positions[index as usize]).to_array(),
+        transmission,
+    })
+}
+
+/// Where two lists of shadow triangles differ, pairing triangles by their
+/// place in the scene. Unpaired ones differ as a whole.
+fn replaced_bounds(
+    (old_places, old): (&[u32], &[ShadowVertex]),
+    (new_places, new): (&[u32], &[ShadowVertex]),
+) -> Vec<ShadowChangeBounds> {
+    let (old, new) = (old.as_chunks::<3>().0, new.as_chunks::<3>().0);
+    let (mut from, mut to) = (0, 0);
+    let mut changes = Vec::new();
+    loop {
+        let (old_place, new_place) = (old_places.get(from), new_places.get(to));
+        let order = match (old_place, new_place) {
+            (Some(old), Some(new)) => old.cmp(new),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => return changes,
+        };
+        match order {
+            Ordering::Less => changes.push(change_bounds(&old[from], &old[from])),
+            Ordering::Greater => changes.push(change_bounds(&new[to], &new[to])),
+            Ordering::Equal if old[from] != new[to] => {
+                changes.push(change_bounds(&old[from], &new[to]));
+            }
+            Ordering::Equal => {}
+        }
+        from += usize::from(order.is_le());
+        to += usize::from(order.is_ge());
+    }
+}
+
+/// The casting triangles of a run of scene triangles: each one's place in the
+/// run, its vertices and its surface.
+fn caster_triangles<'a>(
+    scene: &'a RenderScene,
+    indices: &'a [u32],
+    surfaces: &'a [usize],
+) -> impl Iterator<Item = (usize, [u32; 3], usize)> + 'a {
+    let positions = scene.mesh.positions.len();
+    indices
+        .chunks_exact(3)
+        .zip(surfaces)
+        .enumerate()
+        .filter(move |(_, (triangle, surface))| {
+            is_shadow_caster(scene, **surface)
+                && triangle.iter().all(|index| (*index as usize) < positions)
+        })
+        .map(|(place, (triangle, surface))| {
+            (place, [triangle[0], triangle[1], triangle[2]], *surface)
+        })
+}
+
+/// What one run of shadow vertices changed.
+struct ShadowUpdate {
+    /// The run, from its first to its last changed vertex.
+    vertices: Range<usize>,
+    changes: Vec<ShadowChangeBounds>,
+}
+
+/// Converts the scene's casting triangles into `vertices` in place, or returns
+/// `None` without touching them if their number changed.
+fn refresh_shadow_vertices(
+    vertices: &mut [ShadowVertex],
+    scene: &RenderScene,
+) -> Option<Vec<ShadowUpdate>> {
+    let chunks = || {
+        scene
+            .mesh
+            .indices
+            .par_chunks(TRIANGLE_CHUNK * 3)
+            .zip(scene.mesh.triangle_surfaces.par_chunks(TRIANGLE_CHUNK))
+    };
+    let counts = chunks()
+        .map(|(indices, surfaces)| caster_triangles(scene, indices, surfaces).count() * 3)
+        .collect::<Vec<_>>();
+    if counts.iter().sum::<usize>() != vertices.len() {
+        return None;
+    }
+    let mut rest = vertices;
+    let mut start = 0;
+    let mut runs = Vec::with_capacity(counts.len());
+    for count in counts {
+        let (run, tail) = rest.split_at_mut(count);
+        runs.push((start, run));
+        rest = tail;
+        start += count;
+    }
+    Some(
+        chunks()
+            .zip(runs)
+            .map(|((indices, surfaces), (start, run))| {
+                let mut update = ShadowUpdate {
+                    vertices: start..start,
+                    changes: Vec::new(),
+                };
+                for (offset, (previous, (_, triangle, surface))) in run
+                    .as_chunks_mut::<3>()
+                    .0
+                    .iter_mut()
+                    .zip(caster_triangles(scene, indices, surfaces))
+                    .enumerate()
+                {
+                    let current = shadow_triangle(scene, triangle, surface);
+                    if *previous == current {
+                        continue;
+                    }
+                    let first = start + offset * 3;
+                    if update.changes.is_empty() {
+                        update.vertices.start = first;
+                    }
+                    update.vertices.end = first + 3;
+                    update.changes.push(change_bounds(previous, &current));
+                    *previous = current;
+                }
+                update
+            })
+            .collect(),
+    )
+}
+
+/// The box around a triangle's old and new positions.
+fn change_bounds(previous: &[ShadowVertex; 3], current: &[ShadowVertex; 3]) -> ShadowChangeBounds {
+    previous.iter().chain(current).fold(
+        ShadowChangeBounds::new(Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |bounds, vertex| {
+            let position = Vec3::from_array(vertex.position);
+            ShadowChangeBounds::new(bounds.minimum.min(position), bounds.maximum.max(position))
+        },
+    )
 }
 
 fn triangle_transmission(scene: &RenderScene, triangle: &[u32], surface: usize) -> f32 {
@@ -236,9 +419,13 @@ mod tests {
 
     #[test]
     fn only_opaque_geometry_casts_shadows() {
-        assert_eq!(shadow_vertices(&scene(SurfaceMode::Opaque)).len(), 3);
-        assert!(shadow_vertices(&scene(SurfaceMode::Backdrop)).is_empty());
-        assert!(shadow_vertices(&scene(SurfaceMode::Translucent)).is_empty());
+        assert_eq!(shadow_vertices(&scene(SurfaceMode::Opaque)).1.len(), 3);
+        assert!(shadow_vertices(&scene(SurfaceMode::Backdrop)).1.is_empty());
+        assert!(
+            shadow_vertices(&scene(SurfaceMode::Translucent))
+                .1
+                .is_empty()
+        );
     }
 
     #[test]
@@ -254,11 +441,11 @@ mod tests {
             mips: Vec::new(),
         });
 
-        let vertices = shadow_vertices(&scene);
+        let (_, vertices) = shadow_vertices(&scene);
         assert!(vertices.iter().all(|vertex| vertex.transmission == 1.0));
 
         scene.textures[0].rgba[..3].fill(0);
-        let vertices = shadow_vertices(&scene);
+        let (_, vertices) = shadow_vertices(&scene);
         assert!(vertices.iter().all(|vertex| vertex.transmission == 0.0));
     }
 
@@ -299,7 +486,7 @@ mod tests {
             },
         ]);
 
-        let vertices = shadow_vertices(&scene);
+        let (_, vertices) = shadow_vertices(&scene);
         assert!(
             vertices[..3]
                 .iter()
@@ -362,16 +549,65 @@ mod tests {
 
     #[test]
     fn changed_shadow_triangles_bound_their_old_and_new_positions() {
-        let vertex = |position: Vec3| ShadowVertex {
-            position: position.to_array(),
-            transmission: 0.0,
-        };
-        let previous = [vertex(Vec3::ZERO), vertex(Vec3::X), vertex(Vec3::Y)];
-        let current = [vertex(-Vec3::X), vertex(Vec3::X), vertex(Vec3::Y * 2.0)];
+        let mut scene = scene(SurfaceMode::Opaque);
+        // Enough triangles for several jobs, with the changed one in the last.
+        let triangles = TRIANGLE_CHUNK * 2 + 5;
+        scene.mesh.positions.extend([Vec3::ZERO, Vec3::X, Vec3::Y]);
+        scene.mesh.texture_coordinates.extend([Vec2::ZERO; 3]);
+        scene.mesh.indices = [0, 1, 2].repeat(triangles - 1);
+        scene.mesh.indices.extend([3, 4, 5]);
+        scene.mesh.triangle_surfaces = vec![0; triangles];
+        let (_, mut vertices) = shadow_vertices(&scene);
+        assert_eq!(vertices.len(), triangles * 3);
+        let unchanged = refresh_shadow_vertices(&mut vertices, &scene).unwrap();
+        assert!(unchanged.iter().all(|update| update.changes.is_empty()));
+
+        let before = unreal_to_render(scene.mesh.positions[3]);
+        scene.mesh.positions[3] = Vec3::new(-1.0, 2.0, 3.0);
+        let after = unreal_to_render(scene.mesh.positions[3]);
+        let updates = refresh_shadow_vertices(&mut vertices, &scene).unwrap();
+        let changed = updates
+            .iter()
+            .filter(|update| !update.changes.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].vertices, triangles * 3 - 3..triangles * 3);
+        let others = [4, 5].map(|index| unreal_to_render(scene.mesh.positions[index]));
         assert_eq!(
-            changed_shadow_bounds(&previous, &current),
-            [ShadowChangeBounds::new(-Vec3::X, Vec3::new(1.0, 2.0, 0.0))]
+            changed[0].changes,
+            [ShadowChangeBounds::new(
+                before.min(after).min(others[0]).min(others[1]),
+                before.max(after).max(others[0]).max(others[1]),
+            )]
         );
-        assert!(changed_shadow_bounds(&current, &current).is_empty());
+        assert_eq!(vertices, shadow_vertices(&scene).1);
+
+        scene.surface_materials[0].mode = SurfaceMode::Translucent;
+        assert!(refresh_shadow_vertices(&mut vertices, &scene).is_none());
+    }
+
+    #[test]
+    fn added_and_removed_shadow_triangles_differ_as_a_whole() {
+        let triangle = |x: f32| {
+            [0.0, 1.0, 2.0].map(|y| ShadowVertex {
+                position: [x, y, 0.0],
+                transmission: 0.0,
+            })
+        };
+        let bounds = |from: f32, to: f32| {
+            ShadowChangeBounds::new(Vec3::new(from, 0.0, 0.0), Vec3::new(to, 2.0, 0.0))
+        };
+        let old = [triangle(1.0), triangle(2.0), triangle(3.0)].concat();
+        let new = [triangle(1.0), triangle(4.0), triangle(5.0), triangle(6.0)].concat();
+        // Place 5 moves, 7 goes, 8 and 9 come.
+        assert_eq!(
+            replaced_bounds((&[0, 5, 7], &old), (&[0, 5, 8, 9], &new)),
+            [
+                bounds(2.0, 4.0),
+                bounds(3.0, 3.0),
+                bounds(5.0, 5.0),
+                bounds(6.0, 6.0)
+            ]
+        );
     }
 }

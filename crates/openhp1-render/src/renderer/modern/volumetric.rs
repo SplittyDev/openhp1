@@ -218,7 +218,14 @@ impl VolumetricRenderer {
         );
     }
 
-    pub(super) fn update(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
+    /// Follows the scene. Without a device it returns `false` when a buffer
+    /// needs another size.
+    pub(super) fn update(
+        &mut self,
+        device: Option<&wgpu::Device>,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+    ) -> bool {
         let light_inputs_changed = self.light_inputs_dirty
             || self.coronas != scene.coronas
             || !volumetric_light_keys_match(scene, &self.light_keys);
@@ -227,7 +234,10 @@ impl VolumetricRenderer {
             let fixtures = point_fixtures(scene, &self.texture_colors);
             let (instance_actor_indices, instances) = instances(scene, &fixtures);
             if instances.len() != self.instances.len() {
-                return false;
+                let Some(device) = device else {
+                    return false;
+                };
+                self.instance_buffer = instance_buffer(device, &instances);
             }
             self.instance_actor_indices = instance_actor_indices;
             self.instances = instances;
@@ -238,7 +248,9 @@ impl VolumetricRenderer {
         } else {
             None
         };
-        let Some(shadow_changes) = self.casters.update(queue, scene) else {
+        let Some(shadow_changes) = self.casters.update(device, queue, scene) else {
+            // The next update has to pass the fixtures on.
+            self.light_inputs_dirty |= fixtures.is_some();
             return false;
         };
         self.point_shadows.update(fixtures, shadow_changes);
@@ -262,6 +274,7 @@ impl VolumetricRenderer {
         viewport_size: [u32; 2],
         elapsed_time: f32,
     ) {
+        self.casters.upload(queue);
         let aspect = viewport_size[0] as f32 / viewport_size[1].max(1) as f32;
         let view_projection = camera.view_projection(aspect);
         let tan_half_fov = (camera.vertical_fov * 0.5).tan();

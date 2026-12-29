@@ -17,15 +17,15 @@ use super::{DynamicVertex, HDR_FORMAT, Renderer, ScenePass, SubmissionPlan, pack
 use crate::unreal_to_render;
 
 /// One actor a `Canvas.DrawActor` call draws.
-pub struct OverlayActor<'a> {
+pub struct OverlayActor {
     pub actor_index: usize,
     /// The actor's vertex range in the scene mesh.
     pub vertices: Range<usize>,
     /// The actor's Unreal-space positions for `vertices`. A hidden actor's
     /// drawn copy is collapsed, so the scene supplies the positions it keeps.
-    pub positions: &'a [Vec3],
+    pub positions: Vec<Vec3>,
     /// The actor's vertex colours, lit when the canvas drew it.
-    pub colors: &'a [Vec3],
+    pub colors: Vec<Vec3>,
     /// Clear the depth buffer first, so the actor covers everything drawn so
     /// far; otherwise it is depth tested against the frame.
     pub clear_z: bool,
@@ -65,7 +65,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         viewport_size: [u32; 2],
-        layers: &[Vec<OverlayActor<'_>>],
+        layers: &[Vec<OverlayActor>],
     ) -> usize {
         if layers.iter().all(Vec::is_empty) {
             return 0;
@@ -108,21 +108,25 @@ impl Renderer {
                 continue;
             }
             upload.clear();
-            upload.extend(vertices.iter().zip(actor.positions).zip(actor.colors).map(
-                |((vertex, position), color)| {
-                    let [red, green, blue, _] = pack_vertex_color(*color, 1.0);
-                    DynamicVertex {
-                        position: unreal_to_render(*position).to_array(),
-                        // Keep the opacity the scene upload packed.
-                        vertex_color: [red, green, blue, vertex.vertex_color[3]],
-                        // The frame's lighting records are already in use, so
-                        // the canvas actor keeps its own lit colours.
-                        actor_lighting: u32::MAX,
-                        flags: vertex.flags & !super::VERTEX_INDIRECT_LIGHT,
-                        ..vertex.dynamic_part()
-                    }
-                },
-            ));
+            upload.extend(
+                vertices
+                    .iter()
+                    .zip(&actor.positions)
+                    .zip(&actor.colors)
+                    .map(|((vertex, position), color)| {
+                        let [red, green, blue, _] = pack_vertex_color(*color, 1.0);
+                        DynamicVertex {
+                            position: unreal_to_render(*position).to_array(),
+                            // Keep the opacity the scene upload packed.
+                            vertex_color: [red, green, blue, vertex.vertex_color[3]],
+                            // The frame's lighting records are already in use, so
+                            // the canvas actor keeps its own lit colours.
+                            actor_lighting: u32::MAX,
+                            flags: vertex.flags & !super::VERTEX_INDIRECT_LIGHT,
+                            ..vertex.dynamic_part()
+                        }
+                    }),
+            );
             queue.write_buffer(
                 &buffers.dynamic_vertices,
                 (actor.vertices.start * size_of::<DynamicVertex>()) as wgpu::BufferAddress,

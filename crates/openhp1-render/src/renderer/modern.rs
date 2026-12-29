@@ -206,10 +206,15 @@ impl ModernRenderer {
         }
     }
 
-    pub(super) fn update_scene(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
+    pub(super) fn update_scene(
+        &mut self,
+        device: Option<&wgpu::Device>,
+        queue: &wgpu::Queue,
+        scene: &RenderScene,
+    ) -> bool {
         self.volumetrics
             .as_mut()
-            .is_none_or(|volumetrics| volumetrics.update(queue, scene))
+            .is_none_or(|volumetrics| volumetrics.update(device, queue, scene))
     }
 
     pub(super) fn update_textures(&mut self, textures: &[TextureImage], changed: &[usize]) -> bool {

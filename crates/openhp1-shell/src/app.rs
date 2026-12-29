@@ -1641,8 +1641,8 @@ impl Graphics {
                             Some(openhp1_render::OverlayActor {
                                 actor_index: draw.actor,
                                 vertices,
-                                positions,
-                                colors,
+                                positions: positions.to_vec(),
+                                colors: colors.to_vec(),
                                 clear_z: draw.clear_z,
                             })
                         })
@@ -2389,8 +2389,12 @@ impl Graphics {
                 &changed_lightmaps,
             );
         if !scene_updated || !lightmaps_updated {
-            self.renderer
-                .reload_geometry(&self.device, &self.queue, &self.scene.render);
+            self.renderer.reload_geometry(
+                &self.device,
+                &self.queue,
+                &self.scene.render,
+                &changed_lightmaps,
+            );
         }
     }
 }
