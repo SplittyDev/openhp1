@@ -2294,7 +2294,7 @@ impl GameUi {
                     355.0,
                     &self.textures.checkbox_off,
                     &self.textures.checkbox_on,
-                    "Volumetrics",
+                    "Fog",
                     LABEL,
                     self.graphics.renderer.volumetric_lighting,
                 ) {

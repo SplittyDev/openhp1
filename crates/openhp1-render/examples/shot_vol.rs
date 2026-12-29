@@ -152,9 +152,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..Default::default()
         });
     }
-    if a.iter().any(|v| v == "--nowin") {
-        renderer.set_window_shafts(&scene.render, false);
-    }
     let camera = Camera::looking_at(unreal_to_render(eye), unreal_to_render(target), 30000.0);
     let output = device.create_texture(&wgpu::TextureDescriptor {
         label: None,

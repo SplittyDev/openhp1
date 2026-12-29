@@ -332,7 +332,6 @@ pub struct Renderer {
     lightmap_rectangles: Vec<AtlasRectangle>,
     lightmap_sampler: wgpu::Sampler,
     auto_uv: f32,
-    window_shafts: bool,
     stats: RenderStats,
     settings: RendererSettings,
     flash: FlashPass,
@@ -1244,7 +1243,7 @@ impl Renderer {
         let coronas = (!scene.coronas.is_empty()).then(|| {
             CoronaRenderer::new(device, scene_format, modern_enabled, scene, &texture_layout)
         });
-        let mut modern = modern_enabled.then(|| {
+        let modern = modern_enabled.then(|| {
             ModernRenderer::new(
                 (device, queue),
                 target_format,
@@ -1277,9 +1276,6 @@ impl Renderer {
             .as_ref()
             .filter(|_| settings.lamp_glow)
             .map(|reach| LampGlow::new(device, &depth.view, reach, scene));
-        if let Some(modern) = modern.as_mut().filter(|_| window_beams.is_some()) {
-            modern.set_window_shafts(scene, false);
-        }
         let global_illumination = window_light
             .as_ref()
             .map(|windows| match global_illumination {
@@ -1363,7 +1359,6 @@ impl Renderer {
             lightmap_rectangles: lightmap_atlas.rectangles,
             lightmap_sampler,
             auto_uv: 0.0,
-            window_shafts: true,
             stats,
             settings,
             flash,
@@ -1423,17 +1418,6 @@ impl Renderer {
             );
         }
         true
-    }
-
-    /// Whether Modern volumetrics add synthetic-sun shafts through sky
-    /// openings and classified windows. On by default; a game that authors
-    /// its own shafts turns them off. The beams of `godrays` replace them.
-    /// Classic is unaffected.
-    pub fn set_window_shafts(&mut self, scene: &RenderScene, enabled: bool) {
-        if let Some(modern) = &mut self.modern {
-            modern.set_window_shafts(scene, enabled && self.window_beams.is_none());
-        }
-        self.window_shafts = enabled;
     }
 
     pub fn update_scene(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
@@ -1588,7 +1572,6 @@ impl Renderer {
             lamp_reach,
         );
         renderer.auto_uv = auto_uv;
-        renderer.set_window_shafts(scene, self.window_shafts);
         if let (Some(replacement), Some(previous)) =
             (renderer.coronas.as_mut(), self.coronas.as_mut())
         {

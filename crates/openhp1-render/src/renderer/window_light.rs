@@ -16,7 +16,6 @@ use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
 use super::global_illumination::{Tracer, WorldTriangles, to_linear, world_fingerprint};
-use super::modern::aperture_mask;
 
 /// The most windows a level lights, limited by the cells' eight-bit entries.
 /// Matches the array in `windows.wgsl`.
@@ -625,7 +624,7 @@ impl Transmission {
                 values: mask.values.clone(),
             },
             None => {
-                let values = aperture_mask(image, None);
+                let values = guess_glass(image);
                 let size = values.len().isqrt();
                 Self {
                     size: [size, size],
@@ -641,6 +640,104 @@ impl Transmission {
         let y = ((position.y * height as f32) as usize).min(height - 1);
         f32::from(self.values[y * width + x]) / 255.0
     }
+}
+
+/// Side length of a guessed mask.
+const GUESS_SIZE: u32 = 128;
+
+/// Guesses the glass of a window texture without a mask: neither the bright
+/// wall that reaches the border nor dark frame.
+fn guess_glass(image: &TextureImage) -> Vec<u8> {
+    if image.width == 0 || image.height == 0 {
+        return vec![255; (GUESS_SIZE * GUESS_SIZE) as usize];
+    }
+    let luminance = (0..GUESS_SIZE)
+        .flat_map(|y| {
+            (0..GUESS_SIZE).map(move |x| {
+                let source_x = x * image.width / GUESS_SIZE;
+                let source_y = y * image.height / GUESS_SIZE;
+                let offset = ((source_y * image.width + source_x) * 4) as usize;
+                let red = u32::from(image.rgba[offset]);
+                let green = u32::from(image.rgba[offset + 1]);
+                let blue = u32::from(image.rgba[offset + 2]);
+                ((red * 54 + green * 183 + blue * 19) >> 8) as u8
+            })
+        })
+        .collect::<Vec<_>>();
+    let size = GUESS_SIZE as usize;
+    let mut wall = vec![false; luminance.len()];
+    let mut queue = std::collections::VecDeque::new();
+    for index in 0..luminance.len() {
+        let x = index % size;
+        let y = index / size;
+        if (x == 0 || y == 0 || x + 1 == size || y + 1 == size) && luminance[index] >= 96 {
+            wall[index] = true;
+            queue.push_back(index);
+        }
+    }
+    while let Some(index) = queue.pop_front() {
+        let x = index % size;
+        let y = index / size;
+        for neighbor in [
+            (x > 0).then(|| index - 1),
+            (x + 1 < size).then(|| index + 1),
+            (y > 0).then(|| index - size),
+            (y + 1 < size).then(|| index + size),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !wall[neighbor] && luminance[neighbor] >= 96 {
+                wall[neighbor] = true;
+                queue.push_back(neighbor);
+            }
+        }
+    }
+    blur_guess(
+        luminance
+            .into_iter()
+            .zip(wall)
+            .map(|(luminance, wall)| {
+                if wall {
+                    0
+                } else {
+                    luminance
+                        .saturating_sub(24)
+                        .saturating_mul(8)
+                        .min(136_u8.saturating_sub(luminance).saturating_mul(8))
+                }
+            })
+            .collect(),
+    )
+}
+
+fn blur_guess(mask: Vec<u8>) -> Vec<u8> {
+    let size = GUESS_SIZE as usize;
+    const RADIUS: isize = 6;
+    const WEIGHT_SUM: u32 = 49;
+    let mut horizontal = vec![0; mask.len()];
+    let mut blurred = vec![0; mask.len()];
+    for y in 0..size {
+        for x in 0..size {
+            let sum = (-RADIUS..=RADIUS).fold(0_u32, |sum, offset| {
+                let source_x = (x as isize + offset).clamp(0, size as isize - 1) as usize;
+                let weight = (RADIUS + 1 - offset.abs()) as u32;
+                sum + u32::from(mask[y * size + source_x]) * weight
+            });
+            horizontal[y * size + x] = (sum / WEIGHT_SUM) as u8;
+        }
+    }
+    for y in 0..size {
+        for x in 0..size {
+            let sum = (-RADIUS..=RADIUS).fold(0_u32, |sum, offset| {
+                let source_y = (y as isize + offset).clamp(0, size as isize - 1) as usize;
+                let weight = (RADIUS + 1 - offset.abs()) as u32;
+                sum + u32::from(horizontal[source_y * size + x]) * weight
+            });
+            blurred[y * size + x] = (sum / WEIGHT_SUM) as u8;
+        }
+    }
+    blurred
 }
 
 fn to_display(value: f32) -> f32 {
@@ -1065,5 +1162,29 @@ mod tests {
         let mut scene = room(false);
         scene.transmission_masks.clear();
         assert!(Windows::new(&scene).is_none());
+    }
+
+    #[test]
+    fn guessed_glass_leaves_out_wall_and_painted_frame() {
+        let mut rgba = vec![200; 5 * 5 * 4];
+        for y in 1..4 {
+            for x in 1..4 {
+                rgba[(y * 5 + x) * 4..(y * 5 + x + 1) * 4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        rgba[(2 * 5 + 2) * 4..(2 * 5 + 3) * 4].copy_from_slice(&[40, 70, 140, 255]);
+        let mask = guess_glass(&TextureImage {
+            width: 5,
+            height: 5,
+            logical_width: 5,
+            logical_height: 5,
+            rgba,
+            mips: Vec::new(),
+        });
+
+        assert_eq!(mask.len(), (GUESS_SIZE * GUESS_SIZE) as usize);
+        assert_eq!(mask[0], 0);
+        assert_eq!(mask[64 * GUESS_SIZE as usize + 32], 0);
+        assert!(mask[64 * GUESS_SIZE as usize + 64] > 200);
     }
 }

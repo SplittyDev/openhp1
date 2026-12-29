@@ -12,7 +12,7 @@ use crate::Camera;
 use super::super::super::DEPTH_FORMAT;
 use super::{
     VolumetricInstance,
-    shadow::{DirectionalShadow, ShadowChangeBounds},
+    casters::{ShadowCasters, ShadowChangeBounds},
 };
 
 // ponytail: Fixed local-light budget; make shadow allocation dynamic if authored scenes exceed it.
@@ -219,7 +219,7 @@ impl PointShadowRenderer {
                 module: &shader,
                 entry_point: Some("vertex_shadow"),
                 compilation_options: Default::default(),
-                buffers: &[Some(DirectionalShadow::vertex_layout())],
+                buffers: &[Some(ShadowCasters::vertex_layout())],
             },
             primitive: wgpu::PrimitiveState {
                 front_face: wgpu::FrontFace::Cw,
@@ -326,9 +326,9 @@ impl PointShadowRenderer {
     pub(super) fn render(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        geometry: &DirectionalShadow,
+        casters: &ShadowCasters,
     ) -> usize {
-        if self.selected.is_empty() || !geometry.has_geometry() {
+        if self.selected.is_empty() || casters.is_empty() {
             return 0;
         }
         let mut pass_count = 0;
@@ -354,7 +354,7 @@ impl PointShadowRenderer {
                 });
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &face.bind_group, &[]);
-                geometry.draw_geometry(&mut pass);
+                casters.draw(&mut pass);
                 pass_count += 1;
             }
             self.dirty[shadow_index] = false;
@@ -374,11 +374,7 @@ fn shadow_map_needs_render(
             .any(|bounds| bounds.intersects_cube(source.position, source.radius))
 }
 
-fn point_sources(
-    scene: &RenderScene,
-    texture_colors: &HashMap<usize, Vec3>,
-    lamps: bool,
-) -> Vec<PointSource> {
+fn point_sources(scene: &RenderScene, texture_colors: &HashMap<usize, Vec3>) -> Vec<PointSource> {
     let coronas = scene
         .coronas
         .iter()
@@ -391,13 +387,11 @@ fn point_sources(
         .iter()
         .flat_map(|lightmap| &lightmap.lights)
         .filter(|light| {
-            let visible_emitter = lamps
-                && (light.source_texture.is_some() || coronas.contains_key(&light.actor_index));
             let authored_volume =
                 light.brightness != 0 && light.volume_radius != 0 && light.volume_brightness != 0;
             light.actor_index != usize::MAX
                 && light.effect != 4
-                && (visible_emitter || authored_volume)
+                && authored_volume
                 && seen.insert(light.actor_index)
         })
         .map(|light| {
@@ -427,13 +421,12 @@ fn point_sources(
         .collect()
 }
 
-/// The lights that haze shows, with flames and lamps only if `lamps`.
+/// The lights around which a level places fog.
 pub(super) fn point_fixtures(
     scene: &RenderScene,
     texture_colors: &HashMap<usize, Vec3>,
-    lamps: bool,
 ) -> Vec<PointFixture> {
-    cluster_sources(point_sources(scene, texture_colors, lamps))
+    cluster_sources(point_sources(scene, texture_colors))
 }
 
 // ponytail: Scene light counts are small; replace this O(n²) grouping only if profiling says so.
@@ -536,7 +529,7 @@ fn point_source(
         position: light.location,
         color,
         radius: if source_sprite {
-            super::volume_radius(light, None)
+            super::volume_radius(light)
         } else {
             light.world_radius.clamp(150.0, MAX_SCATTERING_RADIUS)
         },
@@ -690,6 +683,7 @@ mod tests {
     fn clustered_sprite_flames_use_compact_shared_volumes() {
         let mut candle = light(64);
         candle.source_texture = Some(0);
+        candle.volume_radius = 1;
         let single = fixture(vec![point_source(&candle, Vec3::ONE, true, true)]);
         let sources = (0..3)
             .map(|actor_index| {
@@ -877,51 +871,6 @@ mod tests {
                 .iter()
                 .all(|fixture| fixture.actor_indices.len() == 1)
         );
-    }
-
-    #[test]
-    #[ignore = "requires local original game files"]
-    fn tut1_fixture_types_keep_distinct_shadow_profiles() {
-        let level =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res/Maps/Lev_Tut1.unr");
-        let scene =
-            openhp1_scene::LoadedScene::load(level, &openhp1_scene::GameProfile::HP1.settings())
-                .unwrap();
-        let fixtures = point_fixtures(
-            &scene.render,
-            &super::super::source_texture_colors(&scene.render),
-            true,
-        );
-        let chandelier = fixtures
-            .iter()
-            .find(|fixture| fixture.actor_indices.len() >= 20)
-            .unwrap();
-        let candleholder = fixtures
-            .iter()
-            .find(|fixture| {
-                fixture.actor_indices.len() == 3
-                    && fixture.sources.iter().all(|source| source.source_sprite)
-            })
-            .unwrap();
-        let candle = fixtures
-            .iter()
-            .find(|fixture| fixture.actor_indices.len() == 1 && fixture.sources[0].source_sprite)
-            .unwrap();
-        let corona_fixture = fixtures
-            .iter()
-            .find(|fixture| fixture.actor_indices.len() == 1 && !fixture.sources[0].source_sprite)
-            .unwrap();
-
-        assert_eq!(chandelier.sources.len(), MAX_FIXTURE_SAMPLES);
-        assert_eq!(chandelier.sources[0].radius, DENSE_FIXTURE_RADIUS);
-        assert!(fixture_energy_scale(chandelier) <= 0.05);
-        assert_eq!(candleholder.sources.len(), 3);
-        assert_eq!(candleholder.sources[0].radius, 50.0);
-        assert_eq!(fixture_energy_scale(candleholder), 1.0 / 3.0);
-        assert_eq!(candle.sources[0].radius, 50.0);
-        assert_eq!(fixture_energy_scale(candle), 1.0 / 3.0);
-        assert_eq!(corona_fixture.sources[0].radius, MAX_SCATTERING_RADIUS);
-        assert_eq!(fixture_energy_scale(corona_fixture), 1.0);
     }
 
     #[test]

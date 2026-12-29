@@ -123,15 +123,6 @@ impl Default for DisplaySettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VolumetricTuning {
     pub debug_view: VolumetricDebugView,
-    pub shaft_intensity: f32,
-    pub shaft_tilt_degrees: f32,
-    pub shaft_saturation: f32,
-    pub shaft_anisotropy: f32,
-    pub shaft_projection: f32,
-    pub dust_size: f32,
-    pub dust_density: u32,
-    pub dust_opacity: f32,
-    pub dust_speed: f32,
     pub haze_size: f32,
     pub haze_density: f32,
     pub haze_opacity: f32,
@@ -144,26 +135,16 @@ pub enum VolumetricDebugView {
     #[default]
     Composite,
     Scattering,
-    ApertureMask,
-    DirectionalVisibility,
     LocalVisibility,
 }
 
 impl VolumetricDebugView {
-    pub const ALL: [Self; 5] = [
-        Self::Composite,
-        Self::Scattering,
-        Self::ApertureMask,
-        Self::DirectionalVisibility,
-        Self::LocalVisibility,
-    ];
+    pub const ALL: [Self; 3] = [Self::Composite, Self::Scattering, Self::LocalVisibility];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Composite => "Composite",
             Self::Scattering => "Scattering only",
-            Self::ApertureMask => "Window mask",
-            Self::DirectionalVisibility => "Directional visibility",
             Self::LocalVisibility => "Local-light visibility",
         }
     }
@@ -177,15 +158,6 @@ impl Default for VolumetricTuning {
     fn default() -> Self {
         Self {
             debug_view: VolumetricDebugView::Composite,
-            shaft_intensity: 1.0,
-            shaft_tilt_degrees: 20.0,
-            shaft_saturation: 1.5,
-            shaft_anisotropy: 0.4,
-            shaft_projection: 0.005,
-            dust_size: 2.0,
-            dust_density: 128,
-            dust_opacity: 0.5,
-            dust_speed: 20.0,
             haze_size: 30.0,
             haze_density: 2.0,
             haze_opacity: 1.0,
@@ -234,6 +206,7 @@ pub struct RendererSettings {
     pub ambient_occlusion: AmbientOcclusion,
     pub antialiasing: Antialiasing,
     pub bloom: bool,
+    /// Shows the fog that levels place around some lights.
     pub volumetric_lighting: bool,
     /// Lights actors per pixel instead of per vertex.
     pub actor_pixel_lighting: bool,
@@ -334,15 +307,6 @@ mod tests {
             VolumetricTuning::default(),
             VolumetricTuning {
                 debug_view: VolumetricDebugView::Composite,
-                shaft_intensity: 1.0,
-                shaft_tilt_degrees: 20.0,
-                shaft_saturation: 1.5,
-                shaft_anisotropy: 0.4,
-                shaft_projection: 0.005,
-                dust_size: 2.0,
-                dust_density: 128,
-                dust_opacity: 0.5,
-                dust_speed: 20.0,
                 haze_size: 30.0,
                 haze_density: 2.0,
                 haze_opacity: 1.0,
@@ -351,7 +315,7 @@ mod tests {
         );
         assert_eq!(
             VolumetricDebugView::ALL.map(VolumetricDebugView::shader_id),
-            [0, 1, 2, 3, 4]
+            [0, 1, 2]
         );
         assert_eq!("modern".parse(), Ok(RendererMode::Modern));
         assert_eq!("cLaSsIc".parse(), Ok(RendererMode::Classic));

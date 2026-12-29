@@ -415,7 +415,7 @@ fn graphics_ui(ui: &mut egui::Ui, settings: &mut GraphicsSettings) {
                     ui.checkbox(&mut settings.renderer.bloom, "");
                     ui.end_row();
 
-                    ui.label("Volumetric lighting");
+                    ui.label("Fog");
                     ui.checkbox(&mut settings.renderer.volumetric_lighting, "");
                     ui.end_row();
 

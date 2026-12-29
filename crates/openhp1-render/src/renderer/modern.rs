@@ -18,7 +18,6 @@ mod volumetric;
 use aa::AaRenderer;
 use ao::AoRenderer;
 use volumetric::VolumetricRenderer;
-pub(super) use volumetric::aperture_mask;
 
 pub(super) const COMPOSITE_SHADER: &str = concat!(
     include_str!("../shaders/modern/fullscreen.wgsl"),
@@ -233,9 +232,9 @@ impl ModernRenderer {
             "fragment_bloom_vertical",
             HDR_FORMAT,
         );
-        let volumetrics = settings.volumetric_lighting.then(|| {
-            VolumetricRenderer::new(device, queue, size, depth_view, scene, !settings.lamp_glow)
-        });
+        let volumetrics = settings
+            .volumetric_lighting
+            .then(|| VolumetricRenderer::new(device, depth_view, scene));
 
         Self {
             volumetrics,
@@ -281,7 +280,7 @@ impl ModernRenderer {
         let bloom_b = BloomTarget::new(device, bloom_size(size), "OpenHP1 bloom B");
         self.ao.resize(device, size, depth_view, &scene_view);
         if let Some(volumetrics) = &mut self.volumetrics {
-            volumetrics.resize(device, size, depth_view);
+            volumetrics.resize(device, depth_view);
         }
         if let Some(aa) = &mut self.aa {
             aa.resize(device, size);
@@ -318,12 +317,6 @@ impl ModernRenderer {
             .map_or(VolumetricDebugView::Composite, |_| tuning.debug_view);
         if let Some(volumetrics) = &mut self.volumetrics {
             volumetrics.set_tuning(tuning);
-        }
-    }
-
-    pub(super) fn set_window_shafts(&mut self, scene: &RenderScene, enabled: bool) {
-        if let Some(volumetrics) = &mut self.volumetrics {
-            volumetrics.set_window_shafts(scene, enabled);
         }
     }
 

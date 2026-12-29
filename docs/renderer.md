@@ -342,10 +342,8 @@ modern post pass provides:
 - selectable FXAA or three-pass SMAA 1x after tone mapping, with SMAA enabled
   by default;
 - authored UE1 coronas drawn through the original persistent visibility cache;
-- depth-clipped HDR volumetric scattering for authored UE1 fog volumes,
-  visible `bCorona` sources, and textured light sprites such as candle flames;
-- shadowed world-space sunlight shafts on maps that contain both a
-  `SkyZoneInfo` and fake-backdrop portal surfaces;
+- optional depth-clipped HDR scattering for the fog volumes that levels place
+  around their lights;
 - quarter-resolution HDR bright extraction with separable bloom blur that
   excludes ordinary sub-white texture detail; and
 - sRGB output encoding followed by hue-preserving display-space contrast and
@@ -363,22 +361,20 @@ composite similarly avoids AO and bloom texture reads when those effects are
 disabled; enabled paths keep the same sampling and arithmetic order.
 
 Modern-only HDR, sampleable-depth, post-processing, bloom, AO, and
-volumetric resources are created only for `RendererMode::Modern`. Each unique
-eligible light draws one projected sphere. Authored UE1 volumes use UE1's
-analytic fog-sphere density integral; visible corona and textured light sources
-use a compact, low-energy inverse-square profile concentrated near the source.
-Textured sources use the sprite's chroma and a smaller profile so multi-flame
-fixtures do not stack into a white fog volume.
-Invisible fill lights used only to shape baked illumination do not become
-visible fog orbs.
-Legacy corona sprites remain enabled alongside optional Modern volumetrics,
-matching the original renderer's independent sprite and volume paths.
-When volumetric lighting is disabled, scene updates and frame preparation skip
-the unused volumetric renderer entirely; changing the setting rebuilds the
-renderer. When it is enabled, sprite-derived light colors are cached per unique
-source texture and recomputed only when `update_textures` reports that texture
-as changed. Animated geometry therefore does not repeatedly scan unchanged
-sprite pixels.
+volumetric resources are created only for `RendererMode::Modern`.
+
+`VolumetricLighting` draws only the fog that a level places: lights with both
+`VolumeRadius` and `VolumeBrightness`. In the shipped games those are in
+`Lev2_fire1` and `Lev2_Fire2` of HP1, and in `Adv3DungeonQuest`, `Adv8Forest`,
+`Adv9Aragog` and `Ch6WizardCard` of HP2. The light of windows and lamps in the
+air belongs to [Godrays](#godrays), [Dust](#dust) and [Lamp glow](#lamp-glow).
+Each fog light draws one projected sphere with UE1's analytic fog-sphere density
+integral. Legacy corona sprites stay independent of it, as in the original
+renderer.
+When the setting is off, Modern does not construct the volumetric renderer and
+skips all its updates and passes; changing the setting rebuilds the renderer.
+Sprite-derived light colors are cached per unique source texture and recomputed
+only when `update_textures` reports that texture as changed.
 Scene depth terminates the ray, and the result enters the HDR scene before bloom
 and tone mapping. Unshadowed fallback volumes retain the analytic integral;
 shadowed sources use a bounded march. The classic scene shader, uniform layout,
@@ -391,55 +387,6 @@ selected slot but does not otherwise invalidate a point shadow. Changed caster
 bounds include both the old and new triangle positions, so moving geometry
 cannot leave stale depth behind.
 
-After shadow generation and froxel compute complete, froxel composite,
-directional shafts and local volumes draw in that order inside one additive HDR
-render pass. None samples the updated HDR attachment, so the merge preserves
-the previous draw order while avoiding intermediate attachment stores and
-loads on tile-based GPUs.
-
-Directional shafts use a renderer-owned four-layer shadow map over opaque scene
-geometry and a camera-aligned `rgba16float` froxel volume. At the normal
-1024x768 internal resolution the volume is 128x96x64, with exponential depth
-slices from the camera near plane to the shaft distance. Each froxel evaluates
-the visible window portals, their stained-glass transmission masks, and the
-matching directional shadow layer. Because the original maps provide no sun,
-the renderer uses a shallow synthetic indoor-sun direction and reflects it
-inward for windows on opposing walls; its horizontal travel remains greater
-than its downward travel so high windows illuminate across the room rather than
-falling directly into the nearby floor. It samples a two-octave world-space
-density field and integrates single scattering front-to-back with Beer-Lambert
-transmittance, a moderate Henyey-Greenstein phase function, and fixed high
-scattering albedo. The completed 3D volume is trilinearly sampled at scene depth
-and added to the HDR scene.
-
-The source triangles only bound light injection; Composite and Scattering modes
-never render their extruded faces. Every triangle retains full source strength
-so the complete authored window surface emits, while each froxel back-projects
-to the source UV and samples the original stained-glass RGB beside the derived
-transmission mask. The triangle's authored lightmap hue then tints that spatial
-color, so neutral glass inherits the blue or red visible on the lit window
-without reducing multicolor glass to one averaged color. This keeps multicolor windows spatially distinct, anchors
-haze in the room as the camera moves, lets nearer air attenuate farther
-scattering, and removes the camera-facing translucent-prism appearance. See
-[`research/window-volumetric-lighting.md`](research/window-volumetric-lighting.md)
-for the production-engine comparison and staged design.
-A game frontend can turn these synthetic window and sky shafts off
-(`Frontend::WINDOW_SHAFTS`, applied through `Renderer::set_window_shafts`).
-HP2 does, because it authors its own shafts as translucent `LightRay` actors
-that every renderer draws as retail's cards; see
-[`hp2-light-shafts.md`](hp2-light-shafts.md).
-
-In the composite view, each window's affine texture mapping is also projected
-across the complete authored surface rather than clipped to its individual BSP
-triangles, then adds a low-energy, one-sided, shadowed window-shaped footprint
-to the HDR scene.
-The aperture mask and transmitted RGB are prefiltered with a 13-tap separable
-tent kernel, retaining fractional transmission while diffusing fine painted
-detail into broader stained-glass color fields. A nine-tap mask filter then
-grows from 1.5 to 8 texels with distance from the window. A nine-tap shadow
-filter grows from 2 to 12 shadow texels, while the surface-cookie boundary fades
-from 3 to 12 screen pixels. This approximates the softer transmission and
-penumbra produced by stained glass without exposing BSP triangle edges.
 Fake-backdrop surfaces are authored sky openings. The fixed shipped
 maps do not mark indoor stained-glass windows, so the scene loader also marks
 surface textures whose qualified name contains a `Window`, `Windows`,
@@ -448,83 +395,40 @@ surface textures whose qualified name contains a `Window`, `Windows`,
 from automatic window classification, while every texture in the
 `Hub2_Greenhouse` package is excluded from volumetric lighting; all remain
 available to inspection tools.
-Classified window textures feed a renderer-owned 128-pixel RGBA aperture array
-built at runtime from the original RGB and derived transmission. When a matching
-mask exists under `window_masks/`, the scene loader embeds and supplies that
-authored grayscale transmission. Other windows
-retain the luminance fallback, which flood-fills border-connected wall and keeps
-mid-luminance glass inside the painted frame. The shaft march projects each
-sample back through the opening's authored texture coordinates and samples its
-color from the original texture, so painted mullions split and tint the light
-without shipping the original pixels. Fake-backdrop sky openings use a fully
-transmissive mask.
-Only source triangles whose light volumes intersect the camera frustum are
-injected, capped at the 128 nearest triangles. Opaque walls and props shadow the
-resulting volume.
-The accumulation is forward-weighted along the light-to-camera path and uses
-additive HDR scattering with no scene-wide extinction, retaining values for
-bloom and tone mapping without tinting the whole room.
-When volumetric lighting is disabled, Modern does not construct or resize its
-shadow, froxel, or scattering resources and skips all scene updates, frame
-preparation, compute, and draw work for the effect.
-Window shafts and local volumetric sources share a slowly drifting world-space
-density field with configurable haze cells. Window shafts also carry
-sparse world-space motes inside their authored prisms. Their soft, mostly tiny
-elliptical profiles vary in size and brightness and drift locally rather than
-streaming down the shaft. Scene depth and the sun shadow map clip them to the
-lit volume. Both layers pause with the rest of the scene.
+When a matching mask exists under `window_masks/`, the scene loader embeds and
+supplies that authored grayscale transmission to
+[Window light](#window-light). Other windows use a luminance fallback, which
+flood-fills border-connected wall and keeps mid-luminance glass inside the
+painted frame.
 
-The map viewer exposes live window-shaft intensity, downward tilt, saturation,
-anisotropy, and surface-projection strength plus dust size, density, opacity,
-and drift controls,
-plus haze field size, density, opacity, and speed. These are temporary tuning
-controls and do not change `OpenHP1.ini`. Its volumetric view selector can show
-the normal composite, scattering alone on black, the projected window mask,
-directional shadow visibility, or local-light shadow visibility. Visibility
-views use green for light-visible samples and red for blocked samples, while the
-mask view uses white for transmission. Local visibility isolates the nearest
-shadowed local light so overlapping authored ranges do not add into yellow;
-moving the camera near another source selects it. Window shafts default to
-intensity `1.0`, downward tilt `20 degrees`, saturation `1.5`, anisotropy `0.4`,
-and surface projection `0.005`. The shared defaults are dust size `2 px`,
-density `128`, opacity `0.5`, and drift `20.0`; haze size `30 units`, density
-`2.0`, opacity `1.0`, and speed `25 units/s`.
+Fog shares a slowly drifting world-space density field, which pauses with the
+rest of the scene. The map viewer exposes its size, density, opacity, and speed.
+These are temporary tuning controls and do not change `OpenHP1.ini`; they
+default to `30 units`, `2.0`, `1.0`, and `25 units/s`. The viewer can also show
+the fog alone on black, or the shadow visibility of the nearest fog light, with
+green for visible samples and red for blocked ones.
 
-Local volumetric sources outside the shadow budget retain their compact HDR
-halos. Up to twenty nearest visible emitters or explicitly authored fog lights
-use their authored UE1 lighting radius capped to a 300-unit fog extent, receive
-renderer-owned cube shadow maps, and use a bounded 32-sample
-world-space scattering march, forward-weighted along the light-to-camera path.
-Visible fixture colors retain half their source saturation, and their radial
-density uses a softened core with a smooth edge fade instead of a hard bright
-sphere.
+Up to twenty of the nearest visible fog lights use their authored UE1 lighting
+radius capped to a 300-unit extent, receive renderer-owned cube shadow maps, and
+use a bounded 32-sample world-space scattering march, forward-weighted along the
+light-to-camera path. The others keep the analytic sphere. The radial density
+uses a softened core with a smooth edge fade instead of a hard bright sphere.
+Fog lights that also show a sprite or corona retain half their source
+saturation.
 Near a local source, bright textured fixture triangles transmit while darker
 triangles remain two-sided shadow casters, so a lamp's panes shape the volume
 and its metal frame splits it into rays. Geometry farther from the source stays
 fully opaque regardless of its texture.
-Nearby emitters belonging to one physical fixture share at most three shadowed
-samples. Three-emitter corona lanterns retain their authored output. Sprite-only
-candles instead use a compact 50-unit fog extent and one-third emitter energy
-per flame, with each fixture capped at one emitter's total energy. Dense
-multi-candle chandeliers cannot consume the entire shadow budget or add the same
-fixture's haze dozens of times; they use a 150-unit fog extent.
-This budget keeps candles and chandeliers responsive without turning invisible
-level-lighting helpers into disembodied fog or rendering a shadow cube for every
-light in a room.
-
-Each directional shadow projection is snapped to shadow-map texels so subtle
-shafts do not crawl when the camera moves. Directional rays are bounded by
-opening prisms. Local rays integrate only samples visible from their light;
+Nearby fog lights with a visible sprite or corona share at most three shadowed
+samples per cluster, so a dense group cannot consume the entire shadow budget.
+Local rays integrate only samples visible from their light;
 lights selected for cube shadow maps are removed from the unshadowed fallback
 pass so geometry leaves genuinely dark air behind it. Lights beyond the fixed
 shadow budget retain the compact fallback. The cube-shadow allocator ranks
 frustum-intersecting fixtures with a clear BSP line to the camera first, then
 by projected screen influence, so nearby lights behind walls do not displace a
 larger visible beam. Obstructed fixtures remain eligible when budget remains.
-Directional opening prisms are tested against the opaque camera depth every
-frame; two consecutive hidden results remove a prism from the portal and
-direction budgets, while every hidden prism continues to be queried and a
-camera inside the prism always keeps it visible. Local corpus inspection confirms
+Local corpus inspection confirms
 `Lev_Tut1`, `Lev_Tut2`, and `Lev_Tut3` contain classified window apertures,
 while `Lev3_Dungeon` contains none; `Furnacewindow` in `Lev3_DungeonB` is
 explicitly excluded.
@@ -588,8 +492,7 @@ Modern BSP lighting follows runtime light brightness, position, and spotlight
 rotation changes through `RenderScene`; the volumetric instances follow those
 same runtime changes. Mesh actors are lit as described in
 [Actor lighting and shadows](#actor-lighting-and-shadows).
-The volumetric pass is camera-depth-aware and sunlight shafts use
-direction-specific shadow maps. A bounded set of nearby local lights uses cube
+The fog pass is camera-depth-aware. A bounded set of nearby fog lights uses cube
 shadow maps over the same opaque scene geometry, including BSP and actor meshes.
 Diffuse GI, DDGI volumes, specular materials, and reflection probes are not yet
 implemented. Future GI and
@@ -672,8 +575,7 @@ the setting on bakes again.
 ### Window light
 
 `WindowLight` is a Modern enhancement without original counterpart. Windows glow
-and cast their picture into the room. It is independent of
-`VolumetricLighting`, which draws beams in the air.
+and cast their picture into the room.
 
 - **Windows.** Any static surface whose material is a `volumetric_source`, except
   backdrops, is a window. Pieces the BSP cut from one window are joined again
@@ -708,8 +610,8 @@ and cast their picture into the room. It is independent of
 ### Godrays
 
 `Godrays` is a Modern enhancement without original counterpart. It shows the
-light of `WindowLight` in the air and needs that setting. While it is on, the
-window shafts of `VolumetricLighting` stay off.
+light of `WindowLight` in the air and needs that setting. Openings to
+the sky show no beams; only windows with glass do.
 
 - **Boxes.** A window's light fills a box slanted along the light, as long as the
   longest of its traced distances. Boxes outside the view are skipped.
@@ -753,8 +655,7 @@ Actors and movers do not shade dust, and mirrors do not show it.
 ### Lamp glow
 
 `LampGlow` is a Modern enhancement without original counterpart. It shows a soft
-halo around flames and lamps. While it is on, `VolumetricLighting` keeps its
-authored fog volumes but shows no haze around flames and lamps.
+halo around flames and lamps.
 
 - **Lamps.** Only static lights that the level shows glow: those with a visible
   sprite or a textured corona. HP1 marks its candles and torches this way, often

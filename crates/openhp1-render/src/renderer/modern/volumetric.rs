@@ -12,15 +12,11 @@ use crate::{Camera, VolumetricDebugView, VolumetricTuning};
 
 use super::HDR_FORMAT;
 
-mod froxel;
-mod occlusion;
+mod casters;
 mod point_shadow;
-mod shadow;
 
-use froxel::FroxelVolume;
+use casters::ShadowCasters;
 use point_shadow::{MAX_POINT_SHADOWS, PointShadowRenderer, fixture_energy_scales, point_fixtures};
-use shadow::DirectionalShadow;
-pub(in crate::renderer) use shadow::aperture_mask;
 
 const SHADER: &str = concat!(
     include_str!("../../shaders/modern/volumetric_noise.wgsl"),
@@ -79,9 +75,9 @@ impl From<&RenderLight> for VolumetricLightKey {
     }
 }
 
+/// Draws the fog that levels place around their lights.
 pub(super) struct VolumetricRenderer {
-    shadow: DirectionalShadow,
-    froxel: FroxelVolume,
+    casters: ShadowCasters,
     point_shadows: PointShadowRenderer,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
@@ -98,23 +94,17 @@ pub(super) struct VolumetricRenderer {
     coronas: Vec<Corona>,
     light_inputs_dirty: bool,
     tuning: VolumetricTuning,
-    /// Whether flames and lamps show haze, and not only authored fog.
-    lamps: bool,
 }
 
 impl VolumetricRenderer {
     pub(super) fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        viewport_size: [u32; 2],
         depth_view: &wgpu::TextureView,
         scene: &RenderScene,
-        lamps: bool,
     ) -> Self {
         let texture_colors = source_texture_colors(scene);
-        let fixtures = point_fixtures(scene, &texture_colors, lamps);
-        let shadow = DirectionalShadow::new(device, queue, depth_view, scene);
-        let froxel = FroxelVolume::new(device, viewport_size, depth_view, &shadow);
+        let fixtures = point_fixtures(scene, &texture_colors);
+        let casters = ShadowCasters::new(device, scene);
         let point_shadows =
             PointShadowRenderer::new(device, fixtures.clone(), scene.corona_visibility.clone());
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -182,8 +172,7 @@ impl VolumetricRenderer {
             immediate_size: 0,
         });
         let pipeline = pipeline(device, &pipeline_layout, &shader);
-        let (instance_actor_indices, instances) =
-            instances(scene, &texture_colors, &fixtures, lamps);
+        let (instance_actor_indices, instances) = instances(scene, &fixtures);
         let instance_count = instances.len();
         let instance_buffer = instance_buffer(device, &instances);
         let point_volume_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -194,8 +183,7 @@ impl VolumetricRenderer {
         });
         let tuning = VolumetricTuning::default();
         Self {
-            shadow,
-            froxel,
+            casters,
             point_shadows,
             uniform,
             layout,
@@ -208,7 +196,6 @@ impl VolumetricRenderer {
             point_volume_buffer,
             point_volume_count: 0,
             texture_colors,
-            lamps,
             light_keys: volumetric_light_keys(scene),
             coronas: scene.coronas.clone(),
             light_inputs_dirty: false,
@@ -218,19 +205,9 @@ impl VolumetricRenderer {
 
     pub(super) fn set_tuning(&mut self, tuning: VolumetricTuning) {
         self.tuning = tuning;
-        self.shadow.set_tuning(tuning);
     }
 
-    pub(super) fn set_window_shafts(&mut self, scene: &RenderScene, enabled: bool) {
-        self.shadow.set_window_shafts(scene, enabled);
-    }
-
-    pub(super) fn resize(
-        &mut self,
-        device: &wgpu::Device,
-        viewport_size: [u32; 2],
-        depth_view: &wgpu::TextureView,
-    ) {
+    pub(super) fn resize(&mut self, device: &wgpu::Device, depth_view: &wgpu::TextureView) {
         self.bind_group = bind_group(
             device,
             &self.layout,
@@ -239,9 +216,6 @@ impl VolumetricRenderer {
             &self.point_shadows.view,
             &self.point_shadows.sampler,
         );
-        self.shadow.resize(device, depth_view);
-        self.froxel
-            .resize(device, viewport_size, depth_view, &self.shadow);
     }
 
     pub(super) fn update(&mut self, queue: &wgpu::Queue, scene: &RenderScene) -> bool {
@@ -250,9 +224,8 @@ impl VolumetricRenderer {
             || !volumetric_light_keys_match(scene, &self.light_keys);
         let fixtures = if light_inputs_changed {
             refresh_source_texture_colors(&mut self.texture_colors, scene);
-            let fixtures = point_fixtures(scene, &self.texture_colors, self.lamps);
-            let (instance_actor_indices, instances) =
-                instances(scene, &self.texture_colors, &fixtures, self.lamps);
+            let fixtures = point_fixtures(scene, &self.texture_colors);
+            let (instance_actor_indices, instances) = instances(scene, &fixtures);
             if instances.len() != self.instances.len() {
                 return false;
             }
@@ -265,7 +238,7 @@ impl VolumetricRenderer {
         } else {
             None
         };
-        let Some(shadow_changes) = self.shadow.update(queue, scene) else {
+        let Some(shadow_changes) = self.casters.update(queue, scene) else {
             return false;
         };
         self.point_shadows.update(fixtures, shadow_changes);
@@ -317,16 +290,6 @@ impl VolumetricRenderer {
                 ],
             }),
         );
-        self.shadow
-            .prepare(queue, camera, aspect, viewport_size, elapsed_time);
-        self.froxel.prepare(
-            queue,
-            camera,
-            aspect,
-            elapsed_time,
-            self.tuning,
-            &self.shadow,
-        );
         let (shadowed_actor_indices, point_volumes) =
             self.point_shadows.prepare(queue, camera, aspect);
         let instances = unshadowed_instances(
@@ -353,42 +316,11 @@ impl VolumetricRenderer {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
     ) -> usize {
-        let debug_view = self.tuning.debug_view;
-        let directional = debug_view != VolumetricDebugView::LocalVisibility;
-        let local = !matches!(
-            debug_view,
-            VolumetricDebugView::ApertureMask | VolumetricDebugView::DirectionalVisibility
-        );
-        let occlusion_passes = if directional {
-            self.shadow.render_occlusion(encoder)
-        } else {
-            0
-        };
-        let shadow_passes = if directional {
-            self.shadow.render(encoder)
-        } else {
-            0
-        };
-        let point_shadow_passes = if local {
-            self.point_shadows.render(encoder, &self.shadow)
-        } else {
-            0
-        };
-        let draw_froxel = self.froxel.has_scattering()
-            && matches!(
-                debug_view,
-                VolumetricDebugView::Composite | VolumetricDebugView::Scattering
-            );
-        let froxel_passes = if draw_froxel {
-            self.froxel.compute(encoder)
-        } else {
-            0
-        };
-        let draw_shafts = directional && self.shadow.has_visible_shafts();
-        let draw_local = local && (self.instance_count != 0 || self.point_volume_count != 0);
-        if !draw_froxel && !draw_shafts && !draw_local {
-            return occlusion_passes + shadow_passes + point_shadow_passes + froxel_passes;
+        let shadow_passes = self.point_shadows.render(encoder, &self.casters);
+        if self.instance_count == 0 && self.point_volume_count == 0 {
+            return shadow_passes;
         }
+        let debug_view = self.tuning.debug_view;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("OpenHP1 additive volumetric lighting pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -405,38 +337,28 @@ impl VolumetricRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if draw_froxel {
-            self.froxel.draw(&mut pass);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        if self.instance_count != 0 && debug_view != VolumetricDebugView::LocalVisibility {
+            pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
+            pass.draw(0..6, 0..self.instance_count as u32);
         }
-        if draw_shafts {
-            self.shadow.draw_shafts(&mut pass);
+        if self.point_volume_count != 0 {
+            pass.set_vertex_buffer(0, self.point_volume_buffer.slice(..));
+            let count = if debug_view == VolumetricDebugView::LocalVisibility {
+                1
+            } else {
+                self.point_volume_count
+            };
+            pass.draw(0..6, 0..count as u32);
         }
-        if draw_local {
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            if self.instance_count != 0 && debug_view != VolumetricDebugView::LocalVisibility {
-                pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-                pass.draw(0..6, 0..self.instance_count as u32);
-            }
-            if self.point_volume_count != 0 {
-                pass.set_vertex_buffer(0, self.point_volume_buffer.slice(..));
-                let count = if debug_view == VolumetricDebugView::LocalVisibility {
-                    1
-                } else {
-                    self.point_volume_count
-                };
-                pass.draw(0..6, 0..count as u32);
-            }
-        }
-        occlusion_passes + shadow_passes + point_shadow_passes + froxel_passes + 1
+        shadow_passes + 1
     }
 }
 
 fn instances(
     scene: &RenderScene,
-    texture_colors: &HashMap<usize, Vec3>,
     fixtures: &[point_shadow::PointFixture],
-    lamps: bool,
 ) -> (Vec<usize>, Vec<VolumetricInstance>) {
     let mut seen = HashSet::new();
     let fixture_energy_scales = fixture_energy_scales(fixtures);
@@ -444,43 +366,25 @@ fn instances(
         .coronas
         .iter()
         .filter(|corona| corona.texture.is_some())
-        .map(|corona| (corona.actor_index, corona))
-        .collect::<HashMap<_, _>>();
-    scene
-        .realtime_lightmaps
-        .iter()
-        .flat_map(|lightmap| &lightmap.lights)
+        .map(|corona| corona.actor_index)
+        .collect::<HashSet<_>>();
+    volumetric_lights(scene)
         .filter(|light| {
             light.actor_index != usize::MAX
-                && light.light_type != 0
                 && (light.brightness != 0
                     || light.source_texture.is_some()
-                    || corona_lights.contains_key(&light.actor_index))
+                    || corona_lights.contains(&light.actor_index))
                 && light.effect != 4
-                && ((lamps
-                    && (light.source_texture.is_some()
-                        || corona_lights.contains_key(&light.actor_index)))
-                    || (light.volume_radius != 0 && light.volume_brightness != 0))
+                && light.volume_radius != 0
+                && light.volume_brightness != 0
                 && seen.insert(light.actor_index)
         })
         .map(|light| {
-            let corona = corona_lights.get(&light.actor_index).copied();
-            let sprite_color = light
-                .source_texture
-                .and_then(|texture| texture_colors.get(&texture))
-                .copied();
-            (
-                light.actor_index,
-                instance(
-                    light,
-                    corona,
-                    sprite_color,
-                    fixture_energy_scales
-                        .get(&light.actor_index)
-                        .copied()
-                        .unwrap_or(1.0),
-                ),
-            )
+            let energy_scale = fixture_energy_scales
+                .get(&light.actor_index)
+                .copied()
+                .unwrap_or(1.0);
+            (light.actor_index, instance(light, energy_scale))
         })
         .unzip()
 }
@@ -499,38 +403,15 @@ fn unshadowed_instances(
         .collect()
 }
 
-fn instance(
-    light: &RenderLight,
-    corona: Option<&openhp1_scene::Corona>,
-    sprite_color: Option<Vec3>,
-    energy_scale: f32,
-) -> VolumetricInstance {
-    let authored = light.volume_radius != 0 && light.volume_brightness != 0;
-    let sprite = light.source_texture.is_some() && corona.is_none();
-    let radius = volume_radius(light, corona);
-    let (color, fog, profile) = if authored {
-        let brightness =
-            f32::from(light.brightness) / 255.0 * f32::from(light.volume_brightness) / 64.0 * 5.0;
-        (
-            light.color() * brightness,
-            f32::from(light.volume_fog) / 255.0,
-            0.0,
-        )
-    } else {
-        let strength = if sprite { 0.002 } else { 0.02 };
-        (
-            local_scattering_color(corona.map_or_else(
-                || sprite_color.unwrap_or_else(|| light.source_color()),
-                |corona| corona.color,
-            )) * strength,
-            0.0,
-            1.0,
-        )
-    };
+fn instance(light: &RenderLight, energy_scale: f32) -> VolumetricInstance {
+    let brightness =
+        f32::from(light.brightness) / 255.0 * f32::from(light.volume_brightness) / 64.0 * 5.0;
     VolumetricInstance {
-        position_radius: [light.location.x, light.location.y, light.location.z, radius],
-        color_fog: (color * energy_scale).extend(fog).to_array(),
-        profile: [profile, 0.0, 0.0, 0.0],
+        position_radius: light.location.extend(volume_radius(light)).to_array(),
+        color_fog: (light.color() * brightness * energy_scale)
+            .extend(f32::from(light.volume_fog) / 255.0)
+            .to_array(),
+        profile: [0.0; 4],
     }
 }
 
@@ -539,14 +420,8 @@ fn local_scattering_color(color: Vec3) -> Vec3 {
     Vec3::splat(luminance).lerp(color, LOCAL_LIGHT_SATURATION)
 }
 
-fn volume_radius(light: &RenderLight, corona: Option<&openhp1_scene::Corona>) -> f32 {
-    if light.volume_radius != 0 && light.volume_brightness != 0 {
-        (f32::from(light.volume_radius) + 1.0) * 25.0
-    } else if light.source_texture.is_some() && corona.is_none() {
-        50.0
-    } else {
-        (75.0 * corona.map_or(1.0, |corona| corona.draw_scale.abs())).clamp(50.0, 150.0)
-    }
+fn volume_radius(light: &RenderLight) -> f32 {
+    (f32::from(light.volume_radius) + 1.0) * 25.0
 }
 
 fn source_texture_colors(scene: &RenderScene) -> HashMap<usize, Vec3> {
@@ -772,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn packs_authored_and_fallback_lights_once() {
+    fn only_lights_with_authored_fog_show_it_and_once() {
         let mut zero_brightness_corona = light(4, 0);
         zero_brightness_corona.brightness = 0;
         let mut visible_sprite = light(7, 0);
@@ -846,25 +721,12 @@ mod tests {
             vertex_opacities: Vec::new(),
             actor_lighting: Vec::new(),
         };
-        let texture_colors = source_texture_colors(&scene);
-        let fixtures = point_fixtures(&scene, &texture_colors, true);
-        let (actor_indices, instances) = instances(&scene, &texture_colors, &fixtures, true);
-        assert_eq!(actor_indices, [3, 4, 5, 7]);
-        assert_eq!(instances.len(), 4);
-        assert_eq!(&instances[0].position_radius[..3], &[1.0, 2.0, 3.0]);
-        assert_eq!(instances[0].position_radius[3], 200.0);
+        let fixtures = point_fixtures(&scene, &source_texture_colors(&scene));
+        let (actor_indices, instances) = instances(&scene, &fixtures);
+        assert_eq!(actor_indices, [3]);
+        assert_eq!(instances[0].position_radius, [1.0, 2.0, 3.0, 200.0]);
         assert!((instances[0].color_fog[3] - 128.0 / 255.0).abs() < 0.0001);
         assert_eq!(instances[0].profile[0], 0.0);
-        assert_eq!(instances[1].position_radius[3], 75.0);
-        assert_eq!(&instances[1].color_fog[..3], &[0.02; 3]);
-        assert_eq!(instances[1].color_fog[3], 0.0);
-        assert_eq!(instances[1].profile[0], 1.0);
-        assert_eq!(instances[2].position_radius[3], 75.0);
-        assert_eq!(instances[3].position_radius[3], 50.0);
-        assert!(instances[3].color_fog[0] > instances[3].color_fog[1]);
-        assert!(instances[3].color_fog[1] > instances[3].color_fog[2]);
-        assert!(instances[3].color_fog[2] > 0.0);
-        assert_eq!(instances[3].profile[0], 1.0);
     }
 
     #[test]
@@ -922,30 +784,5 @@ mod tests {
         .unwrap();
         assert_eq!(size_of::<VolumetricUniform>(), 192);
         assert_eq!(size_of::<VolumetricInstance>(), 48);
-    }
-
-    #[test]
-    #[ignore = "requires local original game files"]
-    fn local_corona_sources_reach_volumetric_lights() {
-        let level =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../res/Maps/Lev_Tut1.unr");
-        let scene =
-            openhp1_scene::LoadedScene::load(level, &openhp1_scene::GameProfile::HP1.settings())
-                .unwrap();
-        assert!(!scene.render.coronas.is_empty());
-        assert!(
-            scene
-                .render
-                .realtime_lightmaps
-                .iter()
-                .flat_map(|lightmap| &lightmap.lights)
-                .any(|light| light.source_texture.is_some() && light.brightness == 0)
-        );
-        let colors = source_texture_colors(&scene.render);
-        let fixtures = point_fixtures(&scene.render, &colors, true);
-        assert!(
-            instances(&scene.render, &colors, &fixtures, true).1.len()
-                >= scene.render.coronas.len()
-        );
     }
 }

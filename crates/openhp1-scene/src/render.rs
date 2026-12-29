@@ -324,8 +324,7 @@ pub struct SurfaceMaterial {
     /// Select point minification/magnification for the base texture.
     pub no_smooth: bool,
     pub unlit: bool,
-    /// Authored sky or corpus-identified window surface that can admit a
-    /// directional volumetric shaft.
+    /// Authored sky or corpus-identified window surface that can let light in.
     pub volumetric_source: bool,
     /// Render the scene reflected across this BSP surface.
     pub mirror: bool,

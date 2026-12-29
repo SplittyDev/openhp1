@@ -267,7 +267,7 @@ representative.
   path are separate.
 - **Zone/distance fog** uses `ZoneInfo` fog properties and remains a separate
   camera/zone feature.
-- **Modern volumetrics** are OpenHP1's optional ray-marched/froxel enhancement.
+- **Modern volumetrics** are OpenHP1's optional ray-marched enhancement.
   They globally gather authored `RenderLight` instances and render a volume in
   a later Modern-only pass; they neither populate actor vertices nor provide
   the fixed-function post-texture add

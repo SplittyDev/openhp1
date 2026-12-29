@@ -143,7 +143,6 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
         start,
         RunSetup {
             load_frontend: frontend_loader::<F>(),
-            window_shafts: F::WINDOW_SHAFTS,
             save_dir,
         },
     ))?;

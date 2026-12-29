@@ -2,6 +2,10 @@
 
 Research date: 2026-08-09
 
+Superseded: the froxel shafts described here have been removed. Windows now use
+the godrays described in [`../renderer.md`](../renderer.md#godrays). This note
+remains as a record of the comparison.
+
 Implementation note: the Stage 2 froxel MVP described below was implemented
 after live validation showed that Stage 1's corrected integration remained
 visually dominated by the independently rasterized portal prisms.

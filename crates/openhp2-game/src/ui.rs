@@ -14,11 +14,6 @@ impl Frontend for GameUi {
     // beside `-LOADGAME=` for a saved game.
     const NEW_GAME_MAP: &'static str = "PrivetDr.unr";
 
-    // HP2 authors its fake sunbeams as LightRay actors (HGame.u), drawn as
-    // retail's translucent cards, and places none on maps such as the Grounds.
-    // See docs/hp2-light-shafts.md.
-    const WINDOW_SHAFTS: bool = false;
-
     fn load(_context: &egui::Context, _load: FrontendLoad<'_>) -> Result<Self> {
         Ok(Self)
     }

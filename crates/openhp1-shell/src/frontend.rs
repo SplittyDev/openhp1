@@ -18,11 +18,6 @@ pub trait Frontend: Sized + 'static {
     /// directory.
     const NEW_GAME_MAP: &'static str;
 
-    /// Whether Modern volumetrics may add synthetic-sun shafts through sky
-    /// openings and name-classified windows. A game that authors its own
-    /// shafts turns this off so they are not doubled or invented elsewhere.
-    const WINDOW_SHAFTS: bool = true;
-
     fn load(context: &egui::Context, load: FrontendLoad<'_>) -> Result<Self>;
 
     /// Whether a menu or other full-screen UI currently owns input.

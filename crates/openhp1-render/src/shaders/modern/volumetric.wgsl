@@ -158,23 +158,12 @@ fn fragment_volume(input: VolumeOutput) -> @location(0) vec4<f32> {
                 world_step_length,
             );
         }
-    } else if input.profile.x > 0.5 {
-        let perpendicular_squared = max(dot(ray_origin, ray_origin) - b * b, 0.0);
-        let softened_distance = sqrt(
-            perpendicular_squared + LOCAL_LIGHT_CORE_RADIUS_SQUARED,
-        );
-        density = max(
-            (atan((end + b) / softened_distance)
-                - atan((start + b) / softened_distance))
-                / softened_distance,
-            0.0,
-        );
     } else {
         let integral_start = -(c * start + b * start * start + start * start * start / 3.0);
         let integral_end = -(c * end + b * end * end + end * end * end / 3.0);
         density = max((integral_end - integral_start) * 0.75, 0.0);
     }
-    if u32(settings.camera_position.w + 0.5) == 4u {
+    if u32(settings.camera_position.w + 0.5) == 2u {
         let visibility = visibility_sum / 32.0;
         return vec4(1.0 - visibility, visibility, 0.0, 0.0);
     }

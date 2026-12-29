@@ -156,17 +156,15 @@ renderer draws the triangles with `SurfaceMode::Translucent` (`One`,
   0.6 wall would contribute only a few hundredths after that conversion. If
   so, every translucent surface in Modern is affected, not only rays. It is
   recorded here without a fix.
-- **Modern synthetic window and sky shafts are off for HP2.** The HP2
-  frontend sets `Frontend::WINDOW_SHAFTS` to `false`, so Modern volumetrics
-  add no synthetic-sun shafts through fake-backdrop sky surfaces or
-  name-classified windows. Retail draws shafts only where `LightRay` actors
-  stand, and those draw as cards in every renderer. Volumetric lighting still
-  adds HP2's authored fog volumes and fog zones, and Modern's halos around
-  visible light sources. HP1 keeps synthetic shafts.
+- **Modern adds no synthetic shafts.** Retail draws shafts only where
+  `LightRay` actors stand, and those draw as cards in every renderer.
+  `VolumetricLighting` adds only HP2's authored fog volumes.
 
-## Why synthetic shafts are off in HP2
+## Withdrawn: synthetic shafts
 
-With synthetic shafts on, HP2 maps show shafts retail never drew:
+Modern once drew synthetic-sun shafts through windows and sky openings. They
+were off for HP2 and have since been removed for both games. In HP2 they showed
+shafts retail never drew:
 
 - `Grounds_Night` has no `LightRay` actors. Its synthetic sources were 275
   triangles of the fake-backdrop night sky (`SkyBox.Night.night_03_DN`) and 32

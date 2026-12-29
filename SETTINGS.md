@@ -179,14 +179,14 @@ These settings apply when `Renderer=Modern`.
 | `AmbientOcclusion` | `XeGTAO` | `Off`, `SSAO`, `XeGTAO` | Chooses the Modern renderer's screen-space contact-shadow method, or disables it. |
 | `AntiAliasing` | `SMAA` | `Off`, `FXAA`, `SMAA` | Chooses the Modern renderer's edge-smoothing method, or disables it. |
 | `Bloom` | `false` | `true`, `false` | Turns the soft glow around bright areas off or on. |
-| `VolumetricLighting` | `false` | `true`, `false` | Turns depth-aware atmospheric scattering around authored lights off or on. |
+| `VolumetricLighting` | `false` | `true`, `false` | Shows the fog that a few levels place around their lights. For light in the air around windows and lamps, see `Godrays`, `Dust` and `LampGlow`. |
 | `ActorPixelLighting` | `true` | `true`, `false` | Lights characters and objects smoothly at every pixel. When false, light is calculated only at the corners of their polygons, as in the original. |
 | `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. |
 | `GlobalIllumination` | `true` | `true`, `false` | Adds the light that walls, floors and ceilings reflect, so shaded corners pick up the colour of lit surfaces nearby. Loading a level takes a little longer, by well under a second on a recent computer. |
 | `WindowLight` | `true` | `true`, `false` | Makes windows glow and cast their coloured light onto walls, floors and characters. With `GlobalIllumination` on, that light also bounces around the room. Has no effect in HP2, whose windows have no authored masks. |
-| `Godrays` | `true` | `true`, `false` | Shows soft beams of light in the air in front of windows. Needs `WindowLight`. Replaces the window shafts of `VolumetricLighting`. |
+| `Godrays` | `true` | `true`, `false` | Shows soft beams of light in the air in front of windows. Needs `WindowLight`. |
 | `Dust` | `true` | `true`, `false` | Lets fine dust drift through rooms with windows and catch the light of windows and lamps. Needs `WindowLight`, but not `Godrays`. |
-| `LampGlow` | `true` | `true`, `false` | Shows a soft halo in the air around candles, torches and lamps, in the colour of each. Replaces the haze of `VolumetricLighting` around them. Has almost no effect in HP2, whose levels mark very few lights as visible. |
+| `LampGlow` | `true` | `true`, `false` | Shows a soft halo in the air around candles, torches and lamps, in the colour of each. Has almost no effect in HP2, whose levels mark very few lights as visible. |
 
 `Bloom`, `VolumetricLighting`, `ActorPixelLighting`, `ActorShadows`,
 `GlobalIllumination`, `WindowLight`, `Godrays`, `Dust` and `LampGlow` also accept `1`, `on`, `0`, and `off`.

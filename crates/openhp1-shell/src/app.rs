@@ -73,8 +73,6 @@ pub(crate) enum StartSlot {
 /// What stays the same for every level of one game run.
 pub(crate) struct RunSetup {
     pub(crate) load_frontend: FrontendLoader,
-    /// See [`crate::Frontend::WINDOW_SHAFTS`].
-    pub(crate) window_shafts: bool,
     /// The folder that holds this run's saves, such as `Saves`, or a save
     /// slot's own folder below it.
     pub(crate) save_dir: PathBuf,
@@ -688,8 +686,6 @@ struct Graphics {
     config: SurfaceConfiguration,
     presentation: Presentation,
     renderer: Renderer,
-    /// Reapplied whenever the renderer is rebuilt.
-    window_shafts: bool,
     camera: Camera,
     scene: LoadedScene,
     runtime: ScriptRuntime,
@@ -1088,7 +1084,7 @@ impl Graphics {
         config.usage |= wgpu::TextureUsages::COPY_SRC;
         surface.configure(&device, &config);
         let presentation = Presentation::new(&device, config.format, graphics_settings.resolution);
-        let mut renderer = Renderer::new_with_settings(
+        let renderer = Renderer::new_with_settings(
             &device,
             &queue,
             config.format,
@@ -1096,8 +1092,6 @@ impl Graphics {
             presentation.size(),
             graphics_settings.renderer,
         );
-        let window_shafts = setup.window_shafts;
-        renderer.set_window_shafts(&scene.render, window_shafts);
         let far = (renderer.bounds().radius().max(100.0) * 10.0).max(10_000.0);
         let camera = camera_from_player_view(
             player_view,
@@ -1137,7 +1131,6 @@ impl Graphics {
             config,
             presentation,
             renderer,
-            window_shafts,
             camera,
             scene,
             runtime,
@@ -1855,8 +1848,6 @@ impl Graphics {
                 self.presentation.size(),
                 settings.renderer,
             );
-            self.renderer
-                .set_window_shafts(&self.scene.render, self.window_shafts);
         } else if resolution_changed {
             self.renderer.resize(&self.device, self.presentation.size());
         }

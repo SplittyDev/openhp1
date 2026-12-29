@@ -392,10 +392,7 @@ impl ViewerApp {
                         ui.label("Effects");
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut self.renderer_settings.bloom, "Bloom");
-                            ui.checkbox(
-                                &mut self.renderer_settings.volumetric_lighting,
-                                "Volumetrics",
-                            );
+                            ui.checkbox(&mut self.renderer_settings.volumetric_lighting, "Fog");
                         });
                         ui.end_row();
 
@@ -422,7 +419,7 @@ impl ViewerApp {
         if self.renderer_settings.mode == RendererMode::Modern
             && self.renderer_settings.volumetric_lighting
         {
-            egui::CollapsingHeader::new("Volumetric tuning")
+            egui::CollapsingHeader::new("Fog tuning")
                 .default_open(true)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -442,85 +439,14 @@ impl ViewerApp {
                     match self.volumetric_tuning.debug_view {
                         VolumetricDebugView::Composite => {}
                         VolumetricDebugView::Scattering => {
-                            ui.small("Volumetric contribution on black");
-                        }
-                        VolumetricDebugView::ApertureMask => {
-                            ui.small("White transmits; black blocks");
-                        }
-                        VolumetricDebugView::DirectionalVisibility => {
-                            ui.small("Green is visible to the light; red is blocked");
+                            ui.small("Fog on black");
                         }
                         VolumetricDebugView::LocalVisibility => {
                             ui.small("Nearest local light: green visible, red blocked");
                         }
                     }
                     ui.separator();
-                    ui.strong("Window shafts");
-                    egui::Grid::new("shaft tuning").show(ui, |ui| {
-                        ui.label("Intensity");
-                        ui.add(egui::Slider::new(
-                            &mut self.volumetric_tuning.shaft_intensity,
-                            0.0..=32.0,
-                        ));
-                        ui.end_row();
-                        ui.label("Downward tilt");
-                        ui.add(
-                            egui::Slider::new(
-                                &mut self.volumetric_tuning.shaft_tilt_degrees,
-                                0.0..=60.0,
-                            )
-                            .suffix("°"),
-                        );
-                        ui.end_row();
-                        ui.label("Saturation");
-                        ui.add(egui::Slider::new(
-                            &mut self.volumetric_tuning.shaft_saturation,
-                            0.0..=3.0,
-                        ));
-                        ui.end_row();
-                        ui.label("Anisotropy");
-                        ui.add(egui::Slider::new(
-                            &mut self.volumetric_tuning.shaft_anisotropy,
-                            0.0..=1.0,
-                        ));
-                        ui.end_row();
-                        ui.label("Projection");
-                        ui.add(egui::Slider::new(
-                            &mut self.volumetric_tuning.shaft_projection,
-                            0.0..=0.08,
-                        ));
-                        ui.end_row();
-                    });
-                    ui.separator();
-                    ui.strong("Dust");
-                    egui::Grid::new("dust tuning").show(ui, |ui| {
-                        ui.label("Size");
-                        ui.add(
-                            egui::Slider::new(&mut self.volumetric_tuning.dust_size, 0.5..=12.0)
-                                .suffix(" px"),
-                        );
-                        ui.end_row();
-                        ui.label("Density");
-                        ui.add(egui::Slider::new(
-                            &mut self.volumetric_tuning.dust_density,
-                            0..=128,
-                        ));
-                        ui.end_row();
-                        ui.label("Opacity");
-                        ui.add(egui::Slider::new(
-                            &mut self.volumetric_tuning.dust_opacity,
-                            0.0..=4.0,
-                        ));
-                        ui.end_row();
-                        ui.label("Drift");
-                        ui.add(egui::Slider::new(
-                            &mut self.volumetric_tuning.dust_speed,
-                            0.0..=20.0,
-                        ));
-                        ui.end_row();
-                    });
-                    ui.separator();
-                    ui.strong("Haze");
+                    ui.strong("Density field");
                     egui::Grid::new("haze tuning").show(ui, |ui| {
                         ui.label("Size");
                         ui.add(
