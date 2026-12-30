@@ -169,6 +169,8 @@ renderer draws the triangles with `SurfaceMode::Translucent` (`One`,
   `Adv12Chamber`, `Adv9Aragog`, `Adv11bSecrets` and `Adv1Willow` stand by no lit
   window and stay too, as do all rays in Classic or with `Godrays` off. The deep
   blue beams in `Ch2Skurge` are much fainter than the cards they replace.
+  Beams that stand in for a card break up into bright shafts, like the streaks
+  on retail's cards.
   Cards are chosen when the renderer is built, so a ray that moves later keeps
   its choice.
   `VolumetricLighting` adds only HP2's authored fog volumes.

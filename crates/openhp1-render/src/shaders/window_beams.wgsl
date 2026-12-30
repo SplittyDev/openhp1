@@ -36,10 +36,18 @@ const BEAM_SHADOW_DEPTH = 1.0;
 // How fast that shadow's edges soften with distance behind the object.
 const BEAM_SHADOW_SPREAD = 0.03;
 
+// The width of the shafts a beam can break up into, in world units.
+const SHAFT_WIDTH = 28.0;
+// What `shaft_at` is on average.
+const SHAFT_MEAN = 0.28;
+// How much brighter than an even beam a shaft can be.
+const SHAFT_LIMIT = 10.0;
+
 struct BeamVertex {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) window: u32,
     @location(1) @interpolate(flat) reach: f32,
+    @location(2) @interpolate(flat) shafts: f32,
 };
 
 @vertex
@@ -69,6 +77,7 @@ fn vertex_beam(
     output.position = beam_camera.view_projection * vec4(point, 1.0);
     output.window = u32(across_window.w);
     output.reach = corner_reach.w;
+    output.shafts = along.w;
     return output;
 }
 
@@ -123,6 +132,8 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
     var light = vec3(0.0);
     // The same light without objects in its way.
     var clear = 0.0;
+    // And what of that falls in the beam's shafts.
+    var shafts = 0.0;
     for (var index = 0; index < BEAM_SAMPLES; index++) {
         let along = span.x + (f32(index) + offset) * step_length;
         let uv = uv_start + uv_slope * along;
@@ -154,6 +165,11 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
         let fade = smoothstep(0.0, 60.0, depth) * smoothstep(0.0, 0.35, left) * (0.4 + 0.6 * left);
         let lit = picture * (weight * window_open(i32(input.window), texel, depth) * fade * contrast * size * size);
         clear += brightness(lit);
+        if input.shafts > 0.0 {
+            let place = (uv - window.bounds.xy) / scale;
+            let seed = f32(input.window) * 2.0;
+            shafts += brightness(lit) * shaft_at(place.x, seed) * shaft_at(place.y, seed + 1.0);
+        }
         if clear > 0.0 {
             // Each sample looks elsewhere in a growing disc; the resolve pass
             // averages them.
@@ -165,11 +181,27 @@ fn fragment_beam(input: BeamVertex) -> @location(0) vec4<f32> {
         }
     }
     light *= pow(brightness(light) / max(clear, 0.000001), BEAM_SHADOW_DEPTH);
+    if input.shafts > 0.0 {
+        // View rays that cross many shafts see nearly the even beam, so that
+        // shafts add little haze. Those along distinct shafts are brighter,
+        // and those between them darker.
+        let share = shafts / max(clear, 0.000001) / (SHAFT_MEAN * SHAFT_MEAN);
+        light *= min(share * share, SHAFT_LIMIT);
+    }
     // Dust scatters light mostly onwards, so beams show best against it.
     let onward = -dot(toward, window.direction.xyz);
     let g = 0.4;
     let phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * onward, 1.5);
     return vec4(light * window.beam.rgb * (window.beam.w * step_length * BEAM_DENSITY * phase), 0.0);
+}
+
+// How much of the shafts' light falls `place` units along one side of a window.
+fn shaft_at(place: f32, seed: f32) -> f32 {
+    let cell = floor(place / SHAFT_WIDTH);
+    let random = fract(sin(vec2(cell, cell + 0.5) * 12.9898 + seed * 78.233) * 43758.547);
+    let apart = (place / SHAFT_WIDTH - cell - 0.35 - 0.3 * random.x) / 0.35;
+    let inside = max(1.0 - apart * apart, 0.0);
+    return inside * inside * (0.5 + 0.5 * random.y);
 }
 
 fn brightness(color: vec3<f32>) -> f32 {

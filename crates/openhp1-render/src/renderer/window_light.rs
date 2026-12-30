@@ -46,6 +46,8 @@ const VEIL: f32 = 0.007;
 /// stand in for it. Below half, HP2 has rays that beams only graze, which
 /// would vanish without a visible replacement.
 const RAY_COVER: f32 = 0.45;
+/// The part of such a card in one window's beam that breaks it into shafts.
+const SHAFT_COVER: f32 = 0.1;
 /// Texels along each side of a window's picture.
 const PICTURE_SIZE: usize = 256;
 /// Texels along each side of a window's map of what stands in the way.
@@ -119,6 +121,9 @@ struct Window {
     cast: Vec3,
     /// How much of that light shows in the air.
     haze: f32,
+    /// Whether its beam breaks up into shafts, as one that stands in for a
+    /// light ray does.
+    shafts: bool,
     area: f32,
 }
 
@@ -192,7 +197,8 @@ pub(super) struct BeamBox {
     pub(super) corner: [f32; 4],
     /// Along one edge of the window; `w` is the window's index.
     pub(super) across: [f32; 4],
-    /// Along the other edge, such that the box is right-handed.
+    /// Along the other edge, such that the box is right-handed; `w` is
+    /// one for a beam that breaks up into shafts.
     pub(super) along: [f32; 4],
     /// The way the light travels.
     pub(super) direction: [f32; 4],
@@ -292,6 +298,7 @@ impl Windows {
             window.cast *= share;
             window.haze = haze;
         }
+        result.mark_shafts(scene);
         let veils = result.veils(scene, &world, &tracer);
         for (window, share) in result.windows.iter_mut().zip(veils) {
             window.haze *= share;
@@ -431,11 +438,24 @@ impl Windows {
                 BeamBox {
                     corner: corner.extend(reach).to_array(),
                     across: across.extend(index as f32).to_array(),
-                    along: along.extend(0.0).to_array(),
+                    along: along.extend(f32::from(window.shafts)).to_array(),
                     direction: window.direction.extend(0.0).to_array(),
                 }
             })
             .collect()
+    }
+
+    /// Breaks up the beams that stand in for the scene's light rays.
+    fn mark_shafts(&mut self, scene: &RenderScene) {
+        for &ray in &scene.light_rays {
+            let card = card_points(scene, ray);
+            for index in 0..self.windows.len() {
+                let lit = card.iter().filter(|&&point| self.beam_of(index, point));
+                if lit.count() as f32 >= card.len().max(1) as f32 * SHAFT_COVER {
+                    self.windows[index].shafts = true;
+                }
+            }
+        }
     }
 
     /// The part of a light ray's card that lies in the windows' beams.
@@ -765,6 +785,7 @@ fn surface_window(scene: &RenderScene, surface: usize, triangles: &[[usize; 3]])
         color,
         cast: Vec3::ZERO,
         haze: 1.0,
+        shafts: false,
         area: triangles.iter().map(area).sum(),
     })
 }
@@ -1688,6 +1709,17 @@ mod tests {
         let cover = |actor| windows.ray_cover(&card_points(&scene, actor));
         assert_eq!(cover(0), 1.0);
         assert_eq!(cover(1), 0.0);
+
+        // Only a beam with a ray in it breaks up into shafts.
+        assert!(windows.windows[0].shafts);
+        assert_eq!(windows.beams()[0].along[3], 1.0);
+        for rays in [Vec::new(), vec![1]] {
+            scene.light_rays = rays;
+            let even = Windows::new(&scene).unwrap();
+            assert!(!even.windows[0].shafts);
+            assert_eq!(even.beams()[0].along[3], 0.0);
+            assert!(even.windows[0].haze <= windows.windows[0].haze);
+        }
     }
 
     #[test]

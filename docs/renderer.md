@@ -673,6 +673,14 @@ left out where these beams cover them; see
   window looks around from points in its beam and compares the light that all
   beams add along those rays with the light of the surfaces behind them. Above
   0.7 percent (`VEIL`) its beam holds back, down to a fifth.
+- **Shafts.** A beam that holds at least a tenth of one of the scene's light
+  rays (`SHAFT_COVER`; only HP2 has any) breaks up into shafts along the light.
+  More light alone filled rooms with haze, so each view ray instead compares the
+  light it gathers in shafts with the average. Rays that cross many shafts get
+  nearly the even beam, those along a distinct shaft up to ten times its
+  strength (`SHAFT_LIMIT`), and those between shafts almost nothing. The overlap
+  limit above is unchanged and counts such a beam as even. All other beams stay
+  even.
 - **Resolve.** A full-size pass averages four by four samples, which removes the
   dither, and leaves out samples at other depths, which keeps outlines sharp. It
   caps overlapping beams and adds the result after ambient occlusion and before
