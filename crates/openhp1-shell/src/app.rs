@@ -1630,7 +1630,7 @@ impl Graphics {
         self.egui
             .handle_platform_output(&self.window, platform_output);
         let paint_jobs = egui_context.tessellate(egui_output.shapes, egui_output.pixels_per_point);
-        let textures_delta = egui_output.textures_delta;
+        let mut textures_delta = egui_output.textures_delta;
         for draw in canvas_layers.iter().flat_map(|layer| &layer.draws) {
             if let Err(error) = self.scene.light_canvas_actor(draw.actor) {
                 self.last_error = Some(format!("canvas actor lighting failed: {error:#}"));
@@ -1771,6 +1771,8 @@ impl Graphics {
             for id in &textures_delta.free {
                 egui_renderer.free_texture(id);
             }
+            // epaint asserts in debug builds that no delta is dropped unhandled.
+            textures_delta.clear();
             if let Some(frame) = frame {
                 queue.present(frame);
             }
