@@ -110,6 +110,9 @@ struct Window {
     depth: Vec4,
     minimum: Vec2,
     maximum: Vec2,
+    /// The triangles of its glass. They may leave parts of the bounds open,
+    /// as where a door splits a row of windows.
+    glass: Vec<[Vec3; 3]>,
     /// The light of the glass itself.
     color: Vec3,
     /// The light cast into the room.
@@ -120,6 +123,23 @@ struct Window {
 }
 
 impl Window {
+    /// Whether there is glass at `position`, from zero to one across the
+    /// window's bounds.
+    fn has_glass(&self, position: Vec2) -> bool {
+        let point = self.minimum + (self.maximum - self.minimum) * position;
+        self.glass.iter().any(|triangle| {
+            let [a, b, c] = triangle.map(|corner| self.coordinates(corner).0);
+            let sides = [
+                (b - a).perp_dot(point - a),
+                (c - b).perp_dot(point - b),
+                (a - c).perp_dot(point - c),
+            ];
+            // Joints between triangles stay closed.
+            let slack = (b - a).perp_dot(c - a).abs() * 0.001;
+            sides.iter().all(|&side| side >= -slack) || sides.iter().all(|&side| side <= slack)
+        })
+    }
+
     fn coordinates(&self, point: Vec3) -> (Vec2, f32) {
         let point = point.extend(1.0);
         (
@@ -238,6 +258,9 @@ impl Windows {
                     (texel % DEPTH_SIZE) as f32 + 0.5,
                     (texel / DEPTH_SIZE) as f32 + 0.5,
                 ) / DEPTH_SIZE as f32;
+                if !window.has_glass(position) {
+                    return 0.0;
+                }
                 let origin = window.glass_point(position) + window.direction;
                 tracer
                     .trace(origin, window.direction, RANGE)
@@ -660,6 +683,7 @@ fn find_windows(scene: &RenderScene) -> Vec<Window> {
                 other.area = area;
                 other.minimum = other.minimum.min(window.minimum);
                 other.maximum = other.maximum.max(window.maximum);
+                other.glass.extend(window.glass);
             }
             None => windows.push(window),
         }
@@ -734,6 +758,10 @@ fn surface_window(scene: &RenderScene, surface: usize, triangles: &[[usize; 3]])
         depth: depth.extend(-depth.dot(a)),
         minimum,
         maximum,
+        glass: triangles
+            .iter()
+            .map(|triangle| triangle.map(|vertex| unreal_to_render(mesh.positions[vertex])))
+            .collect(),
         color,
         cast: Vec3::ZERO,
         haze: 1.0,
@@ -1660,6 +1688,30 @@ mod tests {
         let cover = |actor| windows.ray_cover(&card_points(&scene, actor));
         assert_eq!(cover(0), 1.0);
         assert_eq!(cover(1), 0.0);
+    }
+
+    #[test]
+    fn no_light_starts_from_the_wall_between_panes() {
+        let mut scene = room(false);
+        // One surface with a doorway between its two panes.
+        let mut mesh = TriangleMesh::default();
+        for (z, start) in [(-100.0, 0.0), (300.0, 4.0)] {
+            let corner = Vec3::new(0.0, HEIGHT, z);
+            let (across, along) = (Vec3::Z * 100.0, Vec3::Y * 200.0);
+            add_square(&mut mesh, 0, corner, across, along, Vec3::X, start);
+        }
+        let (across, along) = (Vec3::X * 1800.0, Vec3::Z * 1800.0);
+        let corner = Vec3::new(1.0, 0.0, -900.0);
+        add_square(&mut mesh, 2, corner, across, along, Vec3::Y, 0.0);
+        scene.mesh = mesh;
+        let windows = Windows::new(&scene).unwrap();
+        assert_eq!(windows.windows.len(), 1);
+        let lit = |z: f32| {
+            let glass = Vec3::new(0.0, HEIGHT + 100.0, z);
+            windows.beam_reaches(glass + windows.windows[0].direction * 100.0)
+        };
+        assert!(lit(-50.0) && lit(350.0));
+        assert!(!lit(100.0) && !lit(200.0));
     }
 
     #[test]

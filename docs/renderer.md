@@ -622,7 +622,9 @@ and cast their picture into the room.
   degrees down, an artistic choice that puts the entrance hall's crest on the
   lower stairs.
 - **Bake.** Once per level the CPU traces 64 by 64 rays from each window through
-  the static world and stores where they stop. It also lists the windows that
+  the static world and stores where they stop. One surface can hold panes on both
+  sides of a door, so rays start only where a triangle of the window's glass is;
+  its bounds alone would let light out of the wall between them. It also lists the windows that
   reach each cell of a world grid, up to four, preferring those that fill most of
   the cell. Movers and actors receive window light, and block it as described
   below.
