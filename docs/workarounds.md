@@ -98,9 +98,9 @@ and BOTH-001 (editor icons were recognized by texture name), now described in
   are windows, and the maps do not mark them.
 - **Original:** has no volumetric window light, so there is no retail rule.
 - **OpenHP1:** treats a surface as a window when its texture's group or name
-  matches the window patterns in [`renderer.md`](renderer.md). HP2 also gets
-  unwanted shafts from this rule; see
-  [`hp2-light-shafts.md`](hp2-light-shafts.md).
+  matches the window patterns in [`renderer.md`](renderer.md). The rule also
+  catches frames, shutters and windows seen from outside; empty masks in
+  `window_masks/` keep those dark.
 - **Code:** `is_window_texture_name` in `crates/openhp1-texture`, used by
   `is_window_texture` in `crates/openhp1-scene/src/loader.rs`.
 - **Remove when:** light sources can be chosen from authored map data.

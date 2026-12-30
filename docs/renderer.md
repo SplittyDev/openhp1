@@ -596,10 +596,13 @@ and cast their picture into the room.
 - **Windows.** Any static surface whose material is a `volumetric_source`, except
   backdrops, is a window. Pieces the BSP cut from one window are joined again
   where they continue the same texture. A scene without transmission masks has no
-  window light, which leaves HP2 to its authored `LightRay` cards.
+  window light, and neither has a window whose mask is empty.
 - **Masks.** Only what a mask marks as glass glows. Every window texture of the
-  shipped HP1 levels has a mask in `window_masks/`; textures without glass have
-  an empty one. The brightness fallback for textures without a mask can take
+  shipped HP1 and HP2 levels has a mask in `window_masks/`; textures without
+  glass have an empty one. So do HP2's windows seen from outside, its unlit
+  houses and its greenhouses: they would shine into daylight or out of dark
+  rooms. One mask turns on every window of a level, so mask all of a level's
+  window textures together. The brightness fallback for textures without a mask can take
   sunlit stone for glass, which shows as a bright rectangle around the window.
   Pictures repeat, so samples stay half a texel inside the window; otherwise
   glass at one edge would show as a thin line at the opposite one.

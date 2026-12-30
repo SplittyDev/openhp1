@@ -156,8 +156,11 @@ renderer draws the triangles with `SurfaceMode::Translucent` (`One`,
   0.6 wall would contribute only a few hundredths after that conversion. If
   so, every translucent surface in Modern is affected, not only rays. It is
   recorded here without a fix.
-- **Modern adds no synthetic shafts.** Retail draws shafts only where
-  `LightRay` actors stand, and those draw as cards in every renderer.
+- **Modern also adds window beams.** `LightRay` actors draw as cards in every
+  renderer. With `WindowLight` and `Godrays`, Modern draws its own beams in
+  front of windows whose mask in `window_masks/` marks glass, as in HP1 (see
+  [Godrays](renderer.md#godrays)). Where a card stands before such a window,
+  both show.
   `VolumetricLighting` adds only HP2's authored fog volumes.
 
 ## Withdrawn: synthetic shafts

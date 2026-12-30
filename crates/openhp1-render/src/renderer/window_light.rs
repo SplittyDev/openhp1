@@ -568,10 +568,18 @@ fn light_direction(normal: Vec3) -> Vec3 {
 
 fn find_windows(scene: &RenderScene) -> Vec<Window> {
     let mesh = &scene.mesh;
-    // Only a game whose windows have authored masks casts window light.
+    // Only a level whose windows have authored masks casts window light.
     if scene.transmission_masks.is_empty() {
         return Vec::new();
     }
+    // An empty mask marks a texture without glass, or one seen from outside.
+    let dark = |texture: Option<usize>| {
+        texture
+            .and_then(|texture| scene.transmission_masks.get(&texture))
+            .is_some_and(|mask| {
+                !mask.values.is_empty() && mask.values.iter().all(|&value| value == 0)
+            })
+    };
     let mut surfaces = HashMap::<usize, Vec<[usize; 3]>>::new();
     for (indices, &surface) in mesh
         .indices
@@ -583,7 +591,9 @@ fn find_windows(scene: &RenderScene) -> Vec<Window> {
             .surface_materials
             .get(surface)
             .is_some_and(|material| {
-                material.volumetric_source && material.mode != SurfaceMode::Backdrop
+                material.volumetric_source
+                    && material.mode != SurfaceMode::Backdrop
+                    && !dark(material.texture)
             })
         {
             surfaces
@@ -1553,9 +1563,18 @@ mod tests {
     }
 
     #[test]
-    fn games_without_window_masks_cast_no_window_light() {
+    fn levels_without_window_masks_cast_no_window_light() {
         let mut scene = room(false);
         scene.transmission_masks.clear();
+        assert!(Windows::new(&scene).is_none());
+    }
+
+    #[test]
+    fn windows_with_an_empty_mask_do_not_count() {
+        let mut scene = room(false);
+        for mask in scene.transmission_masks.values_mut() {
+            mask.values.fill(0);
+        }
         assert!(Windows::new(&scene).is_none());
     }
 
