@@ -95,6 +95,8 @@ pub(super) struct SubmissionGeometry {
     surface_bindings: Vec<usize>,
     resolved_portals: Vec<usize>,
     has_sky_zone: bool,
+    /// Scene actors that the actor passes leave out.
+    left_out: Vec<usize>,
 }
 
 /// Triangles of a shadow caster that share a texture.
@@ -139,7 +141,17 @@ impl SubmissionGeometry {
                 .map(|portal| portal.surface)
                 .collect(),
             has_sky_zone: scene.sky_zone.is_some(),
+            left_out: Vec::new(),
         }
+    }
+
+    /// Leaves `actors` out of the actor passes.
+    pub(super) fn leave_out(&mut self, actors: Vec<usize>) {
+        self.left_out = actors;
+    }
+
+    pub(super) fn take_left_out(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.left_out)
     }
 
     /// Recomputes each actor's bounds from the current vertices.
@@ -466,7 +478,10 @@ impl SubmissionGeometry {
             .actor_submissions
             .iter()
             .enumerate()
-            .filter(|(_, actor)| actor.translucent_pass == translucent_pass)
+            .filter(|(_, actor)| {
+                actor.translucent_pass == translucent_pass
+                    && !self.left_out.contains(&actor.actor_index)
+            })
         {
             if let Some(frustum) = frustum
                 && let Some(Some((minimum, maximum))) = self.actor_bounds.get(index)
@@ -807,6 +822,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            light_rays: Vec::new(),
             vertex_opacities: Vec::new(),
             actor_lighting: Vec::new(),
         }

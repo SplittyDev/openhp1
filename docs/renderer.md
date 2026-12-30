@@ -648,7 +648,9 @@ wider apart farther from the glass.
 
 `Godrays` is a Modern enhancement without original counterpart. It shows the
 light of `WindowLight` in the air and needs that setting. Openings to
-the sky show no beams; only windows with glass do.
+the sky show no beams; only windows with glass do. HP2's `LightRay` cards are
+left out where these beams cover them; see
+[`hp2-light-shafts.md`](hp2-light-shafts.md).
 
 - **Boxes.** A window's light fills a box slanted along the light, as long as the
   longest of its traced distances. Boxes outside the view are skipped.

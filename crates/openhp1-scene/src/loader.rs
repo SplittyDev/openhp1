@@ -521,6 +521,7 @@ impl LoadedScene {
                 realtime_lightmaps,
                 coronas,
                 corona_visibility: crate::CoronaVisibility::new(Arc::clone(&collision)),
+                light_rays: Vec::new(),
                 actor_submissions,
                 surface_materials,
                 transmission_masks,
@@ -584,6 +585,20 @@ impl LoadedScene {
 
     pub fn collision(&self) -> Arc<BspCollision> {
         Arc::clone(&self.collision)
+    }
+
+    /// The actors whose class is one of `classes`, not counting subclasses.
+    pub fn actors_with_classes(&self, classes: &[&str]) -> Vec<usize> {
+        self.actors
+            .iter()
+            .enumerate()
+            .filter(|(_, actor)| {
+                classes
+                    .iter()
+                    .any(|class| actor.class_name.eq_ignore_ascii_case(class))
+            })
+            .map(|(index, _)| index)
+            .collect()
     }
 
     pub fn surface_texture_name(&self, surface: usize) -> Option<&str> {
@@ -8732,6 +8747,7 @@ mod tests {
                 transmission_masks: Default::default(),
                 warp_portals: Vec::new(),
                 sky_zone: None,
+                light_rays: Vec::new(),
                 vertex_opacities: Vec::new(),
                 actor_lighting: Vec::new(),
             },

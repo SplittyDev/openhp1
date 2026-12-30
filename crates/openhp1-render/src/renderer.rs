@@ -643,7 +643,7 @@ impl Renderer {
             material_bindings(scene, fallback_texture, settings.detail_textures);
         let mirror_geometries = mirror_geometries(scene, &surface_bindings);
         let submission_index_count = scene.mesh.indices.len();
-        let submission = SubmissionGeometry::new(scene, surface_bindings.clone());
+        let mut submission = SubmissionGeometry::new(scene, surface_bindings.clone());
         let vertex_buffer = static_vertex_buffer(device, &vertices);
         let dynamic_vertex_buffer = dynamic_vertex_buffer(device, &vertices);
         let index_capacity = with_headroom(submission_index_count);
@@ -1100,6 +1100,9 @@ impl Renderer {
             .as_ref()
             .filter(|_| settings.godrays)
             .and_then(|light| WindowBeams::new(device, viewport_size, &depth.view, light));
+        if let (Some(light), Some(_)) = (&window_light, &window_beams) {
+            submission.leave_out(light.replaced_rays(scene));
+        }
         let dusty = settings.dust && window_light.as_ref().is_some_and(WindowLight::shines);
         let lamp_reach =
             (modern_enabled && (settings.lamp_glow || dusty)).then(|| match lamp_reach {
@@ -1490,7 +1493,9 @@ impl Renderer {
                 )
             },
         );
+        let left_out = self.submission.take_left_out();
         self.submission = submission;
+        self.submission.leave_out(left_out);
         self.bounds = bounds;
         if (count * size_of::<StaticVertex>()) as u64 > self.vertex_buffer.size() {
             self.vertex_buffer = static_vertex_buffer(device, &self.vertices);
@@ -3789,6 +3794,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: vec![],
             sky_zone: None,
+            light_rays: Vec::new(),
             vertex_opacities: Vec::new(),
             actor_lighting: Vec::new(),
         };
@@ -3817,6 +3823,7 @@ mod tests {
                     transmission_masks: Default::default(),
                     warp_portals: vec![],
                     sky_zone: None,
+                    light_rays: Vec::new(),
                     vertex_opacities: Vec::new(),
                     actor_lighting: Vec::new(),
                 },
@@ -3928,6 +3935,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: vec![],
             sky_zone: None,
+            light_rays: Vec::new(),
             vertex_opacities: Vec::new(),
             actor_lighting: Vec::new(),
         };

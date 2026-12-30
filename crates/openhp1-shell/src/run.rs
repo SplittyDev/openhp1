@@ -143,6 +143,7 @@ pub fn run<F: Frontend>(game: GameProfile) -> Result<()> {
         start,
         RunSetup {
             load_frontend: frontend_loader::<F>(),
+            light_ray_classes: F::LIGHT_RAY_CLASSES,
             save_dir,
         },
     ))?;

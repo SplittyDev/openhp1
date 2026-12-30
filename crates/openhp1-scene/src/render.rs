@@ -416,6 +416,9 @@ pub struct RenderScene {
     /// vertex colours already include it; an actor without an entry has only
     /// its vertex colours.
     pub actor_lighting: Vec<Option<ActorLighting>>,
+    /// Scene actors that show light in the air as translucent cards. The
+    /// Modern renderer leaves out those that its own window beams cover.
+    pub light_rays: Vec<usize>,
 }
 
 /// A per-frame alpha for a contiguous vertex range, such as one HP2 Lumos
@@ -597,6 +600,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            light_rays: Vec::new(),
             vertex_opacities: Vec::new(),
             actor_lighting: Vec::new(),
         };

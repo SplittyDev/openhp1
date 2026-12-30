@@ -42,6 +42,10 @@ const BEAM_DENSITY: f32 = 0.000036;
 /// How bright beams together may be, compared with the light of the surfaces
 /// behind them, before they hold back.
 const VEIL: f32 = 0.007;
+/// The part of a light ray's card that must lie in window beams for them to
+/// stand in for it. Below half, HP2 has rays that beams only graze, which
+/// would vanish without a visible replacement.
+const RAY_COVER: f32 = 0.45;
 /// Texels along each side of a window's picture.
 const PICTURE_SIZE: usize = 256;
 /// Texels along each side of a window's map of what stands in the way.
@@ -409,6 +413,34 @@ impl Windows {
                 }
             })
             .collect()
+    }
+
+    /// The part of a light ray's card that lies in the windows' beams.
+    fn ray_cover(&self, card: &[Vec3]) -> f32 {
+        let lit = card.iter().filter(|&&point| self.beam_reaches(point));
+        lit.count() as f32 / card.len().max(1) as f32
+    }
+
+    /// Whether any window's beam passes through `point`.
+    fn beam_reaches(&self, point: Vec3) -> bool {
+        (0..self.windows.len()).any(|index| self.beam_of(index, point))
+    }
+
+    /// Whether the beam of window `index` passes through `point`.
+    fn beam_of(&self, index: usize, point: Vec3) -> bool {
+        let window = &self.windows[index];
+        let (uv, depth) = window.coordinates(point);
+        let position = (uv - window.minimum) / (window.maximum - window.minimum);
+        if window.cast.max_element() <= 0.0
+            || position.min_element() < 0.0
+            || position.max_element() > 1.0
+        {
+            return false;
+        }
+        let texel = (position * DEPTH_SIZE as f32).min(Vec2::splat(DEPTH_SIZE as f32 - 1.0));
+        let reach = self.depths
+            [index * DEPTH_SIZE * DEPTH_SIZE + texel.y as usize * DEPTH_SIZE + texel.x as usize];
+        (0.0..=reach + DEPTH_BIAS).contains(&depth)
     }
 
     fn cell_at(&self, point: Vec3) -> Option<usize> {
@@ -1246,6 +1278,19 @@ impl WindowLight {
         self.windows.as_ref().map_or_else(Vec::new, Windows::beams)
     }
 
+    /// The scene's light rays that the windows' beams stand in for.
+    pub(super) fn replaced_rays(&self, scene: &RenderScene) -> Vec<usize> {
+        let Some(windows) = &self.windows else {
+            return Vec::new();
+        };
+        scene
+            .light_rays
+            .iter()
+            .copied()
+            .filter(|&actor| windows.ray_cover(&card_points(scene, actor)) >= RAY_COVER)
+            .collect()
+    }
+
     /// The windows' linear light on a surface at `point` facing `normal`.
     pub(super) fn light_at(&self, point: Vec3, normal: Vec3) -> Vec3 {
         self.windows
@@ -1262,6 +1307,28 @@ impl WindowLight {
                 + SHADOW_SLOTS * (SHADOW_SIZE * SHADOW_SIZE) as usize * size_of::<f32>()
         })
     }
+}
+
+/// Points spread over the triangles of an actor.
+fn card_points(scene: &RenderScene, actor: usize) -> Vec<Vec3> {
+    const WEIGHTS: [[f32; 3]; 4] = [
+        [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0],
+        [0.8, 0.1, 0.1],
+        [0.1, 0.8, 0.1],
+        [0.1, 0.1, 0.8],
+    ];
+    scene
+        .actor_submissions
+        .iter()
+        .filter(|submission| submission.actor_index == actor)
+        .filter_map(|submission| scene.mesh.indices.get(submission.indices.clone()))
+        .flat_map(|indices| indices.chunks_exact(3))
+        .flat_map(|triangle| {
+            let corners = [0, 1, 2]
+                .map(|corner| unreal_to_render(scene.mesh.positions[triangle[corner] as usize]));
+            WEIGHTS.map(|[a, b, c]| corners[0] * a + corners[1] * b + corners[2] * c)
+        })
+        .collect()
 }
 
 /// A clip-space box as texture coordinates and depth, with room for filtering.
@@ -1441,6 +1508,7 @@ mod tests {
             actor_submissions: Vec::new(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            light_rays: Vec::new(),
             vertex_opacities: Vec::new(),
             actor_lighting: Vec::new(),
         }
@@ -1567,6 +1635,31 @@ mod tests {
         let mut scene = room(false);
         scene.transmission_masks.clear();
         assert!(Windows::new(&scene).is_none());
+    }
+
+    #[test]
+    fn beams_stand_in_for_the_rays_they_cover() {
+        let mut scene = room(false);
+        let middle = landing(0.0) * 0.5 + Vec3::Y * (HEIGHT + 100.0) * 0.5;
+        for (actor, corner) in [middle, middle + Vec3::Z * 600.0].into_iter().enumerate() {
+            let start = scene.mesh.indices.len();
+            let (across, along) = (Vec3::Z * 20.0, Vec3::Y * 20.0);
+            add_square(&mut scene.mesh, 2, corner, across, along, Vec3::X, 0.0);
+            scene
+                .actor_submissions
+                .push(openhp1_scene::ActorSubmission {
+                    actor_index: actor,
+                    indices: start..scene.mesh.indices.len(),
+                    translucent_pass: false,
+                });
+        }
+        // The cards are actors, not part of the world the light is traced in.
+        scene.mesh.triangle_nodes.truncate(6);
+        scene.light_rays = vec![0, 1];
+        let windows = Windows::new(&scene).unwrap();
+        let cover = |actor| windows.ray_cover(&card_points(&scene, actor));
+        assert_eq!(cover(0), 1.0);
+        assert_eq!(cover(1), 0.0);
     }
 
     #[test]

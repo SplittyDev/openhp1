@@ -76,6 +76,8 @@ pub(crate) enum StartSlot {
 /// What stays the same for every level of one game run.
 pub(crate) struct RunSetup {
     pub(crate) load_frontend: FrontendLoader,
+    /// See [`crate::Frontend::LIGHT_RAY_CLASSES`].
+    pub(crate) light_ray_classes: &'static [&'static str],
     /// The folder that holds this run's saves, such as `Saves`, or a save
     /// slot's own folder below it.
     pub(crate) save_dir: PathBuf,
@@ -1096,6 +1098,7 @@ impl Graphics {
         config.usage |= wgpu::TextureUsages::COPY_SRC;
         surface.configure(&device, &config);
         let presentation = Presentation::new(&device, config.format, graphics_settings.resolution);
+        scene.render.light_rays = scene.actors_with_classes(setup.light_ray_classes);
         let renderer = Renderer::new_with_settings(
             &device,
             &queue,

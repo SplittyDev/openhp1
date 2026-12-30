@@ -183,7 +183,7 @@ These settings apply when `Renderer=Modern`.
 | `ActorShadows` | `true` | `true`, `false` | Lets characters and objects cast soft shadows from the lights around them onto the world. With `WindowLight` on, they also block the light of windows, which breaks up the beams of `Godrays`. |
 | `GlobalIllumination` | `true` | `true`, `false` | Adds the light that walls, floors and ceilings reflect, so shaded corners pick up the colour of lit surfaces nearby. Loading a level takes a little longer, by well under a second on a recent computer. |
 | `WindowLight` | `true` | `true`, `false` | Makes windows glow and cast their coloured light onto walls, floors and characters. With `GlobalIllumination` on, that light also bounces around the room. Windows seen from outside and the glass of greenhouses stay as they are. |
-| `Godrays` | `true` | `true`, `false` | Shows soft beams of light in the air in front of windows. Needs `WindowLight`. |
+| `Godrays` | `true` | `true`, `false` | Shows soft beams of light in the air in front of windows. In HP2 they replace the game's own light rays at those windows. Needs `WindowLight`. |
 | `Dust` | `true` | `true`, `false` | Lets fine dust drift through rooms with windows and catch the light of windows and lamps. Needs `WindowLight`, but not `Godrays`. |
 | `LampGlow` | `true` | `true`, `false` | Shows a soft halo in the air around candles, torches and lamps, in the colour of each. Has almost no effect in HP2, whose levels mark very few lights as visible. |
 | `SpellLight` | `true` | `true`, `false` | Lets the sparkles of spells light walls, floors and characters in their own colour, with a short flash where a spell ends. When false, nearly every spell gives the same blue light, as in the original. |

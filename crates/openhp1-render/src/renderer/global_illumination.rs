@@ -537,6 +537,7 @@ mod tests {
             transmission_masks: Default::default(),
             warp_portals: Vec::new(),
             sky_zone: None,
+            light_rays: Vec::new(),
             vertex_opacities: Vec::new(),
             actor_lighting: Vec::new(),
         }

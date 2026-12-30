@@ -1,10 +1,10 @@
 # HP2 light shafts
 
 This note records how the original Harry Potter and the Chamber of Secrets
-(HP2) fakes volumetric light shafts, how OpenHP1 draws them, and why the
-Modern renderer keeps retail's cards instead of replacing them with volumetric
-shafts. All evidence comes from the shipped HP2 packages and binaries, read-only.
-No texture pixels or per-actor dumps are kept in the repository.
+(HP2) fakes volumetric light shafts, how OpenHP1 draws them, and when the
+Modern renderer shows its own window beams instead of retail's cards. All
+evidence comes from the shipped HP2 packages and binaries, read-only. No texture
+pixels or per-actor dumps are kept in the repository.
 
 ## What HP2 authors
 
@@ -156,11 +156,21 @@ renderer draws the triangles with `SurfaceMode::Translucent` (`One`,
   0.6 wall would contribute only a few hundredths after that conversion. If
   so, every translucent surface in Modern is affected, not only rays. It is
   recorded here without a fix.
-- **Modern also adds window beams.** `LightRay` actors draw as cards in every
-  renderer. With `WindowLight` and `Godrays`, Modern draws its own beams in
-  front of windows whose mask in `window_masks/` marks glass, as in HP1 (see
-  [Godrays](renderer.md#godrays)). Where a card stands before such a window,
-  both show.
+- **Modern replaces cards with window beams.** With `WindowLight` and
+  `Godrays`, Modern draws its own beams in front of windows whose mask in
+  `window_masks/` marks glass, as in HP1 (see
+  [Godrays](renderer.md#godrays)), and leaves out the cards those beams cover.
+  The HP2 frontend names the `LightRay` classes (`LIGHT_RAY_CLASSES`), and the
+  renderer leaves a card out when at least 45 percent of it lies in beams
+  (`RAY_COVER`). This is an enhancement; the actors themselves do not change.
+  Of the 183 shipped rays in the nine levels with lit windows, 165 are left out.
+  The other 18, 15 in `Ch6WizardCard` and three in `Grandstaircase_hub`, only
+  graze a beam and stay cards, since no visible beam would replace them. Those in
+  `Adv12Chamber`, `Adv9Aragog`, `Adv11bSecrets` and `Adv1Willow` stand by no lit
+  window and stay too, as do all rays in Classic or with `Godrays` off. The deep
+  blue beams in `Ch2Skurge` are much fainter than the cards they replace.
+  Cards are chosen when the renderer is built, so a ray that moves later keeps
+  its choice.
   `VolumetricLighting` adds only HP2's authored fog volumes.
 
 ## Withdrawn: synthetic shafts

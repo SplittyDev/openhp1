@@ -14,6 +14,10 @@ impl Frontend for GameUi {
     // beside `-LOADGAME=` for a saved game.
     const NEW_GAME_MAP: &'static str = "PrivetDr.unr";
 
+    // The `LightRay` family of `HGame.u`; see `docs/hp2-light-shafts.md`.
+    const LIGHT_RAY_CLASSES: &'static [&'static str] =
+        &["LightRay", "LightRayBig", "ChLightRay", "SecretLightRays"];
+
     fn load(_context: &egui::Context, _load: FrontendLoad<'_>) -> Result<Self> {
         Ok(Self)
     }
