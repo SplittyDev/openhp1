@@ -563,7 +563,7 @@ pub(super) fn placement_blocked(first: &CollisionActor, second: &CollisionActor)
     is_blocked_by(first, second) && collision_actors_overlap(first, second)
 }
 
-pub(super) fn actor_pair(first: usize, second: usize) -> (usize, usize) {
+pub(in crate::world) fn actor_pair(first: usize, second: usize) -> (usize, usize) {
     if first < second {
         (first, second)
     } else {

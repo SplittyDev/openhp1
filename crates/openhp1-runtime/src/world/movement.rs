@@ -11,6 +11,7 @@ use super::*;
 mod collision;
 mod properties;
 
+pub(super) use collision::actor_pair;
 use collision::*;
 
 const ACTOR_TRACE_MARGIN: f32 = 1.0;
@@ -510,13 +511,22 @@ impl ScriptRuntime {
         exited.sort_unstable();
 
         let mut actions = Vec::with_capacity((entered.len() + exited.len()) * 2);
+        // `AActor::BeginTouch` sends nothing for an actor already in
+        // `Touching` (HP2 `Engine.dll` `0x10380d32`), so a contact that
+        // movement or placement has reported is not reported again.
         for actor in entered {
+            if !self.touching.insert(actor_pair(player, actor)) {
+                continue;
+            }
             self.queue_pair_event(&mut actions, player, actor, "Touch")
                 .map_err(DispatchError::PlayerTouchCollision)?;
             self.queue_pair_event(&mut actions, actor, player, "Touch")
                 .map_err(DispatchError::PlayerTouchCollision)?;
         }
         for actor in exited {
+            if !self.touching.remove(&actor_pair(player, actor)) {
+                continue;
+            }
             self.queue_pair_event(&mut actions, player, actor, "UnTouch")
                 .map_err(DispatchError::PlayerTouchCollision)?;
             self.queue_pair_event(&mut actions, actor, player, "UnTouch")

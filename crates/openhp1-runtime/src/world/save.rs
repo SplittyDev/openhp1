@@ -550,6 +550,13 @@ impl ScriptRuntime {
             .iter()
             .map(|&actor| saved_actor_target(&targets, actor))
             .collect::<DispatchResult<_>>()?;
+        if let Some(player) = self.player_actor {
+            self.touching.extend(
+                self.player_probe_touching
+                    .iter()
+                    .map(|&actor| movement::actor_pair(player, actor)),
+            );
+        }
         // Platform mixer voices are transient (and have no portable seek
         // position); the newly created game host owns an empty mixer.
         self.sound_channels.clear();

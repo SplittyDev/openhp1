@@ -7561,6 +7561,28 @@ fn set_location_places_through_bytecode_and_finds_or_rejects_world_bsp() {
             location: [25.0, 0.0, 0.0],
         }]
     ));
+
+    // `AActor::BeginTouch` ignores an actor already in `Touching`, so the
+    // player's per-frame touch check does not repeat the placement's `Touch`.
+    let set_blocking = |runtime: &mut ScriptRuntime, blocking| {
+        for actor in [0, 1] {
+            for field in ["bBlockActors", "bBlockPlayers"] {
+                runtime.instances.get_mut(&actor).unwrap().insert(
+                    fields[field].clone(),
+                    StoredValue::Value(Value::Bool(blocking)),
+                );
+            }
+        }
+        runtime.collision_actors.clear();
+        runtime.collision_actors_by_min_x.clear();
+    };
+    set_blocking(&mut runtime, false);
+    runtime.player_actor = Some(0);
+    let repeated = runtime.update_player_touches([25.0, 0.0, 0.0]).unwrap();
+    assert!(repeated.is_empty());
+    assert!(runtime.player_probe_touching.contains(&1));
+    runtime.player_actor = None;
+    set_blocking(&mut runtime, true);
     instance = runtime.instances.remove(&0).unwrap();
 
     actions.clear();

@@ -1348,6 +1348,10 @@ sends four requests when its timer ends and no GameState screens its
 `TriggerChangeLevel` actors; the first, `EntryHall_Hub`, is the one that
 travels.
 
+`AActor::BeginTouch` (HP2 `0x10380bd0`) sends nothing for an actor already in
+`Touching` (`0x10380d32`). The player's per-frame touch check shares the touching pairs
+that movement and placement record, so each contact sends `Touch` once.
+
 Before travelling, the player receives `PreClientTravel` once. Native
 `APlayerPawn::execClientTravel` (HP2 `Engine.dll` `0x10414890`) sends it when
 the pawn has a `Player`. A standalone `GameInfo.ProcessServerTravel` sends it to
