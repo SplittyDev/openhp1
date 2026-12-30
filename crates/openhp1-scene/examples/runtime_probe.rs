@@ -1046,10 +1046,11 @@ fn step(
                     );
                 }
                 println!(
-                    "TRACK t={:.1} {} loc={:?} pivot={:?} scale={} hidden={} anim={:?}",
+                    "TRACK t={:.1} {} loc={:?} rot={:?} pivot={:?} scale={} hidden={} anim={:?}",
                     frame as f32 / 60.0,
                     actor.name,
                     actor.location.to_array().map(|v| v.round()),
+                    actor.rotation,
                     actor.pre_pivot,
                     actor.draw_scale,
                     actor.hidden,
