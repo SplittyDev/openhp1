@@ -166,6 +166,40 @@ impl ScriptRuntime {
         Ok(actions)
     }
 
+    /// Finishes a travel to `LevelInfo.NextURL` once the new level is loaded
+    /// and its player logged in. `UGameEngine::Tick` calls `Browse` and then
+    /// empties `NextURL` on the level it finds in `GLevel`, which by now is
+    /// the new one (HP2 `Engine.dll` `0x103aa323`-`0x103aa3f1`, HP1
+    /// `0x103a11ea`-`0x103a12b8`). Any travel the new level asked for while it
+    /// loaded is dropped, such as the one from an exit that the arriving
+    /// player's `SmartStart` lies in.
+    pub fn finish_server_travel(&mut self) -> DispatchResult<()> {
+        let level = self.level_info.ok_or(DispatchError::MissingLevelInfo)?;
+        let class = self
+            .actor_classes
+            .get(&level)
+            .cloned()
+            .ok_or(DispatchError::UnregisteredActor { actor: level })?;
+        let class = self.resolved_object(&class)?;
+        let mut instance = self
+            .instances
+            .remove(&level)
+            .ok_or(DispatchError::ActiveActorContext { actor: level })?;
+        let result = self
+            .optional_actor_string(&class, &instance, "NextURL")
+            .and_then(|next_url| match next_url {
+                Some(url) if !url.is_empty() => self.set_actor_value(
+                    &class,
+                    &mut instance,
+                    "NextURL",
+                    Value::String(String::new()),
+                ),
+                _ => Ok(()),
+            });
+        self.instances.insert(level, instance);
+        result.map_err(|message| DispatchError::UnresolvedObject { message })
+    }
+
     /// Whether `level`'s `LevelInfo.ServerTravel` takes a new URL. The
     /// compiled event (HP1 and HP2 `Engine.u`) stores the URL in `NextURL`
     /// only while `NextURL` is empty, and the engine travels to `NextURL`, so

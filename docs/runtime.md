@@ -1348,8 +1348,23 @@ sends four requests when its timer ends and no GameState screens its
 `TriggerChangeLevel` actors; the first, `EntryHall_Hub`, is the one that
 travels.
 
-`AActor::BeginTouch` (HP2 `0x10380bd0`) sends nothing for an actor already in
-`Touching` (`0x10380d32`). The player's per-frame touch check shares the touching pairs
+`UGameEngine::Tick` travels by calling `Browse`, then empties `NextURL` on the
+level in `GLevel`, which by then is the new one (HP2 `Engine.dll`
+`0x103aa323`-`0x103aa3f1`, HP1 `0x103a11ea`-`0x103a12b8`). A travel the new
+level requests while it loads is therefore dropped. Ch6WizardCard depends on
+this: `SmartStart2`, where Harry arrives from Grandstaircase_hub, lies inside
+`TriggerChangeLevel0`, the exit back there, so placing him touches the exit.
+`ScriptRuntime::finish_server_travel` does the same once the shell has set up a
+level change or a saved game. Without it the dropped request stays in `NextURL`
+and blocks every later travel. OpenHP1 once wrote saves in that state; loading
+one clears it. Retail reaches this code for `LoadGame`, which calls
+`ServerTravel`. Its launcher's `-LOADGAME=0` start was not traced, but a retail
+save holds no such leftover request, so the result is the same. A map or new
+game the game is started on directly keeps `NextURL`.
+
+Harry then stands in the exit without leaving, because `AActor::BeginTouch`
+(HP2 `0x10380bd0`) sends nothing for an actor already in `Touching`
+(`0x10380d32`). The player's per-frame touch check shares the touching pairs
 that movement and placement record, so each contact sends `Touch` once.
 
 Before travelling, the player receives `PreClientTravel` once. Native

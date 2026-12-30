@@ -264,4 +264,6 @@ the existing fresh-level loader. No filename sorting or hard-coded next-level
 table is involved; each authored trigger remains the source of its
 destination. Like the standalone `ProcessServerTravel`, the bridge first sends
 the local player `PreClientTravel`, which HP2 uses to pick the arrival
-`SmartStart`; see [`runtime.md`](runtime.md).
+`SmartStart`; see [`runtime.md`](runtime.md). After arrival the shell empties
+the new level's `NextURL`, as `UGameEngine::Tick` does, which drops a travel
+requested while that level loaded.

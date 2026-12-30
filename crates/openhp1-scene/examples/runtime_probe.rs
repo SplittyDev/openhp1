@@ -163,6 +163,10 @@ fn main() -> Result<()> {
             Err(error) => errors.record(0, "HUD", error),
         }
     }
+    if load_bytes.is_some() {
+        runtime.finish_server_travel()?;
+        TRAVEL.lock().unwrap().take();
+    }
     let report_wand =
         |scene: &LoadedScene, runtime: &mut openhp1_runtime::ScriptRuntime, label: &str| {
             let player = runtime.player_actor().unwrap();
@@ -328,6 +332,9 @@ fn main() -> Result<()> {
             )?;
             let actions = runtime.initialize_player_hud()?;
             apply_runtime_actions_with(&mut scene, &mut runtime, actions, capture_travel)?;
+            // Browse has returned, so a travel requested on arrival is dropped.
+            runtime.finish_server_travel()?;
+            TRAVEL.lock().unwrap().take();
         }
         if frame
             == std::env::var("PROBE_PLACE_AT")

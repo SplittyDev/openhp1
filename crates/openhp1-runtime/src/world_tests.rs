@@ -9231,6 +9231,12 @@ fn scripted_level_server_travel_keeps_the_first_url() {
         StoredValue::Value(Value::String("First.unr".to_owned())),
     );
     assert!(travel(&mut runtime, "Second.unr").is_empty());
+
+    // `UGameEngine::Tick` empties the new level's `NextURL` after `Browse`,
+    // so a URL requested while the level loaded does not block later ones.
+    runtime.level_info = Some(2);
+    runtime.finish_server_travel().unwrap();
+    assert_eq!(travel(&mut runtime, "Third.unr"), ["Third.unr"]);
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -859,7 +859,8 @@ impl Graphics {
                 persistent
             },
             setup,
-        )
+        )?
+        .arrived()
     }
 
     fn new_with_settings(
@@ -881,7 +882,8 @@ impl Graphics {
             travel,
             persistent,
             setup,
-        )
+        )?
+        .arrived()
     }
 
     fn new_with_save(
@@ -902,7 +904,19 @@ impl Graphics {
             None,
             persistent,
             setup,
-        )
+        )?
+        .arrived()
+    }
+
+    /// Ends the `LevelInfo.ServerTravel` that brought the player here. Level
+    /// changes and `LoadGame` go through it, as does HP2's menu
+    /// (`FEBook.Tick` calls `HPConsole.ChangeLevel`). Starting the game on a
+    /// save does the same, so both ways to load it leave the same level.
+    fn arrived(mut self) -> Result<Self> {
+        self.runtime
+            .finish_server_travel()
+            .context("could not finish the level change")?;
+        Ok(self)
     }
 
     fn new_inner(
