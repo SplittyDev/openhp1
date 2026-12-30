@@ -713,6 +713,24 @@ The games disagree on whether scripts can stop a pawn from turning
 
 With both flags clear, `AActor::fixedTurn` (`0x103f2e70`) returns the current
 angle. `MoveTo` still writes `DesiredRotation`, without effect.
+HP2 rewrote the pawn's latent moves (`GameProfile::revised_pawn_moves`;
+`moveToward` `0x103e6ed0`, `setMoveTimer` `0x103e6e30`, `rotateToward`
+`0x103e7800`). HP1's rules are in
+[`lev3-troll-bathroom-encounter.md`](lev3-troll-bathroom-encounter.md). In HP2:
+
+- `MoveTo` and `MoveToward` turn and accelerate the pawn in the tick that
+  starts the move.
+- A move ends when the pawn passes its destination, not 16 units before it. The
+  overshoot may be at most three times the distance moved in the last tick, and
+  the height difference at most `max(CollisionHeight, 48)`.
+- A pawn that has a speed but did not move is stuck. It arrives only within 4
+  units, and otherwise its `MoveTimer` is cut short.
+- `MoveTimer` starts at `1 + 1.3 * distance / speed` seconds.
+- A swimming or flying pawn without `bCanStrafe` accelerates the way it faces,
+  so it flies a curve toward its destination.
+
+The low-gravity steering of a falling pawn, the `Touch` of a reached
+`Inventory`, `bAdvancedTactics`, and the strafing moves are not modeled.
 `MoveSmooth` first attempts the requested movement and then slides the
 untraveled delta along the collision plane; it is not an alias for `Move`.
 Actor movement delivers a new nonblocking contact's `Touch` callbacks

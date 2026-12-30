@@ -5242,6 +5242,8 @@ fn pawn_physics_fixture(
         "AccelRate",
         "bRotateToDesired",
         "bFixedRotationDir",
+        "MoveTimer",
+        "AvgPhysicsTime",
     ]
     .into_iter()
     .enumerate()
@@ -5414,6 +5416,8 @@ fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
         ("AccelRate", Value::Float(500.0)),
         ("bRotateToDesired", Value::Bool(true)),
         ("bFixedRotationDir", Value::Bool(false)),
+        ("MoveTimer", Value::Float(0.0)),
+        ("AvgPhysicsTime", Value::Float(0.05)),
     ]
     .into_iter()
     .map(|(name, value)| (fields[name].clone(), StoredValue::Value(value)))
@@ -5461,6 +5465,8 @@ fn hp2_pawn_turns_only_when_its_rotation_flags_ask_for_it() {
             ("AccelRate", Value::Float(500.0)),
             ("bRotateToDesired", Value::Bool(rotate_to_desired)),
             ("bFixedRotationDir", Value::Bool(fixed_direction)),
+            ("MoveTimer", Value::Float(0.0)),
+            ("AvgPhysicsTime", Value::Float(0.02)),
         ]
         .into_iter()
         .map(|(name, value)| (fields[name].clone(), StoredValue::Value(value)))

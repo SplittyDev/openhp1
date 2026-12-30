@@ -583,7 +583,10 @@ impl ScriptRuntime {
                 Some(LatentAction::TurnToward(_)) => self.tick_turn_toward(&class, &mut instance),
                 _ => unreachable!(),
             };
-            let completed_movement = if matches!(result, Ok(true)) {
+            // HP2's `moveToward` stops the pawn itself, and only on arrival.
+            let completed_movement = if matches!(result, Ok(true))
+                && !self.packages.settings().profile().revised_pawn_moves()
+            {
                 match self.actor_byte(&class, &instance, "Physics") {
                     Ok(physics::PHYS_SWIMMING | physics::PHYS_FLYING) => {
                         match self.actor_bool(&class, &instance, "bCanStrafe") {

@@ -7,6 +7,7 @@ use super::*;
 mod dynamics;
 mod events;
 mod kinematics;
+mod latent;
 
 use kinematics::*;
 
@@ -92,6 +93,9 @@ impl ScriptRuntime {
         class: &ResolvedObject,
         instance: &mut InstanceState,
     ) -> std::result::Result<bool, String> {
+        if self.packages.settings().profile().revised_pawn_moves() {
+            return self.turn_toward_focus(class, instance);
+        }
         let physics = self.actor_byte(class, instance, "Physics")?;
         let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
         let focus = Vec3::from_array(self.actor_vector(class, instance, "Focus")?);
@@ -135,6 +139,9 @@ impl ScriptRuntime {
         instance: &mut InstanceState,
         elapsed: f32,
     ) -> std::result::Result<bool, String> {
+        if self.packages.settings().profile().revised_pawn_moves() {
+            return self.poll_move_to(class, instance);
+        }
         let timer = self.actor_float_any(class, instance, "MoveTimer")? - elapsed;
         self.set_actor_value(class, instance, "MoveTimer", Value::Float(timer))?;
         let physics = self.actor_byte(class, instance, "Physics")?;
@@ -183,6 +190,9 @@ impl ScriptRuntime {
         instance: &mut InstanceState,
         elapsed: f32,
     ) -> std::result::Result<bool, String> {
+        if self.packages.settings().profile().revised_pawn_moves() {
+            return self.poll_move_toward(class, instance);
+        }
         let Some(target) = self.actor_object(class, instance, "MoveTarget")? else {
             return Ok(true);
         };
@@ -325,6 +335,9 @@ impl ScriptRuntime {
                 self.update_saved_pre_pivot_z(actor, class, instance, actions)?;
             }
             self.tick_rotating(actor, class, instance, elapsed, old_velocity, actions)?;
+            if pawn && self.packages.settings().profile().revised_pawn_moves() {
+                self.count_pawn_tick(class, instance, elapsed)?;
+            }
         }
         Ok(())
     }

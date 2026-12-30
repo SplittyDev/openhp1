@@ -16,6 +16,7 @@ pub struct GameProfile {
     disc: Option<GameDiscFiles>,
     saves_on_level_entry: bool,
     pawns_always_turn: bool,
+    revised_pawn_moves: bool,
 }
 
 /// What a game's disc holds outside its installer cabinet.
@@ -37,6 +38,7 @@ impl GameProfile {
         disc: None,
         saves_on_level_entry: true,
         pawns_always_turn: true,
+        revised_pawn_moves: false,
     };
 
     /// Harry Potter and the Chamber of Secrets. Its conventional install
@@ -57,6 +59,7 @@ impl GameProfile {
         }),
         saves_on_level_entry: false,
         pawns_always_turn: false,
+        revised_pawn_moves: true,
     };
 
     /// Product name, used for the settings folder, INI file, and sections.
@@ -78,6 +81,15 @@ impl GameProfile {
     /// (`0x103f2fe0`) leaves both flags as the scripts set them.
     pub fn pawns_always_turn(self) -> bool {
         self.pawns_always_turn
+    }
+
+    /// Whether latent pawn moves follow HP2's rewritten `APawn::moveToward`
+    /// (`Engine.dll` `0x103e6ed0`): a move ends when the pawn passes its
+    /// destination rather than within 16 units of it, `MoveTo` slows down on
+    /// arrival, and hitting a wall no longer ends a move. HP1 keeps the
+    /// original rules.
+    pub fn revised_pawn_moves(self) -> bool {
+        self.revised_pawn_moves
     }
 
     /// Environment variable that overrides the settings folder.
@@ -210,6 +222,12 @@ mod tests {
     fn only_hp1_pawns_always_turn() {
         assert!(GameProfile::HP1.pawns_always_turn());
         assert!(!GameProfile::HP2.pawns_always_turn());
+    }
+
+    #[test]
+    fn only_hp2_revised_pawn_moves() {
+        assert!(!GameProfile::HP1.revised_pawn_moves());
+        assert!(GameProfile::HP2.revised_pawn_moves());
     }
 
     #[test]

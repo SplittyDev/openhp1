@@ -518,7 +518,13 @@ impl ScriptRuntime {
                 "MoveTarget",
                 StoredValue::Object(None),
             )?;
-            self.set_actor_value(actor_class, instance, "Focus", Value::Vector(*focus))?;
+            let mut focus = *focus;
+            if self.packages.settings().profile().revised_pawn_moves()
+                && self.actor_byte(actor_class, instance, "Physics")? == PHYS_WALKING
+            {
+                focus[2] = self.actor_vector(actor_class, instance, "Location")?[2];
+            }
+            self.set_actor_value(actor_class, instance, "Focus", Value::Vector(focus))?;
             self.tick_turn_to(actor_class, instance)?;
             self.begin_latent_action(actor, LatentAction::TurnTo(actor));
             return Ok(Value::None);
@@ -858,6 +864,9 @@ impl ScriptRuntime {
             )?;
             self.set_actor_value(actor_class, instance, "Focus", Value::Vector(*destination))?;
             self.set_actor_value(actor_class, instance, "MoveTimer", Value::Float(duration))?;
+            if self.packages.settings().profile().revised_pawn_moves() {
+                self.start_revised_move(actor_class, instance, false)?;
+            }
             self.pending_latent = Some(LatentAction::MoveTo(actor));
             return Ok(Value::None);
         }
@@ -912,10 +921,10 @@ impl ScriptRuntime {
             let target_class = self
                 .resolved_object(&target_class)
                 .map_err(|error| error.to_string())?;
-            let duration = if self
+            let follows_pawn = self
                 .class_has_name(&target_class, "Pawn")
-                .map_err(|error| error.to_string())?
-            {
+                .map_err(|error| error.to_string())?;
+            let duration = if follows_pawn {
                 1.0
             } else {
                 let location =
@@ -956,6 +965,9 @@ impl ScriptRuntime {
             )?;
             self.set_actor_value(actor_class, instance, "Focus", Value::Vector(destination))?;
             self.set_actor_value(actor_class, instance, "MoveTimer", Value::Float(duration))?;
+            if self.packages.settings().profile().revised_pawn_moves() {
+                self.start_revised_move(actor_class, instance, follows_pawn)?;
+            }
             self.pending_latent = Some(LatentAction::MoveToward(actor));
             return Ok(Value::None);
         }
