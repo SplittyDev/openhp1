@@ -857,6 +857,12 @@ fn step(
                 Some((w.parse().ok()?, h.parse().ok()?))
             })
             .unwrap_or((1024, 768));
+        // PROBE_LOADING draws the loading screen in those passes.
+        let loading = std::env::var_os("PROBE_LOADING").is_some();
+        if loading {
+            println!("LOADING fade={:?}", runtime.begin_loading_screen().unwrap());
+            runtime.show_loading_picture().unwrap();
+        }
         match runtime.render_canvas(cw, ch) {
             Ok((canvas, actions)) => {
                 println!(
@@ -877,6 +883,9 @@ fn step(
                 let _ = apply_runtime_actions_with(scene, runtime, actions, capture_travel);
             }
             Err(error) => println!("CANVAS f={frame} error {error}"),
+        }
+        if loading {
+            runtime.cancel_loading_screen().unwrap();
         }
     }
     if std::env::var_os("PROBE_MOVERS").is_some() && frame == 1 {
