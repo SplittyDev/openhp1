@@ -384,6 +384,8 @@ pub struct ScriptRuntime {
     actor_bone_names: HashMap<usize, Vec<String>>,
     actor_bone_positions: HashMap<usize, Vec<[f32; 3]>>,
     actor_bone_axes: HashMap<usize, Vec<[[f32; 3]; 3]>>,
+    /// `Location` and `Rotation` of each actor when its bones were posed.
+    actor_bone_frames: HashMap<usize, ([f32; 3], [i32; 3])>,
     actor_visual_bounds: HashMap<usize, (Vec3, Vec3)>,
     animation_channels: HashMap<usize, Vec<AnimationChannel>>,
     animation_commands: HashMap<usize, AnimationCommand>,

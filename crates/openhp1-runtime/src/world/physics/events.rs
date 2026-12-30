@@ -278,7 +278,7 @@ impl ScriptRuntime {
         }
     }
 
-    pub(super) fn other_actor_rotator(
+    pub(in crate::world) fn other_actor_rotator(
         &mut self,
         actor: usize,
         name: &'static str,

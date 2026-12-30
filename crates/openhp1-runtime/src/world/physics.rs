@@ -1,4 +1,4 @@
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 use openhp1_map::PolyFlags;
 
 use super::movement::MovementHit;
@@ -23,6 +23,8 @@ const PHYS_INTERPOLATING: u8 = 8;
 const PHYS_MOVING_BRUSH: u8 = 9;
 const PHYS_SPIDER: u8 = 10;
 const PHYS_TRAILER: u8 = 11;
+const DT_SPRITE: u8 = 1;
+const TRAILER_NUDGE: f32 = 0.01;
 const STEP_DOWN_FACTOR: f32 = 1.3;
 const WALKABLE_FLOOR_Z: f32 = 7071.0 / 10_000.0;
 const MIN_FLOOR_DIST: f32 = 1.9;

@@ -1136,24 +1136,97 @@ impl ScriptRuntime {
         let Some(owner) = self.object_actors.get(&owner).copied() else {
             return Ok(());
         };
-        let location = Vec3::from_array(self.other_actor_vector(owner, "Location")?);
-        self.set_actor_location(actor, class, instance, location, actions)?;
-        // `AActor::physTrailer` turns every non-sprite trailer (HP1
-        // `Engine.dll` `0x103f6285`, HP2 `0x1040276a`): to the owner's
-        // `Rotation` with `bTrailerSameRotation`, otherwise against the
-        // owner's `Velocity`, or straight up (pitch 16384) while every
-        // velocity component is below 0.0001. An attached torch flame thus
-        // rises instead of pointing along its torch.
-        if self.actor_byte(class, instance, "DrawType")? != 1 {
-            let rotation = trailer_rotation(
-                self.actor_bool(class, instance, "bTrailerSameRotation")?,
-                self.other_actor_rotator(owner, "Rotation")?,
-                Vec3::from_array(self.other_actor_vector(owner, "Velocity")?),
-            );
-            self.set_actor_value(class, instance, "Rotation", Value::Rotator(rotation))?;
-            actions.push(ActorAction::SetRotation { actor, rotation });
+        let mut location = Vec3::from_array(self.other_actor_vector(owner, "Location")?);
+        // Sprite trailers have offsets of their own, which are not modeled.
+        if self.actor_byte(class, instance, "DrawType")? == DT_SPRITE {
+            return self.set_actor_location(actor, class, instance, location, actions);
         }
+        let owner_rotation = self.other_actor_rotator(owner, "Rotation")?;
+        // `AnimBone` is one more than a bone of the owner's mesh, as
+        // `AttachToOwner` sets it, and the trailer takes that bone's origin and
+        // axes (HP1 `Engine.dll` `0x103f5f80`, HP2 `0x10402638..0x1040268e`).
+        let bone = match self.actor_byte(class, instance, "AnimBone")?.checked_sub(1) {
+            Some(bone) => self.actor_bone_frame(owner, usize::from(bone))?,
+            None => None,
+        };
+        let rotation = if let Some((origin, rotation)) = bone {
+            location = origin;
+            rotation
+        } else {
+            let same_rotation = self.actor_bool(class, instance, "bTrailerSameRotation")?;
+            // `PrePivot` is an offset in the owner's axes (HP2
+            // `0x10402693..0x10402767`).
+            if same_rotation || self.actor_bool(class, instance, "bTrailerPrePivot")? {
+                let offset = self.actor_vector(class, instance, "PrePivot")?;
+                let axes = crate::rotator_axes(owner_rotation).map(Vec3::from_array);
+                location += axes[0] * offset[0] + axes[1] * offset[1] + axes[2] * offset[2];
+            }
+            // Otherwise it turns to the owner's `Rotation` with
+            // `bTrailerSameRotation`, against the owner's `Velocity` without,
+            // or straight up (pitch 16384) while every velocity component is
+            // below 0.0001 (HP1 `0x103f6285`, HP2 `0x1040276a`). An attached
+            // torch flame thus rises instead of pointing along its torch.
+            trailer_rotation(
+                same_rotation,
+                owner_rotation,
+                Vec3::from_array(self.other_actor_vector(owner, "Velocity")?),
+            )
+        };
+        // A trailer that collides with the world or blocks actors is placed
+        // with an unchecked `FarMoveActor` and then nudged; any other moves
+        // there with `MoveActor` (HP2 `0x10402844..0x104029ae`). Either way
+        // `MoveActor` finds the actors it touches.
+        let delta = if self.actor_bool(class, instance, "bCollideWorld")?
+            || self.actor_bool(class, instance, "bBlockActors")?
+        {
+            self.set_actor_location(actor, class, instance, location, actions)?;
+            for (property, value) in [
+                ("OldLocation", Value::Vector(location.to_array())),
+                ("bJustTeleported", Value::Bool(true)),
+            ] {
+                self.set_actor_value(class, instance, property, value)?;
+            }
+            Vec3::X * TRAILER_NUDGE
+        } else {
+            location - Vec3::from_array(self.actor_vector(class, instance, "Location")?)
+        };
+        self.try_move_actor_with_rotation(
+            actor,
+            class,
+            delta.to_array(),
+            rotation,
+            instance,
+            actions,
+        )?;
         Ok(())
+    }
+
+    /// `Mesh->GetBoneCoords(Actor, Bone)` as `physTrailer` uses it: the bone's
+    /// origin and `OrthoRotation`. Retail poses the mesh for the call, so the
+    /// last sampled pose follows any move the actor has made since.
+    pub(in crate::world) fn actor_bone_frame(
+        &mut self,
+        actor: usize,
+        bone: usize,
+    ) -> std::result::Result<Option<(Vec3, [i32; 3])>, String> {
+        let (Some(origin), Some(axes), Some((old_location, old_rotation))) = (
+            self.actor_bone_positions
+                .get(&actor)
+                .and_then(|bones| bones.get(bone).copied()),
+            self.actor_bone_axes
+                .get(&actor)
+                .and_then(|bones| bones.get(bone).copied()),
+            self.actor_bone_frames.get(&actor).copied(),
+        ) else {
+            return Ok(None);
+        };
+        let matrix = |rotation| Mat3::from_cols_array_2d(&crate::rotator_axes(rotation));
+        let location = Vec3::from_array(self.other_actor_vector(actor, "Location")?);
+        let rotation = self.other_actor_rotator(actor, "Rotation")?;
+        let turn = matrix(rotation) * matrix(old_rotation).transpose();
+        let origin = location + turn * (Vec3::from_array(origin) - Vec3::from_array(old_location));
+        let axes = axes.map(|axis| (turn * Vec3::from_array(axis)).to_array());
+        Ok(crate::ortho_rotation(axes).map(|rotation| (origin, rotation)))
     }
 
     pub(super) fn tick_interpolating(

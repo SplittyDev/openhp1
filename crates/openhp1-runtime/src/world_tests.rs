@@ -5260,6 +5260,141 @@ fn pawn_physics_fixture(
     (runtime, class, fields, root)
 }
 
+/// A 4-unit-tall pawn, actor 1, on top of `solid_box_collision`, a block whose
+/// top is a 20-unit square at height 10. `changes` override its properties.
+fn pawn_on_a_block(
+    label: &str,
+    profile: openhp1_package::GameProfile,
+    changes: &[(&'static str, StoredValue)],
+) -> (
+    ScriptRuntime,
+    ResolvedObject,
+    InstanceState,
+    HashMap<&'static str, ObjectId>,
+    std::path::PathBuf,
+) {
+    let (mut runtime, class, _, root) = pawn_physics_fixture(label, profile);
+    let class_id = object_id(&class.package, class.export_index);
+    runtime.collision = Some(solid_box_collision());
+    let float = |value| StoredValue::Value(Value::Float(value));
+    let vector = |value| StoredValue::Value(Value::Vector(value));
+    let flag = |value| StoredValue::Value(Value::Bool(value));
+    let mut values = vec![
+        (
+            "Physics",
+            StoredValue::Value(Value::Byte(physics::PHYS_WALKING)),
+        ),
+        ("Location", vector([0.0, 0.0, 14.6])),
+        ("OldLocation", vector([0.0, 0.0, 14.6])),
+        ("Velocity", vector([0.0; 3])),
+        ("Acceleration", vector([0.0; 3])),
+        ("Destination", vector([0.0; 3])),
+        ("Rotation", StoredValue::Value(Value::Rotator([0; 3]))),
+        ("CollisionRadius", float(2.0)),
+        ("CollisionHeight", float(2.0)),
+        ("CollisionWidth", float(0.0)),
+        ("CollideType", StoredValue::Value(Value::Byte(0))),
+        ("MaxStepHeight", float(3.0)),
+        ("GroundSpeed", float(100.0)),
+        ("AccelRate", float(1000.0)),
+        ("DesiredSpeed", float(1.0)),
+        ("MoveTimer", float(1.0)),
+        ("AvgPhysicsTime", float(0.02)),
+        ("MinHitWall", float(-0.5)),
+        ("bCollideActors", flag(true)),
+        ("bCollideWorld", flag(true)),
+        ("bBlockActors", flag(true)),
+        ("bBlockPlayers", flag(true)),
+        ("bStatic", flag(false)),
+        ("bMovable", flag(true)),
+        ("bJustTeleported", flag(false)),
+        ("bHitSlopedWall", flag(false)),
+        ("bFromWall", flag(false)),
+        ("bCanJump", flag(false)),
+        ("bAvoidLedges", flag(false)),
+        ("bStopAtLedges", flag(false)),
+        ("Base", StoredValue::Object(None)),
+        ("Level", StoredValue::Object(None)),
+        ("Owner", StoredValue::Object(None)),
+        ("Brush", StoredValue::Object(None)),
+        ("PrePivot", vector([0.0; 3])),
+        ("ZoneGravity", vector([0.0, 0.0, -950.0])),
+        ("ZoneVelocity", vector([0.0; 3])),
+        ("ZoneGroundFriction", float(8.0)),
+        ("ZoneFluidFriction", float(1.2)),
+        ("ZoneTerminalVelocity", float(2500.0)),
+        ("bWaterZone", flag(false)),
+    ];
+    for (name, value) in changes {
+        let slot = values
+            .iter_mut()
+            .find(|(known, _)| known == name)
+            .unwrap_or_else(|| panic!("{name} is not in the fixture"));
+        slot.1 = value.clone();
+    }
+    let mut instance = InstanceState::default();
+    let mut fields = HashMap::default();
+    for (index, (name, value)) in values.into_iter().enumerate() {
+        let field = runtime_actor_id(300 + index);
+        runtime.fields.insert(
+            (class_id.clone(), name.to_ascii_lowercase()),
+            Some(field.clone()),
+        );
+        instance.insert(field.clone(), value);
+        fields.insert(name, field);
+    }
+    for name in ["mainscale", "standingcount"] {
+        runtime
+            .fields
+            .insert((class_id.clone(), name.to_owned()), None);
+    }
+    // The zone takes its properties from the level, which must not block.
+    let mut level = instance.clone();
+    level.insert(fields["bCollideActors"].clone(), flag(false));
+    runtime.level_info = Some(0);
+    runtime.actor_classes.insert(0, class_id);
+    runtime.instances.insert(0, level);
+    for actor in [0, 1] {
+        let object = runtime_actor_id(290 + actor);
+        runtime.actor_objects.insert(actor, object.clone());
+        runtime.object_actors.insert(object, actor);
+    }
+    runtime.next_actor = 2;
+    (runtime, class, instance, fields, root)
+}
+
+#[test]
+fn bone_frame_follows_the_owner_since_the_last_pose() {
+    let (mut runtime, _, mut instance, fields, root) =
+        pawn_on_a_block("bone-frame", openhp1_package::GameProfile::HP2, &[]);
+    runtime
+        .actor_bone_positions
+        .insert(1, vec![[5.0, 0.0, 14.0]]);
+    runtime
+        .actor_bone_axes
+        .insert(1, vec![[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]]);
+    runtime
+        .actor_bone_frames
+        .insert(1, ([0.0, 0.0, 14.0], [0; 3]));
+    instance.insert(
+        fields["Location"].clone(),
+        StoredValue::Value(Value::Vector([100.0, 0.0, 14.0])),
+    );
+    instance.insert(
+        fields["Rotation"].clone(),
+        StoredValue::Value(Value::Rotator([0, 16_384, 0])),
+    );
+    runtime.instances.insert(1, instance);
+    let (origin, rotation) = runtime.actor_bone_frame(1, 0).unwrap().unwrap();
+    assert!(
+        origin.abs_diff_eq(Vec3::new(100.0, 5.0, 14.0), 0.01),
+        "{origin}"
+    );
+    assert_eq!(rotation[1] & 0xffff, 16_384);
+    assert!(runtime.actor_bone_frame(1, 1).unwrap().is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
     let (mut runtime, class, fields, root) =

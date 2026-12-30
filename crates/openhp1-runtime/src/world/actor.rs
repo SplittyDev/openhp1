@@ -117,6 +117,7 @@ impl ScriptRuntime {
             actor_bone_names: HashMap::default(),
             actor_bone_positions: HashMap::default(),
             actor_bone_axes: HashMap::default(),
+            actor_bone_frames: HashMap::default(),
             actor_visual_bounds: HashMap::default(),
             animation_channels: HashMap::default(),
             animation_commands: HashMap::default(),
@@ -312,6 +313,12 @@ impl ScriptRuntime {
     ) {
         self.actor_bone_positions
             .insert(actor, positions.into_iter().collect());
+        if let (Ok(location), Ok(rotation)) = (
+            self.other_actor_vector(actor, "Location"),
+            self.other_actor_rotator(actor, "Rotation"),
+        ) {
+            self.actor_bone_frames.insert(actor, (location, rotation));
+        }
     }
 
     /// The world-space X, Y and Z axes of the actor's bones, in bone order.

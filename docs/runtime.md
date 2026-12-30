@@ -347,10 +347,18 @@ owner's `Velocity` (`(-Velocity).Rotation()`), or straight up, pitch 16384,
 while every velocity component is below 0.0001 (HP1 `0x103f6285`, HP2
 `0x1040276a`). HP2's `HPawn.CreateAttachedParticleFX` gives attached effects,
 such as wall-torch flames, their class default `Rotation` and `PHYS_Trailer`,
-so a still torch's flame rises rather than pointing along the torch. The
-`PrePivot` offset that `bTrailerPrePivot` or `bTrailerSameRotation` add, and
-HP2's attach-to-bone branch for a nonzero Actor byte at `0x78`, are not
-modeled yet.
+so a still torch's flame rises rather than pointing along the torch.
+`bTrailerPrePivot` and `bTrailerSameRotation` add `PrePivot`, turned into the
+owner's axes (HP2 `0x10402693..0x10402767`). A nonzero `AnimBone`, which
+`AttachToOwner` sets to a bone index plus one, puts the trailer at that bone's
+origin with the bone's rotation instead (HP2 `0x10402638..0x1040268e`). HP2's
+Venomous Tentacula builds its head and limbs from actors attached this way, so
+without the branch they sat at the plant's root and faced the wrong direction.
+Retail poses the mesh for the call; the runtime carries the last sampled pose
+along with the owner's movement since. The trailer then moves with `MoveActor`,
+or, when it collides with the world or blocks actors, is placed and nudged by a
+tiny move (HP2 `0x10402844..0x104029ae`), so it still touches what it reaches.
+The offsets of sprite trailers are not modeled.
 Actors tick in level order, but `AActor::Tick` first ticks the actor's
 `TickParent` and `TickParent2`, then its `Owner` unless that owner names the
 actor as one of its own tick parents (HP2 `Engine.dll` `0x103c0e3a`; HP1 has
