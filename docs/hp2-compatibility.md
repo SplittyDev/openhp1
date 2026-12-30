@@ -484,6 +484,8 @@ aim, and `Duel05` one opponent reflection. No full duel was played.
 
     What shows the main menu when the original first boots `Startup.unr` is
     not established.
+- Changing level or loading a save shows HP2's own loading screen, drawn by
+  its console script; see "Loading screen" in [`runtime.md`](runtime.md).
 - Enter skips cutscenes through HP2's own script (see the console notes in
   `docs/runtime.md`). Each `CutScene` is skipped separately, so the Willow
   intro, whose last command starts a second cutscene, needs Enter again or

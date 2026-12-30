@@ -231,6 +231,7 @@ impl ApplicationHandler for GameApp {
                 }
                 RenderOutcome::Exit => event_loop.exit(),
                 RenderOutcome::Load(saved) => {
+                    graphics.show_loading_screen();
                     let settings = graphics.scene.settings().clone();
                     let scene = match saved
                         .map_path(&graphics.scene.path)
@@ -238,7 +239,7 @@ impl ApplicationHandler for GameApp {
                     {
                         Ok(scene) => scene,
                         Err(error) => {
-                            graphics.last_error = Some(format!(
+                            graphics.loading_failed(format!(
                                 "could not load saved game {}: {error:#}",
                                 saved.map
                             ));
@@ -249,8 +250,8 @@ impl ApplicationHandler for GameApp {
                     let persistent_actors = match read_persistent_actors(&graphics.save_dir) {
                         Ok(actors) => actors,
                         Err(error) => {
-                            graphics.last_error =
-                                Some(format!("could not load saved game: {error:#}"));
+                            graphics
+                                .loading_failed(format!("could not load saved game: {error:#}"));
                             self.graphics = Some(graphics);
                             return;
                         }
@@ -286,12 +287,15 @@ impl ApplicationHandler for GameApp {
                     }
                 }
                 RenderOutcome::LoadLevel(path, save_slot, travel) => {
+                    graphics.show_loading_screen();
                     let settings = graphics.scene.settings().clone();
                     let scene = match LoadedScene::load(path.clone(), &settings) {
                         Ok(scene) => scene,
                         Err(error) => {
-                            graphics.last_error =
-                                Some(format!("could not load {}: {error:#}", path.display()));
+                            graphics.loading_failed(format!(
+                                "could not load {}: {error:#}",
+                                path.display()
+                            ));
                             self.graphics = Some(graphics);
                             return;
                         }
@@ -1564,8 +1568,123 @@ impl Graphics {
             }
         }
 
+        self.draw_frame(frame, self.screen_flash);
+        match self.game_ui.take_action() {
+            Some(FrontendAction::Exit) => RenderOutcome::Exit,
+            Some(FrontendAction::LoadSave(slot)) => match self.open_save(slot) {
+                Ok(saved) => RenderOutcome::Load(saved),
+                Err(error) => {
+                    error!(error = format!("{error:#}"), "could not open saved game");
+                    self.last_error = Some(format!("could not open saved game: {error:#}"));
+                    RenderOutcome::Continue
+                }
+            },
+            Some(FrontendAction::LoadLevel(level)) => RenderOutcome::LoadLevel(
+                self.scene
+                    .path
+                    .parent()
+                    .expect("loaded map has a parent directory")
+                    .join(level),
+                None,
+                None,
+            ),
+            Some(FrontendAction::NewGame { slot, map }) => {
+                // What the last game's levels remember is not this one's.
+                self.runtime.clear_persistent_actors();
+                RenderOutcome::LoadLevel(
+                    self.scene
+                        .path
+                        .parent()
+                        .expect("loaded map has a parent directory")
+                        .join(map),
+                    Some(slot),
+                    None,
+                )
+            }
+            Some(FrontendAction::PlayUiSound(clip)) => {
+                if let Some(audio) = self.audio.as_mut()
+                    && let Err(error) = audio.play_sound(
+                        self.player,
+                        &clip,
+                        self.camera.position.to_array(),
+                        3,
+                        3.2,
+                        false,
+                        2_000.0,
+                        1.0,
+                        SoundFlags {
+                            looping: clip.looping(),
+                            disable_3d: false,
+                        },
+                    )
+                {
+                    self.last_error = Some(format!("could not play story narration: {error}"));
+                }
+                RenderOutcome::Continue
+            }
+            Some(FrontendAction::CallPlayerFunction {
+                name,
+                arguments,
+                capture_input,
+            }) => {
+                self.dispatch_player_function(name, &arguments);
+                if capture_input {
+                    self.capture_input();
+                }
+                RenderOutcome::Continue
+            }
+            Some(FrontendAction::Resume) => {
+                self.capture_input();
+                RenderOutcome::Continue
+            }
+            Some(FrontendAction::ApplyGraphics(settings)) => {
+                self.apply_graphics_settings(settings);
+                RenderOutcome::Continue
+            }
+            Some(FrontendAction::SaveGraphics(settings)) => {
+                self.apply_graphics_settings(settings);
+                if let Err(error) = settings.save(&self.console) {
+                    self.last_error = Some(format!("could not save graphics settings: {error}"));
+                }
+                RenderOutcome::Continue
+            }
+            Some(FrontendAction::SaveGameplay(settings)) => {
+                self.gameplay_settings = settings;
+                if let Err(error) = settings.save(&self.console) {
+                    self.last_error = Some(format!("could not save gameplay settings: {error}"));
+                }
+                RenderOutcome::Continue
+            }
+            Some(FrontendAction::SetMusicVolume(volume)) => {
+                self.console.console_command(
+                    self.player,
+                    "PlayerPawn",
+                    &format!("set ini:Engine.Engine.AudioDevice MusicVolume {volume}"),
+                );
+                self.console
+                    .console_command(self.player, "PlayerPawn", "FLUSH");
+                RenderOutcome::Continue
+            }
+            Some(FrontendAction::SetSoundVolume(volume)) => {
+                self.console.console_command(
+                    self.player,
+                    "PlayerPawn",
+                    &format!("set ini:Engine.Engine.AudioDevice SoundVolume {volume}"),
+                );
+                self.console
+                    .console_command(self.player, "PlayerPawn", "FLUSH");
+                RenderOutcome::Continue
+            }
+            None => RenderOutcome::Continue,
+        }
+    }
+
+    /// Runs the UI passes and hands the frame to the drawing thread. Without
+    /// a `frame` that thread asks the window for one.
+    fn draw_frame(&mut self, frame: Option<wgpu::SurfaceTexture>, flash: [f32; 4]) {
         let egui_context = self.egui.egui_ctx().clone();
         let mut egui_input = self.egui.take_egui_input(&self.window);
+        let painter = self.drawing.wait();
         painter.presentation.transform_input(
             &mut egui_input,
             [painter.config.width, painter.config.height],
@@ -1671,7 +1790,7 @@ impl Graphics {
         let flash = if self.view_is_empty && !self.fly_camera_active {
             [0.0; 4]
         } else {
-            self.graphics_settings.visible_flash(self.screen_flash)
+            self.graphics_settings.visible_flash(flash)
         };
         let color_depth =
             if self.graphics_settings.renderer.mode == openhp1_render::RendererMode::Classic {
@@ -1782,114 +1901,53 @@ impl Graphics {
                 }
             }
         });
-        match self.game_ui.take_action() {
-            Some(FrontendAction::Exit) => RenderOutcome::Exit,
-            Some(FrontendAction::LoadSave(slot)) => match self.open_save(slot) {
-                Ok(saved) => RenderOutcome::Load(saved),
-                Err(error) => {
-                    error!(error = format!("{error:#}"), "could not open saved game");
-                    self.last_error = Some(format!("could not open saved game: {error:#}"));
-                    RenderOutcome::Continue
-                }
-            },
-            Some(FrontendAction::LoadLevel(level)) => RenderOutcome::LoadLevel(
-                self.scene
-                    .path
-                    .parent()
-                    .expect("loaded map has a parent directory")
-                    .join(level),
-                None,
-                None,
-            ),
-            Some(FrontendAction::NewGame { slot, map }) => {
-                // What the last game's levels remember is not this one's.
-                self.runtime.clear_persistent_actors();
-                RenderOutcome::LoadLevel(
-                    self.scene
-                        .path
-                        .parent()
-                        .expect("loaded map has a parent directory")
-                        .join(map),
-                    Some(slot),
-                    None,
-                )
+    }
+
+    /// Draws the game's own loading screen, which stays on the window while
+    /// the next level loads. Follows `UGameEngine::LoadMap`'s "LoadingScreen"
+    /// (HP2 `Engine.dll` `0x103a561c`-`0x103a58f2`): fade the view to black by
+    /// lowering `FlashFog.W` over the console's `FadeOutTime`, draw it black
+    /// once, then draw it with the level marked as loading, which makes the
+    /// console draw the picture.
+    fn show_loading_screen(&mut self) {
+        let fade_out = match self.runtime.begin_loading_screen() {
+            Ok(Some(seconds)) => seconds,
+            Ok(None) => return,
+            Err(error) => {
+                error!(%error, "could not start the loading screen");
+                return;
             }
-            Some(FrontendAction::PlayUiSound(clip)) => {
-                if let Some(audio) = self.audio.as_mut()
-                    && let Err(error) = audio.play_sound(
-                        self.player,
-                        &clip,
-                        self.camera.position.to_array(),
-                        3,
-                        3.2,
-                        false,
-                        2_000.0,
-                        1.0,
-                        SoundFlags {
-                            looping: clip.looping(),
-                            disable_3d: false,
-                        },
-                    )
-                {
-                    self.last_error = Some(format!("could not play story narration: {error}"));
-                }
-                RenderOutcome::Continue
+        };
+        let mut flash = self.screen_flash;
+        if fade_out > 0.0 {
+            let mut drawn = Instant::now();
+            while flash[3] > 0.0 {
+                self.draw_frame(None, flash);
+                self.drawing.wait();
+                let now = Instant::now();
+                flash[3] -= (now - drawn).as_secs_f32() / fade_out;
+                drawn = now;
             }
-            Some(FrontendAction::CallPlayerFunction {
-                name,
-                arguments,
-                capture_input,
-            }) => {
-                self.dispatch_player_function(name, &arguments);
-                if capture_input {
-                    self.capture_input();
-                }
-                RenderOutcome::Continue
-            }
-            Some(FrontendAction::Resume) => {
-                self.capture_input();
-                RenderOutcome::Continue
-            }
-            Some(FrontendAction::ApplyGraphics(settings)) => {
-                self.apply_graphics_settings(settings);
-                RenderOutcome::Continue
-            }
-            Some(FrontendAction::SaveGraphics(settings)) => {
-                self.apply_graphics_settings(settings);
-                if let Err(error) = settings.save(&self.console) {
-                    self.last_error = Some(format!("could not save graphics settings: {error}"));
-                }
-                RenderOutcome::Continue
-            }
-            Some(FrontendAction::SaveGameplay(settings)) => {
-                self.gameplay_settings = settings;
-                if let Err(error) = settings.save(&self.console) {
-                    self.last_error = Some(format!("could not save gameplay settings: {error}"));
-                }
-                RenderOutcome::Continue
-            }
-            Some(FrontendAction::SetMusicVolume(volume)) => {
-                self.console.console_command(
-                    self.player,
-                    "PlayerPawn",
-                    &format!("set ini:Engine.Engine.AudioDevice MusicVolume {volume}"),
-                );
-                self.console
-                    .console_command(self.player, "PlayerPawn", "FLUSH");
-                RenderOutcome::Continue
-            }
-            Some(FrontendAction::SetSoundVolume(volume)) => {
-                self.console.console_command(
-                    self.player,
-                    "PlayerPawn",
-                    &format!("set ini:Engine.Engine.AudioDevice SoundVolume {volume}"),
-                );
-                self.console
-                    .console_command(self.player, "PlayerPawn", "FLUSH");
-                RenderOutcome::Continue
-            }
-            None => RenderOutcome::Continue,
         }
+        flash[3] = 0.0;
+        self.draw_frame(None, flash);
+        if let Err(error) = self.runtime.show_loading_picture() {
+            error!(%error, "could not show the loading picture");
+        }
+        self.draw_frame(None, flash);
+        // Loading blocks this thread, so the picture must be on screen first.
+        self.drawing.wait();
+    }
+
+    /// Reports a level that could not be loaded and returns to this one.
+    fn loading_failed(&mut self, message: String) {
+        self.last_error = Some(message);
+        if let Err(error) = self.runtime.cancel_loading_screen() {
+            error!(%error, "could not end the loading screen");
+        }
+        // The time spent loading is not game time.
+        self.last_frame = Instant::now();
+        self.window.request_redraw();
     }
 
     fn run_debug_console_commands(&mut self) {

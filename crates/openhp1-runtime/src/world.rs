@@ -29,6 +29,7 @@ mod error;
 mod execution;
 mod host_console;
 mod instance;
+mod loading_screen;
 mod movement;
 mod native;
 mod physics;

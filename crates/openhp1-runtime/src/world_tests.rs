@@ -16273,3 +16273,95 @@ fn canvas_draw_actor_records_the_draw_and_leaves_the_actor_hidden() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn loading_screen_marks_the_level_and_reads_the_console_fade() {
+    let root = std::env::temp_dir().join(format!(
+        "openhp1-runtime-loading-screen-{}-{}",
+        std::process::id(),
+        FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
+    ));
+    let system = root.join("System");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+    let package_path = system.join("Test.u");
+    fs::write(
+        &package_path,
+        synthetic_runtime_package_with_member("LevelInfo", "ServerTravel"),
+    )
+    .unwrap();
+    let mut runtime =
+        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let package = runtime.packages.load_path(&package_path).unwrap();
+    let class_id = object_id(&package, 0);
+    runtime
+        .scripts
+        .insert(class_id.clone(), synthetic_class_script(0));
+    let (player, level, console) = (1, 2, 3);
+    let field = |index: usize| runtime_actor_id(100 + index);
+    for (index, name) in [
+        "bshowmenu",
+        "pauser",
+        "levelaction",
+        "bdrewworld",
+        "fadeouttime",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        runtime
+            .fields
+            .insert((class_id.clone(), name.to_owned()), Some(field(index)));
+    }
+    for (slot, values) in [
+        (player, vec![(0, Value::Bool(true))]),
+        (
+            level,
+            vec![(1, Value::String("Harry".to_owned())), (2, Value::Byte(0))],
+        ),
+        (
+            console,
+            vec![(3, Value::Bool(true)), (4, Value::Float(0.5))],
+        ),
+    ] {
+        runtime.actor_classes.insert(slot, class_id.clone());
+        runtime.instances.insert(
+            slot,
+            values
+                .into_iter()
+                .map(|(index, value)| (field(index), StoredValue::Value(value)))
+                .collect(),
+        );
+    }
+    runtime.player_actor = Some(player);
+    runtime.level_info = Some(level);
+
+    // The host console has no loading screen of its own.
+    assert_eq!(runtime.begin_loading_screen().unwrap(), None);
+
+    runtime.set_script_console(Some(ScriptConsole));
+    runtime.console_slot = Some(console);
+    assert_eq!(runtime.begin_loading_screen().unwrap(), Some(0.5));
+    let stored = |runtime: &ScriptRuntime, slot: usize, index: usize| match runtime.instances[&slot]
+        .get(&field(index))
+    {
+        Some(StoredValue::Value(value)) => value.clone(),
+        other => panic!("unexpected stored value {other:?}"),
+    };
+    assert_eq!(stored(&runtime, player, 0), Value::Bool(false));
+
+    runtime.show_loading_picture().unwrap();
+    assert_eq!(stored(&runtime, level, 1), Value::String(String::new()));
+    assert_eq!(stored(&runtime, level, 2), Value::Byte(1));
+    runtime.cancel_loading_screen().unwrap();
+    assert_eq!(stored(&runtime, level, 2), Value::Byte(0));
+
+    // A menu that covered the world leaves nothing to fade.
+    runtime
+        .instances
+        .get_mut(&console)
+        .unwrap()
+        .insert(field(3), StoredValue::Value(Value::Bool(false)));
+    assert_eq!(runtime.begin_loading_screen().unwrap(), Some(0.0));
+    fs::remove_dir_all(root).unwrap();
+}

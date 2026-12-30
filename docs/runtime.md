@@ -1803,6 +1803,42 @@ Natives (`world/canvas.rs`, addresses in HP2 `Engine.dll`):
   views through a camera `ViewTarget` whose `Actor.RenderOverlays` is empty.
   The runtime does not make that call yet.
 
+### Loading screen
+
+HP2's loading screen is its own script. While `Level.LevelAction` is
+`LEVACT_Loading` (1), `Console.PostRender` calls `DrawLevelAction`, which
+`HGame.baseConsole` overrides (export 10354). It draws the six
+`LoadingBackground` textures (`FELoadingBackground1` to `6`) through
+`Root.DrawStretchedTexture`, and the localized `HPMenu` `Options_0058`
+("Loading Game") centered a quarter across the frame and 1/4.5 down it.
+`Root.GUIScale` is the frame width over 640, so a frame wider than 4:3 cuts off
+the bottom of the picture, as the shipped script does at any such size.
+
+`UGameEngine::LoadMap` sets this up in a scope it names "LoadingScreen" (HP2
+`Engine.dll` `0x103a561c`-`0x103a58f2`), when a level and viewport exist:
+
+1. It clears the player's `bShowMenu`.
+2. If the console has `bDrewWorld` and a positive `FadeOutTime` (0.5 in
+   `HPConsole`), it redraws the frame while `FlashFog.W` is above zero, taking
+   the elapsed seconds over `FadeOutTime` off it each time. It then draws once
+   more with `FlashFog.W` at zero.
+3. It empties `Level.Pauser`, since `DrawLevelAction` shows the pause message
+   first, sets `LevelAction` to 1, and draws. That frame stays up while the map
+   loads.
+
+A failed load sets `LevelAction` back to 0 (`0x103a7e9f`). OpenHP2 follows the
+same steps for level travel, loaded saves, and restarts:
+`ScriptRuntime::begin_loading_screen`, `show_loading_picture`, and
+`cancel_loading_screen` change the script state, and the shell's
+`show_loading_screen` draws the frames before it loads the next level. As in
+`UGameEngine::Draw`, the fade does nothing when screen flashes are off.
+
+Without a script console there is no loading screen, so HP1 shows none yet.
+The first level after the game starts shows none either: OpenHP loads it
+before any console exists. The "Saving Game" message (`LEVACT_Saving`, which
+`UGameEngine::SaveGame` paints unless `bShowLoadingScreen` is set) is not
+shown.
+
 ## Scripted textures
 
 `UScriptedTexture::Tick` (HP2 `Engine.dll` `0x10426780`) restores a
