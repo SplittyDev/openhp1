@@ -1660,33 +1660,21 @@ impl ScriptRuntime {
         } else {
             rotation
         };
-        if pawn_turning && rate[2] > 0 {
-            let velocity = Vec3::from_array(self.actor_vector(class, instance, "Velocity")?);
-            let acceleration = if physics == PHYS_WALKING && velocity.length_squared() < 40_000.0 {
-                Vec3::ZERO
-            } else {
-                (velocity - old_velocity) / elapsed
-            };
-            rotation[2] = pawn_roll(
-                rotation[2],
-                acceleration,
-                rotation,
-                self.actor_float(class, instance, "AccelRate")?,
-                rate[2],
-                elapsed,
-            );
-        }
         if pawn_turning {
             // `AActor::fixedTurn` keeps the current angle when both flags are
             // clear (HP2 `0x103f2f85`).
             if rotate_to_desired && !rotators_equal(rotation, desired) {
-                let step = (rate[1] as f32 * elapsed) as i32;
-                rotation[1] = if fixed_direction {
-                    turn_to_fixed(rotation[1], desired[1], step)
-                } else {
-                    turn_to_shortest(rotation[1], desired[1], step.abs())
-                };
-                rotation[0] = clamp_pawn_pitch(desired[0], rate[0]);
+                for index in [0, 1] {
+                    if rotation[index] == desired[index] {
+                        continue;
+                    }
+                    let step = (rate[index] as f32 * elapsed).round_ties_even() as i32;
+                    rotation[index] = if fixed_direction {
+                        turn_to_fixed(rotation[index], desired[index], step)
+                    } else {
+                        turn_to_shortest(rotation[index], desired[index], step.abs())
+                    };
+                }
                 if rotators_equal(rotation, desired) {
                     actions.push(ActorAction::DispatchEvent {
                         actor,
@@ -1694,6 +1682,30 @@ impl ScriptRuntime {
                         arguments: Vec::new(),
                     });
                 }
+            }
+            if rate[2] > 0 {
+                let velocity = Vec3::from_array(self.actor_vector(class, instance, "Velocity")?);
+                let acceleration =
+                    if physics == PHYS_WALKING && velocity.length_squared() < 40_000.0 {
+                        Vec3::ZERO
+                    } else {
+                        (velocity - old_velocity) / elapsed
+                    };
+                rotation[2] = pawn_roll(
+                    rotation[2],
+                    acceleration,
+                    [rotation[0], rotation[1], 0],
+                    self.actor_float(class, instance, "AccelRate")?,
+                    if physics == PHYS_WALKING {
+                        4_096.0
+                    } else {
+                        28_000.0
+                    },
+                    rate[2],
+                    elapsed,
+                );
+            } else {
+                rotation[2] = 0;
             }
         } else {
             if rotate_to_desired {

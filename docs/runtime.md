@@ -713,6 +713,12 @@ The games disagree on whether scripts can stop a pawn from turning
 
 With both flags clear, `AActor::fixedTurn` (`0x103f2e70`) returns the current
 angle. `MoveTo` still writes `DesiredRotation`, without effect.
+Pitch turns like yaw: `APawn::physicsRotation` calls `fixedTurn` for both with
+`RotationRate * DeltaTime` in both games. It does not clamp pitch to
+`RotationRate.Pitch`. Roll follows, from the turned pitch and yaw. The bank
+factor is 4096 in `PHYS_Walking` and 28000 otherwise, and a pawn whose
+`RotationRate.Roll` is zero has no roll.
+
 HP2 rewrote the pawn's latent moves (`GameProfile::revised_pawn_moves`;
 `moveToward` `0x103e6ed0`, `setMoveTimer` `0x103e6e30`, `rotateToward`
 `0x103e7800`). HP1's rules are in

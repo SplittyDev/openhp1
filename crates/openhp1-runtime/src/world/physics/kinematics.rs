@@ -201,22 +201,13 @@ pub(super) fn rotators_equal(left: [i32; 3], right: [i32; 3]) -> bool {
         .all(|(left, right)| left as u16 == right as u16)
 }
 
-pub(super) fn clamp_pawn_pitch(desired: i32, rate: i32) -> i32 {
-    let desired = desired & 0xffff;
-    if desired < 0x8000 {
-        desired.min(rate)
-    } else if desired < 0x10000 - rate {
-        0x10000 - rate
-    } else {
-        desired
-    }
-}
-
+/// `bank` is 4096 for a walking pawn and 28000 otherwise.
 pub(super) fn pawn_roll(
     current: i32,
     acceleration: Vec3,
     rotation: [i32; 3],
     acceleration_rate: f32,
+    bank: f32,
     maximum_roll: i32,
     elapsed: f32,
 ) -> i32 {
@@ -224,7 +215,7 @@ pub(super) fn pawn_roll(
     let (target, rate) = if acceleration.length_squared() > 10_000.0 && acceleration_rate > 0.0 {
         let right = Vec3::from_array(crate::rotator_axes(rotation)[1]);
         (
-            (acceleration.dot(right) * 28_000.0 / acceleration_rate)
+            (acceleration.dot(right) * bank / acceleration_rate)
                 .round_ties_even()
                 .clamp(-(maximum_roll as f32), maximum_roll as f32),
             5.0,
@@ -281,34 +272,57 @@ mod tests {
     }
 
     #[test]
-    fn pawn_pitch_uses_ue1_rotation_rate_bounds() {
-        assert_eq!(clamp_pawn_pitch(0, 3_072), 0);
-        assert_eq!(clamp_pawn_pitch(1_000, 3_072), 1_000);
-        assert_eq!(clamp_pawn_pitch(-1_000, 3_072), 64_536);
-        assert_eq!(clamp_pawn_pitch(16_384, 3_072), 3_072);
-        assert_eq!(clamp_pawn_pitch(-16_384, 3_072), 62_464);
-    }
-
-    #[test]
     fn pawn_roll_banks_from_lateral_acceleration_and_relaxes() {
         assert_eq!(
-            pawn_roll(0, Vec3::Y * 1_024.0, [0, 0, 0], 1_024.0, 6_000, 0.2),
+            pawn_roll(
+                0,
+                Vec3::Y * 1_024.0,
+                [0, 0, 0],
+                1_024.0,
+                28_000.0,
+                6_000,
+                0.2
+            ),
             6_000
         );
         assert_eq!(
-            pawn_roll(0, -Vec3::Y * 1_024.0, [0, 0, 0], 1_024.0, 6_000, 0.2),
+            pawn_roll(
+                0,
+                -Vec3::Y * 1_024.0,
+                [0, 0, 0],
+                1_024.0,
+                28_000.0,
+                6_000,
+                0.2
+            ),
             -6_000
         );
         assert_eq!(
-            pawn_roll(6_000, Vec3::ZERO, [0, 0, 0], 1_024.0, 6_000, 0.0625),
+            pawn_roll(
+                6_000,
+                Vec3::ZERO,
+                [0, 0, 0],
+                1_024.0,
+                28_000.0,
+                6_000,
+                0.0625
+            ),
             3_000
         );
         assert_eq!(
-            pawn_roll(6_000, Vec3::Y * 100.0, [0, 0, 0], 1_024.0, 6_000, 0.125),
+            pawn_roll(
+                6_000,
+                Vec3::Y * 100.0,
+                [0, 0, 0],
+                1_024.0,
+                28_000.0,
+                6_000,
+                0.125
+            ),
             0
         );
         assert_eq!(
-            pawn_roll(1, Vec3::ZERO, [0, 0, 0], 1_024.0, 6_000, 0.0625),
+            pawn_roll(1, Vec3::ZERO, [0, 0, 0], 1_024.0, 28_000.0, 6_000, 0.0625),
             0
         );
     }
