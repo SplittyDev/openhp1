@@ -483,7 +483,9 @@ gravity displacement can miss, move the brush closer, and let a later longer
 displacement stop at `Time=0`. At the accepted slower cadence the following
 displacement is long enough to retain support. The outstanding check is only
 whether the explicit 60 Hz no-vsync host pacing reproduces the accepted
-`AutoVsync` behavior without its Metal 30 FPS stall.
+`AutoVsync` behavior without its Metal 30 FPS stall. The surface has since
+returned to FIFO on top of that 60 Hz timer, and the stall is gone
+([measurements](frame-performance-2026-12-30.md)).
 
 ## Serialized-elevation collision cross-check
 

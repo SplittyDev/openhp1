@@ -21,7 +21,7 @@ camera calculation, rendering, and presentation. The short answer is:
   camera sample or render interpolation alpha was found.
 
 Therefore the original is a variable-step, render-coupled design. A manual
-60 Hz no-vsync cap can be a useful compatibility policy, but it is not the
+60 Hz cap (OpenHP1 also presents with vertical sync) can be a useful compatibility policy, but it is not the
 retail scheduling mechanism. Decoupling a 60 Hz simulation from faster
 interpolated rendering would be a modern extension, not recovered retail
 behavior.

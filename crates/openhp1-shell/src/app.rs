@@ -1089,7 +1089,10 @@ impl Graphics {
         {
             config.format = linear_format;
         }
-        config.present_mode = wgpu::PresentMode::AutoNoVsync;
+        // Frames queue for the display and each shows for a whole refresh. Without
+        // vertical sync, macOS shows some for two refreshes, drops others, and
+        // now and then keeps every window frame for 10-25 ms.
+        config.present_mode = wgpu::PresentMode::Fifo;
         config.usage |= wgpu::TextureUsages::COPY_SRC;
         surface.configure(&device, &config);
         let presentation = Presentation::new(&device, config.format, graphics_settings.resolution);

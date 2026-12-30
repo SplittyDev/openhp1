@@ -820,7 +820,8 @@ commit, and live-verification fields for each item.
         changed legacy client brightness without recreating gameplay state.
   - [ ] Live-check Classic brightness and other supported display changes.
 - [ ] `PRESENT-001` Resolve retail presentation cadence before changing the
-      current `AutoNoVsync` plus 60 Hz deadline. Capture effective `UseVSync`,
+      60 Hz deadline. The surface presents with `Fifo`, like retail's default
+      synchronized flip. Capture effective `UseVSync`,
       refresh rate, tearing, and frame cadence on retail D3D at 60 and 120 Hz;
       then implement only the observable present/timing policy shared by both
       renderers. Do not reproduce flip flags or literal back-buffer counts.

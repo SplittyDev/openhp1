@@ -632,8 +632,9 @@ overlay, and presentation passes together occupied only about 0.07 ms per
 frame. Changing drawable count and polling the event loop did not improve the
 cadence. Disabling display sync in the same optimized process produced 271
 present requests over 3.268 seconds (82.63 fps) and was visibly smooth. The
-shared game surface now requests wgpu `AutoNoVsync`, which selects immediate
-presentation on Metal and gracefully falls back on backends without it.
+shared game surface then requested wgpu `AutoNoVsync`. It has since returned to
+FIFO: with a 60 Hz timer and a separate drawing thread this map holds 60 fps
+([measurements](frame-performance-2026-12-30.md)).
 
 The supplied OpenHP1 capture contains 307 encoded frames over 13.083 seconds
 (23.46 fps average). Of its 306 frame intervals, 171 are 50 ms and 132 are

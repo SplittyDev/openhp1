@@ -127,18 +127,50 @@ while other programs loaded the machine. HP1 save 3 still has its cutscene skip.
 The 43 old-against-new pictures and nine grown-against-fresh pictures are again
 identical.
 
+## Follow-up: waits for a window frame
+
+The 10-25 ms waits in `get_current_texture` came from presenting without
+vertical sync. Metal has at most three window frames. A frame holds one while
+it is encoded (about 10 ms), drawn (about 10 ms) and kept by the display. The
+macOS compositor then showed frames at uneven times, so a small delay left no
+free one. Metal's presented handler, logged from a private wgpu-hal copy, also
+showed what the frame intervals above cannot: many frames showed for two
+refreshes or never. The game now presents with `Fifo`.
+
+Shown frames, about 540-640 a run, by gap to the one before:
+
+| Scene | Without: over 25 ms / longest | With: over 25 ms / longest |
+| --- | --- | --- |
+| HP2 Entry Hall | 10-34 / 58-75 ms | 0 / 16.7 ms |
+| HP2 Entry Hall, Modern | 33 / 61 ms | 0 / 16.7 ms |
+| HP2 Grand Staircase | 40 / 61 ms | 3 / 33.3 ms |
+| HP1 save 4 | 41 / 60 ms | 0 / 16.7 ms |
+| HP1 `Lev2_RemChase` | 33 / 60 ms | 0 / 16.7 ms |
+| HP1 save 3 (cutscene skip) | 76 / 69 ms | 48 / 50 ms |
+
+Fullscreen with vertical sync had 2 gaps, the longest 33.3 ms. Asking for the
+window frame after encoding changed little once vertical sync was on. Waits of
+2-10 ms on the drawing thread are now normal: the frame queue is full.
+
+Most runs forced the layer's `displaySyncEnabled`, the only thing `Fifo`
+changes on Metal. One valid run used `Fifo` itself: 395 frames, no gap over
+16.7 ms, against 23 gaps without. The display then slept, which ended testing.
+
+`Fifo` was dropped in August because `Lev2_RemChase` ran at 30 fps with it.
+The main thread waited for the display then. Frames are now drawn on their own
+thread and started by a 60 Hz timer, and that map holds 60 fps.
+
 ## What remains
 
-- **An occasional 10-25 ms wait for a window frame** (`get_current_texture`) is
-  now the main cause of frames over 25 ms. It appears in old and new builds.
-  Presenting with vertical sync did not remove it. A run at 800x600 had fewer,
-  but still one, so it may depend on GPU load or on other programs. The cause
-  is not known.
 - **Growing the geometry** in the Entry Hall still takes its frame to 23-25 ms.
 - **A cutscene capturing the player** still costs about one frame, spread over
   many script calls.
 - **The Grand Staircase has little headroom.** Its runtime tick is 8 ms with no
   dominant function.
-- Presenting without vertical sync at a timer's 60 Hz can drift against the
-  display. This was not examined.
+- **Vertical sync adds input delay.** With the frame queue full, a frame shows
+  about 48-54 ms after it asks for its buffer (HP1 59-70 ms). Without vertical
+  sync it was often 12-18 ms, but varied up to 59 ms. Two window frames
+  instead of three gave 37 ms, but 2-3 of 635 frames then showed twice.
+- On a 75 Hz display the 60 Hz timer still shows every fourth frame twice.
+- If the display turns off while the game runs, one frame waits about a second.
 - Only one Mac was measured. Windows and Linux were not run.
