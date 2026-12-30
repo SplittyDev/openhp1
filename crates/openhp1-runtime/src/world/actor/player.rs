@@ -1155,6 +1155,11 @@ impl ScriptRuntime {
         self.set_player_view_target(None)
     }
 
+    /// The current state of any actor, for inspection tools.
+    pub fn actor_state_name(&self, actor: usize) -> Option<&str> {
+        self.actor_states.get(&actor)?.as_deref()
+    }
+
     pub fn player_state_name(&self) -> Option<&str> {
         self.player_actor
             .and_then(|actor| self.actor_states.get(&actor))

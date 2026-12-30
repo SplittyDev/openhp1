@@ -433,6 +433,27 @@ fn main() -> Result<()> {
             }
         }
         step(&mut scene, &mut runtime, player, frame, &mut errors);
+        if let Ok(watch) = std::env::var("PROBE_WATCH") {
+            // classes@frames, for example gnome,imp@15
+            let (classes, every) = watch.split_once('@').unwrap_or((&watch, "60"));
+            if frame % every.parse::<usize>().unwrap() == 0 {
+                for (i, a) in scene.actors.iter().enumerate() {
+                    if classes
+                        .split(',')
+                        .any(|class| a.class_name.eq_ignore_ascii_case(class))
+                    {
+                        println!(
+                            "WATCH f={frame} {i} {} {:?} loc={:.1?} yaw={} anim={:?}",
+                            a.name,
+                            runtime.actor_state_name(i),
+                            a.location.to_array(),
+                            a.rotation.yaw & 0xffff,
+                            a.animation.as_ref().map(|animation| &animation.sequence)
+                        );
+                    }
+                }
+            }
+        }
         if let (Some(player), Some(start)) = (
             player,
             std::env::var("PROBE_FORWARD")
