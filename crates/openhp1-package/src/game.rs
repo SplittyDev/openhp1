@@ -15,6 +15,7 @@ pub struct GameProfile {
     windows_registry_keys: &'static [&'static str],
     disc: Option<GameDiscFiles>,
     saves_on_level_entry: bool,
+    pawns_always_turn: bool,
 }
 
 /// What a game's disc holds outside its installer cabinet.
@@ -35,6 +36,7 @@ impl GameProfile {
         windows_registry_keys: &[],
         disc: None,
         saves_on_level_entry: true,
+        pawns_always_turn: true,
     };
 
     /// Harry Potter and the Chamber of Secrets. Its conventional install
@@ -54,6 +56,7 @@ impl GameProfile {
             system_files: &["hgame.u"],
         }),
         saves_on_level_entry: false,
+        pawns_always_turn: false,
     };
 
     /// Product name, used for the settings folder, INI file, and sections.
@@ -67,6 +70,14 @@ impl GameProfile {
     /// `SmartStart`s that set `bDoLevelSave`, and in cutscenes.
     pub fn saves_on_level_entry(self) -> bool {
         self.saves_on_level_entry
+    }
+
+    /// Whether pawn physics turns every pawn toward `DesiredRotation`. HP1's
+    /// `APawn::physicsRotation` (`Engine.dll` `0x103e59a4`) sets
+    /// `bRotateToDesired` and clears `bFixedRotationDir` first. HP2's
+    /// (`0x103f2fe0`) leaves both flags as the scripts set them.
+    pub fn pawns_always_turn(self) -> bool {
+        self.pawns_always_turn
     }
 
     /// Environment variable that overrides the settings folder.
@@ -193,6 +204,12 @@ mod tests {
     fn only_hp1_saves_on_level_entry() {
         assert!(GameProfile::HP1.saves_on_level_entry());
         assert!(!GameProfile::HP2.saves_on_level_entry());
+    }
+
+    #[test]
+    fn only_hp1_pawns_always_turn() {
+        assert!(GameProfile::HP1.pawns_always_turn());
+        assert!(!GameProfile::HP2.pawns_always_turn());
     }
 
     #[test]

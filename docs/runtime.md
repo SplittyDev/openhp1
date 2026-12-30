@@ -691,6 +691,20 @@ their state code waits until yaw reaches the arrival threshold. The compiled
 `Harry.Mounting` state blocks on `TurnTo`, so an off-angle ledge climb cannot
 resume unless pawn rotation follows its `DesiredRotation`. This is not a claim
 that every UE1 `PlayerPawn` movement action uses generic pawn rotation.
+The games disagree on whether scripts can stop a pawn from turning
+(`GameProfile::pawns_always_turn`). HP1's `APawn::physicsRotation` sets
+`bRotateToDesired` and clears `bFixedRotationDir` on every call
+(`0x103e59a4..0x103e59b6`). HP2's (`0x103f2fe0`) never writes them, and
+`APawn::performPhysics` (`0x103f2c4b..0x103f2ce5`) decides whether to call it:
+- never in `PHYS_Interpolating` or `PHYS_MovingBrush`, so a pawn on a spline
+  keeps the rotation its manager set;
+- always for a `PlayerPawn`;
+- otherwise when `bRotateToDesired` is set and `Rotation` differs from
+  `DesiredRotation`, or when only `bFixedRotationDir` is set. The latter runs
+  `AActor::physicsRotation`, a constant spin (`WiggentreeBark`).
+
+With both flags clear, `AActor::fixedTurn` (`0x103f2e70`) returns the current
+angle. `MoveTo` still writes `DesiredRotation`, without effect.
 `MoveSmooth` first attempts the requested movement and then slides the
 untraveled delta along the collision plane; it is not an alias for `Move`.
 Actor movement delivers a new nonblocking contact's `Touch` callbacks

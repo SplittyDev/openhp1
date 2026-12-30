@@ -5196,10 +5196,19 @@ fn turn_controller_is_removed_once_no_cutscene_holds_the_player() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
+/// A runtime for `profile` holding one `Pawn` class with the fields its
+/// physics reads, that class, its fields, and the fixture folder.
+fn pawn_physics_fixture(
+    label: &str,
+    profile: openhp1_package::GameProfile,
+) -> (
+    ScriptRuntime,
+    ResolvedObject,
+    HashMap<&'static str, ObjectId>,
+    std::path::PathBuf,
+) {
     let root = std::env::temp_dir().join(format!(
-        "openhp1-runtime-interpolating-pawn-{}-{}",
+        "openhp1-runtime-{label}-{}-{}",
         std::process::id(),
         FIXTURE_ROOT.fetch_add(1, Ordering::Relaxed),
     ));
@@ -5209,8 +5218,7 @@ fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
     let package_path = system.join("Test.u");
     fs::write(&package_path, synthetic_runtime_package_for("Pawn")).unwrap();
 
-    let mut runtime =
-        ScriptRuntime::new(&root, &openhp1_package::GameProfile::HP2.settings()).unwrap();
+    let mut runtime = ScriptRuntime::new(&root, &profile.settings()).unwrap();
     let package = runtime.packages.load_path(&package_path).unwrap();
     let class = ResolvedObject {
         package: Arc::clone(&package),
@@ -5248,8 +5256,15 @@ fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
     runtime
         .fields
         .insert((class_id.clone(), "savedprepivotz".to_owned()), None);
+    runtime.actor_classes.insert(1, class_id);
+    (runtime, class, fields, root)
+}
+
+#[test]
+fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
+    let (mut runtime, class, fields, root) =
+        pawn_physics_fixture("interpolating-pawn", openhp1_package::GameProfile::HP2);
     let actor = 1;
-    runtime.actor_classes.insert(actor, class_id);
     let velocity = [40.0, -80.0, -20.0];
     let rotation = [3496, 22790, 0];
     let mut instance = [
@@ -5281,6 +5296,50 @@ fn interpolating_pawn_keeps_the_velocity_its_manager_set() {
         Some(&StoredValue::Value(Value::Rotator(rotation)))
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn hp2_pawn_turns_only_when_its_rotation_flags_ask_for_it() {
+    use openhp1_package::GameProfile;
+    let start = [0, 32_624, 0];
+    let turned = [0, 32_624 - 1_000, 0];
+    // (profile, bRotateToDesired, bFixedRotationDir, expected Rotation)
+    for (profile, rotate_to_desired, fixed_direction, expected) in [
+        // An HP2 `Duellist` keeps facing Harry while it strafes.
+        (GameProfile::HP2, false, false, start),
+        (GameProfile::HP2, true, false, turned),
+        (GameProfile::HP2, true, true, [0, 33_624, 0]),
+        (GameProfile::HP2, false, true, [100, 33_624, 60]),
+        // HP1 forces the flags, whatever the script set.
+        (GameProfile::HP1, false, false, turned),
+        (GameProfile::HP1, false, true, turned),
+    ] {
+        let (mut runtime, class, fields, root) = pawn_physics_fixture("pawn-turning", profile);
+        let mut instance = [
+            ("Physics", Value::Byte(physics::PHYS_ROTATING)),
+            ("Location", Value::Vector([0.0; 3])),
+            ("OldLocation", Value::Vector([0.0; 3])),
+            ("Velocity", Value::Vector([0.0; 3])),
+            ("Rotation", Value::Rotator(start)),
+            ("DesiredRotation", Value::Rotator([0, 16_384, 0])),
+            ("RotationRate", Value::Rotator([5_000, 50_000, 3_000])),
+            ("AccelRate", Value::Float(500.0)),
+            ("bRotateToDesired", Value::Bool(rotate_to_desired)),
+            ("bFixedRotationDir", Value::Bool(fixed_direction)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (fields[name].clone(), StoredValue::Value(value)))
+        .collect::<InstanceState>();
+        runtime
+            .tick_actor_physics(1, &class, &mut instance, 0.02, &mut Vec::new())
+            .unwrap();
+        assert_eq!(
+            instance.get(&fields["Rotation"]),
+            Some(&StoredValue::Value(Value::Rotator(expected))),
+            "{profile:?} bRotateToDesired={rotate_to_desired} bFixedRotationDir={fixed_direction}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[test]

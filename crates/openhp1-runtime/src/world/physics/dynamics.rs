@@ -1526,7 +1526,45 @@ impl ScriptRuntime {
             .class_has_name(class, "Pawn")
             .map_err(|error| error.to_string())?;
         let physics = self.actor_byte(class, instance, "Physics")?;
-        if pawn && rate[2] > 0 {
+        let mut rotate_to_desired = self.actor_bool(class, instance, "bRotateToDesired")?;
+        let mut fixed_direction = self.actor_bool(class, instance, "bFixedRotationDir")?;
+        // Whether `APawn::physicsRotation` handles this actor itself.
+        let mut pawn_turning = pawn;
+        if pawn && self.packages.settings().profile().pawns_always_turn() {
+            rotate_to_desired = true;
+            fixed_direction = false;
+            self.set_actor_value(class, instance, "bRotateToDesired", Value::Bool(true))?;
+            self.set_actor_value(class, instance, "bFixedRotationDir", Value::Bool(false))?;
+        } else if pawn {
+            // HP2's `APawn::performPhysics` (`Engine.dll`
+            // `0x103f2c4b`-`0x103f2ce5`) never turns an interpolating pawn or
+            // moving brush. It always turns players; other pawns turn only
+            // toward a differing `DesiredRotation` with `bRotateToDesired`, or
+            // with `bFixedRotationDir` alone. `Duellist` turns the former off, so
+            // it keeps facing Harry while it strafes and backs away.
+            if matches!(physics, PHYS_INTERPOLATING | PHYS_MOVING_BRUSH) {
+                return Ok(());
+            }
+            let turns = if rotate_to_desired {
+                rotation != self.actor_rotator(class, instance, "DesiredRotation")?
+            } else {
+                fixed_direction
+            };
+            let player = self
+                .class_has_name(class, "PlayerPawn")
+                .map_err(|error| error.to_string())?;
+            if !player && !turns {
+                return Ok(());
+            }
+            // `0x103f3022`: a fixed direction alone is `AActor`'s rotation.
+            pawn_turning = rotate_to_desired || !fixed_direction;
+        }
+        let desired = if rotate_to_desired {
+            self.actor_rotator(class, instance, "DesiredRotation")?
+        } else {
+            rotation
+        };
+        if pawn_turning && rate[2] > 0 {
             let velocity = Vec3::from_array(self.actor_vector(class, instance, "Velocity")?);
             let acceleration = if physics == PHYS_WALKING && velocity.length_squared() < 40_000.0 {
                 Vec3::ZERO
@@ -1542,16 +1580,16 @@ impl ScriptRuntime {
                 elapsed,
             );
         }
-        if pawn {
-            self.set_actor_value(class, instance, "bRotateToDesired", Value::Bool(true))?;
-            self.set_actor_value(class, instance, "bFixedRotationDir", Value::Bool(false))?;
-            let desired = self.actor_rotator(class, instance, "DesiredRotation")?;
-            if !rotators_equal(rotation, desired) {
-                rotation[1] = turn_to_shortest(
-                    rotation[1],
-                    desired[1],
-                    (rate[1] as f32 * elapsed).abs() as i32,
-                );
+        if pawn_turning {
+            // `AActor::fixedTurn` keeps the current angle when both flags are
+            // clear (HP2 `0x103f2f85`).
+            if rotate_to_desired && !rotators_equal(rotation, desired) {
+                let step = (rate[1] as f32 * elapsed) as i32;
+                rotation[1] = if fixed_direction {
+                    turn_to_fixed(rotation[1], desired[1], step)
+                } else {
+                    turn_to_shortest(rotation[1], desired[1], step.abs())
+                };
                 rotation[0] = clamp_pawn_pitch(desired[0], rate[0]);
                 if rotators_equal(rotation, desired) {
                     actions.push(ActorAction::DispatchEvent {
@@ -1562,10 +1600,7 @@ impl ScriptRuntime {
                 }
             }
         } else {
-            let rotate_to_desired = self.actor_bool(class, instance, "bRotateToDesired")?;
-            let fixed_direction = self.actor_bool(class, instance, "bFixedRotationDir")?;
             if rotate_to_desired {
-                let desired = self.actor_rotator(class, instance, "DesiredRotation")?;
                 if !rotators_equal(rotation, desired) {
                     for index in 0..3 {
                         let step = (rate[index] as f32 * elapsed) as i32;

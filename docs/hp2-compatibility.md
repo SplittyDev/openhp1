@@ -332,6 +332,33 @@ uncaptured Ron. Part 2's camera also flies a `FollowSpline` path, which needs
 `SplineManager` to inherit `AInterpolationManager`'s native physics; see
 [`runtime.md`](runtime.md).
 
+## Dueling
+
+Read from the compiled `HGame.u` bytecode; the package has no embedded source.
+
+- **Facing:** `Duellist` defaults `bRotateToDesired` to false and restores that
+  in `PostBeginPlay`, so an opponent keeps its placed yaw while `MoveTo` walks
+  it sideways and backwards. `baseWand.ProjectileFire2` fires along
+  `Pawn(Owner).Rotation` for anyone but Harry, so an opponent that turned would
+  cast at the walls. See the pawn rotation rules in [`runtime.md`](runtime.md).
+- **Aim:** `statePatrol` lines up with Harry in Y (within his collision radius)
+  and then casts. Duel spells have `SeekSpeed` 0 and fly straight, so stepping
+  aside avoids them.
+- **Reflection:** both sides reflect while `bReboundingSpells` is set, which
+  lasts for the `cast_Expelliarmus` animation: a 0.3 second tween plus 0.8
+  seconds for Harry and 1.53 seconds for an opponent. `baseSpell.Reflect` aims
+  at the previous owner's location at that moment. Each reflection adds a
+  quarter of the gap to speed 1000 and a tenth of the gap to charge 5, so a
+  rally speeds up until someone misses or steps aside.
+- **Opponent skill:** `Intellect` (0 to 1, set per map) shortens the charge an
+  opponent needs before it reflects and widens the distance at which it does.
+  `StartChargingDefence` runs as soon as a spell of Harry's is on course.
+- **Difficulty:** `baseWand.CastSpell` multiplies the speed of spells cast at
+  Harry by 1.8 or 2.5 on the two higher difficulties.
+
+`runtime_probe` runs of `Duel01`, `Duel05`, and `Duel10` confirm the facing and
+aim, and `Duel05` one opponent reflection. No full duel was played.
+
 ## Not yet verified
 
 - Texture decoding was not scanned directly. Several maps have fewer textured
