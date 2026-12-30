@@ -277,7 +277,10 @@ unconditionally zero vertical velocity.
 
 ### Collision slide
 
-The retail collision sequence is also explicit in `physFlying`:
+When the wall's normal Z is within 0.2 and the direction of flight has a
+downward share between -0.2 and 0.5, `physFlying` calls `APawn::stepUp`, which
+climbs over low obstacles, instead of the sequence below. Otherwise the retail
+collision sequence is also explicit in `physFlying`:
 
 1. the first blocked move invokes `processHitWall` at `0x103f17fa` and projects
    the remaining displacement onto the first hit plane;

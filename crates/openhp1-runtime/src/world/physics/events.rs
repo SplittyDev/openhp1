@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::{execution::is_empty_function, state::event_disabled};
 
 impl ScriptRuntime {
     /// Whether `Region.ZoneNumber` is zero at `location`, which is how the
@@ -57,6 +58,84 @@ impl ScriptRuntime {
             self.set_actor_value(class, instance, "Velocity", Value::Vector([0.0; 3]))?;
         }
         Ok(())
+    }
+
+    /// Whether `actor`'s class or state handles the probe event `event`
+    /// (`UObject::IsProbing`).
+    pub(super) fn is_probing(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        event: &str,
+    ) -> std::result::Result<bool, String> {
+        let state = self.actor_states.get(&actor).and_then(Option::as_deref);
+        if event_disabled(&self.disabled_events, actor, state, event) {
+            return Ok(false);
+        }
+        let mut probing = || -> DispatchResult<bool> {
+            if self.state_ignores_event(actor, class, event)? {
+                return Ok(false);
+            }
+            let class = ResolvedObject {
+                package: Arc::clone(&class.package),
+                export_index: class.export_index,
+            };
+            let Some(function) = self.find_actor_function(actor, class, event, 0)? else {
+                return Ok(false);
+            };
+            Ok(!is_empty_function(&*self.script(&function)?))
+        };
+        probing().map_err(|error| error.to_string())
+    }
+
+    /// `AActor::processHitWall` (HP1 `Engine.dll` `0x103ecf20`, HP2
+    /// `0x103f9d30`). Walls that are pawns are never reported, and a pawn
+    /// hears of a wall only while it accelerates and only when it runs into
+    /// it more squarely than `MinHitWall`. A pawn without a handler gets
+    /// `bFromWall`, and in HP1 its latent move ends.
+    pub(in crate::world) fn process_hit_wall(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        instance: &mut InstanceState,
+        mut normal: Vec3,
+        hit_actor: Option<usize>,
+        actions: &mut Vec<ActorAction>,
+    ) -> std::result::Result<(), String> {
+        if let Some(other) = hit_actor
+            && self
+                .actor_has_class(other, "Pawn")
+                .map_err(|error| error.to_string())?
+        {
+            return Ok(());
+        }
+        if self
+            .class_has_name(class, "Pawn")
+            .map_err(|error| error.to_string())?
+        {
+            if self.actor_vector(class, instance, "Acceleration")? == [0.0; 3] {
+                return Ok(());
+            }
+            let destination =
+                Vec3::from_array(self.actor_vector(class, instance, "Destination")?);
+            let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
+            let direction = (destination - location).normalize_or_zero();
+            let physics = self.actor_byte(class, instance, "Physics")?;
+            // The event itself also gets the flattened normal.
+            if physics == PHYS_WALKING {
+                normal.z = 0.0;
+            }
+            if direction.dot(normal) > self.actor_float_any(class, instance, "MinHitWall")? {
+                return Ok(());
+            }
+            if physics != PHYS_FALLING && !self.is_probing(actor, class, "HitWall")? {
+                if !self.packages.settings().profile().revised_pawn_moves() {
+                    self.set_actor_value(class, instance, "MoveTimer", Value::Float(-1.0))?;
+                }
+                return self.set_actor_value(class, instance, "bFromWall", Value::Bool(true));
+            }
+        }
+        self.call_hit_wall(actor, class, instance, normal, hit_actor, actions)
     }
 
     pub(super) fn call_hit_wall(

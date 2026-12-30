@@ -300,9 +300,31 @@ impl ScriptRuntime {
         start: Vec3,
         end: Vec3,
     ) -> std::result::Result<MovementHit, String> {
+        self.line_check_between(actor, class, instance, start, end, None)
+    }
+
+    /// `SingleLineCheck` against the level and its movers (`TraceFlags` 6)
+    /// with the actor's own extent or a given one.
+    pub(in crate::world) fn line_check_between(
+        &mut self,
+        actor: usize,
+        class: &ResolvedObject,
+        instance: &InstanceState,
+        start: Vec3,
+        end: Vec3,
+        extent: Option<Vec3>,
+    ) -> std::result::Result<MovementHit, String> {
         let trace = self.collision_actor(actor, class, instance)?;
-        let extent = collision_actor_local_extents(&trace);
-        let mover_trace = line_check_source(&trace, start);
+        let mut mover_trace = line_check_source(&trace, start);
+        if let Some(extent) = extent {
+            mover_trace.radius = extent.x;
+            mover_trace.height = extent.z;
+            mover_trace.width = 0.0;
+            mover_trace.collide_type = 0;
+            mover_trace.rotation = Mat3::IDENTITY;
+            mover_trace.shape_bounds = None;
+        }
+        let extent = extent.unwrap_or_else(|| collision_actor_local_extents(&trace));
         let mut nearest = self
             .collision
             .as_ref()
@@ -322,21 +344,27 @@ impl ScriptRuntime {
                 },
             );
         self.ensure_collision_actors(actor, instance)?;
+        // `FCollisionHash::ActorLineCheck` offers only the actors sharing a
+        // hash cell with the trace, as in `trace_collision_actors`.
+        let query_cells = CollisionHashCells::new(start.min(end) - extent, start.max(end) + extent);
         for other_actor in 0..self.collision_actors.len() {
+            let Some(other) = self.collision_actors[other_actor]
+                .as_ref()
+                .filter(|cached| {
+                    cached.actor.collide_actors
+                        && cached.actor.brush.is_some()
+                        && cached
+                            .hash_cells
+                            .is_some_and(|cells| cells.share_cell(&query_cells))
+                })
+                .map(|cached| cached.actor.clone())
+            else {
+                continue;
+            };
             if other_actor == actor
                 || self.destroyed.contains(&other_actor)
                 || !self.actor_is_mover(other_actor)?
             {
-                continue;
-            }
-            let Some(other) = self.collision_actors[other_actor]
-                .as_ref()
-                .map(|cached| cached.actor.clone())
-                .filter(|other| other.collide_actors)
-            else {
-                continue;
-            };
-            if other.brush.is_none() {
                 continue;
             }
             let Some(hit) = sweep_collision_actors(&mover_trace, &other, end - start) else {

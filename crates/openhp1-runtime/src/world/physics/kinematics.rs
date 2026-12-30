@@ -27,10 +27,6 @@ pub(super) fn move_to_direction(
     }
 }
 
-pub(super) fn has_horizontal_movement(velocity: Vec3) -> bool {
-    velocity.x != 0.0 || velocity.y != 0.0
-}
-
 pub(super) fn has_movement(velocity: Vec3) -> bool {
     velocity != Vec3::ZERO
 }
@@ -334,9 +330,6 @@ mod tests {
 
     #[test]
     fn move_to_uses_horizontal_walking_distance_and_ue1_arrival_threshold() {
-        assert!(has_horizontal_movement(Vec3::X));
-        assert!(has_horizontal_movement(Vec3::Y));
-        assert!(!has_horizontal_movement(Vec3::Z));
         assert!(has_movement(Vec3::X));
         assert!(has_movement(Vec3::Y));
         assert!(has_movement(Vec3::Z));

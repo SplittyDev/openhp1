@@ -741,6 +741,32 @@ while the other actor's callback runs, so qualified calls back into that mover
 execute in the same native callback chain.
 Walking players use the same wall-slide response for non-pushable actor
 collisions as for BSP walls.
+`APawn::physWalking` and `APawn::stepUp` are the same routine in both games
+(HP1 `0x103e6b60`, `0x103ec690`; HP2 `0x103f4130`, `0x103f94d0`), ported in
+`physics/walking.rs`. Points that decide how creatures behave:
+
+- A floor is walkable from a normal Z of 0.7. The pawn keeps 1.9 to 2.4 units
+  above it. A floor within `MaxStepHeight + 2` is followed down without falling.
+  Falling off steep trims instead sent HP2's gnomes `Landed`, whose script then
+  plays the get-up animation, as if they had been knocked out.
+- A pawn other than a running player, and without `bCanFly`, looks ahead for a
+  ledge. It turns along the edge, backs away with `bAvoidLedges`, or leaves the
+  edge only with `bCanJump` after `MayFall`. A pawn that may not leave goes back
+  to where the tick began, and its latent move ends.
+  `Pawn`'s movement setup sets `bCanJump`, so an HP2 imp chasing Harry does run
+  over an edge that lies squarely between them; that is retail behavior.
+- After touching a surface that is too steep but not vertical
+  (`bHitSlopedWall`), it follows the foot of that slope instead of climbing it.
+- The measured velocity is laid along the floor without changing its speed.
+
+The automatic jump of a player at an edge is not modeled.
+
+`AActor::processHitWall` (HP1 `0x103ecf20`, HP2 `0x103f9d30`) filters `HitWall`
+for walking, flying, swimming, and falling without a bounce. A pawn is never a
+wall. A pawn hears of a wall only while its `Acceleration` is not zero, and only
+when the direction to `Destination` meets the wall more squarely than
+`MinHitWall`. A walking pawn gets the normal without its Z. If nothing handles
+the event, `bFromWall` is set, and in HP1 `MoveTimer` becomes -1.
 Falling actors that hit a second wall use the original engine's
 `AActor::TwoWallAdjust` response, projecting the remaining movement along both
 surfaces instead of stopping in a corner.
@@ -1522,13 +1548,15 @@ broom pitch too.
 The shipped `DefUser.ini` gives vertical `aMouseY` speed `6.0` and
 `aBroomPitch` speed `-6.0`; OpenHP1 preserves those opposite signs.
 `PHYS_Flying` retains all three measured velocity components after movement;
-only walking flattens velocity to the ground plane. This lets BroomHarry's
+only walking lays velocity along the floor. This lets BroomHarry's
 authored `Acceleration = 200000 * vector(Rotation)` sustain its full vertical
 speed at the configured 60-degree pitch limits.
 Pawn physics runs once with the actor tick's full delta, matching retail
-`APawn::performPhysics`; it is not split into host-only fixed substeps. Flying
-collision performs the original first-plane slide and second-plane
-`TwoWallAdjust` before its final corner move. After movement, pawn rotation
+`APawn::performPhysics`; it is not split into host-only fixed substeps. A flying
+pawn that meets a wall (normal Z below 0.2) without diving or climbing steeply
+steps over it with `stepUp`. Any other collision performs the original
+first-plane slide and second-plane `TwoWallAdjust` before its final corner
+move. After movement, pawn rotation
 derives roll from actual local lateral acceleration, caps it at the authored
 `RotationRate.Roll`, blends toward the bank at 5/s, and relaxes at 8/s.
 Keyboard axes use UE1's press delta of 20; mouse axes use its raw-motion delta

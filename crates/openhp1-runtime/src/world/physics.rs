@@ -8,6 +8,7 @@ mod dynamics;
 mod events;
 mod kinematics;
 mod latent;
+mod walking;
 
 use kinematics::*;
 
@@ -27,28 +28,15 @@ const PHYS_TRAILER: u8 = 11;
 const DT_SPRITE: u8 = 1;
 const TRAILER_NUDGE: f32 = 0.01;
 const STEP_DOWN_FACTOR: f32 = 1.3;
-const WALKABLE_FLOOR_Z: f32 = 7071.0 / 10_000.0;
+/// Both games' `physWalking` and `physFalling` compare floors with 0.7
+/// (HP2 `0x1047ee4c`).
+const WALKABLE_FLOOR_Z: f32 = 0.7;
 const MIN_FLOOR_DIST: f32 = 1.9;
 const AVG_FLOOR_DIST: f32 = 2.1;
 const MAX_FLOOR_DIST: f32 = 2.4;
 
 fn direction_pitch(direction: Vec3) -> i32 {
     (direction.z.atan2(direction.x.hypot(direction.y)) * (65_536.0 / std::f32::consts::TAU)) as i32
-}
-
-fn should_slide_walking_collision(pushable: bool, normal: Vec3) -> bool {
-    !pushable && normal.z.abs() < 0.2
-}
-
-fn walking_floor_delta(step_down: Vec3, floor_fraction: f32, same_base: bool) -> Vec3 {
-    let floor_distance = step_down.length() * floor_fraction;
-    if !same_base || floor_distance > MAX_FLOOR_DIST {
-        step_down
-    } else if floor_distance < MIN_FLOOR_DIST {
-        -step_down.normalize_or_zero() * (AVG_FLOOR_DIST - floor_distance)
-    } else {
-        Vec3::ZERO
-    }
 }
 
 pub(super) fn two_wall_adjust(
@@ -400,253 +388,6 @@ impl ScriptRuntime {
         self.set_actor_value(class, instance, "SavedPrePivotZ", Value::Float(saved))
     }
 
-    fn tick_walking(
-        &mut self,
-        actor: usize,
-        class: &ResolvedObject,
-        instance: &mut InstanceState,
-        elapsed: f32,
-        actions: &mut Vec<ActorAction>,
-    ) -> std::result::Result<(), String> {
-        if !self
-            .class_has_name(class, "Pawn")
-            .map_err(|error| error.to_string())?
-        {
-            return Ok(());
-        }
-        let old_location = self.actor_vector(class, instance, "Location")?;
-        // `APawn::physWalking` (HP2 `0x103f4158`; HP1 has the same test).
-        if self.outside_world(Vec3::from_array(old_location)) {
-            self.call_actor_event(
-                actor,
-                class,
-                instance,
-                "FellOutOfWorld",
-                Vec::new(),
-                actions,
-            )?;
-            return Ok(());
-        }
-        let Some(zone) = self.zone_physics(Vec3::from_array(old_location), actor, instance)? else {
-            return Ok(());
-        };
-        self.set_actor_value(class, instance, "OldLocation", Value::Vector(old_location))?;
-        self.set_actor_value(class, instance, "bJustTeleported", Value::Bool(false))?;
-
-        let player = self
-            .class_has_name(class, "PlayerPawn")
-            .map_err(|error| error.to_string())?;
-        let player_walking = player
-            && self
-                .optional_actor_bool(class, instance, "bIsWalking")?
-                .unwrap_or(false);
-        let mut velocity = Vec3::from_array(self.actor_vector(class, instance, "Velocity")?);
-        velocity.z = 0.0;
-        let mut acceleration =
-            Vec3::from_array(self.actor_vector(class, instance, "Acceleration")?);
-        if acceleration.length_squared() > 0.0001 {
-            let mut acceleration_rate = self.actor_float(class, instance, "AccelRate")?;
-            if player_walking {
-                acceleration_rate *= 0.3;
-            }
-            let acceleration_speed = acceleration.length();
-            let acceleration_direction = acceleration / acceleration_speed;
-            if acceleration_speed > acceleration_rate {
-                acceleration = acceleration_direction * acceleration_rate;
-                self.set_actor_value(
-                    class,
-                    instance,
-                    "Acceleration",
-                    Value::Vector(acceleration.to_array()),
-                )?;
-            }
-            let speed = velocity.length();
-            velocity -=
-                (velocity - acceleration_direction * speed) * (zone.ground_friction * elapsed);
-        } else {
-            velocity = brake_ground_velocity(velocity, zone.ground_friction, elapsed);
-        }
-        velocity += acceleration * elapsed;
-
-        let mut maximum_speed = self.actor_float(class, instance, "GroundSpeed")?;
-        if !player {
-            maximum_speed *= self.actor_float(class, instance, "DesiredSpeed")?;
-        } else if player_walking {
-            maximum_speed *= 0.3;
-        }
-        let speed = velocity.length();
-        if speed > maximum_speed && speed > 0.0 {
-            velocity *= maximum_speed / speed;
-        }
-        velocity.z = 0.0;
-        self.set_actor_value(
-            class,
-            instance,
-            "Velocity",
-            Value::Vector(velocity.to_array()),
-        )?;
-
-        let gravity_direction = if zone.gravity.z > 0.0 { 1.0 } else { -1.0 };
-        let step_height = self.actor_float(class, instance, "MaxStepHeight")?;
-        let step_up = Vec3::new(0.0, 0.0, -gravity_direction * step_height);
-        let step_down = Vec3::new(0.0, 0.0, gravity_direction * (step_height + 2.0));
-        let movement_velocity = velocity + zone.velocity * (elapsed * 25.0);
-        if has_horizontal_movement(movement_velocity) {
-            let mut time_left = elapsed;
-            for _ in 0..5 {
-                if time_left <= 0.0 {
-                    break;
-                }
-                let mut move_delta = movement_velocity * time_left;
-                self.try_move_actor(actor, class, step_up.to_array(), instance, actions)?;
-                let mut hit =
-                    self.try_move_actor(actor, class, move_delta.to_array(), instance, actions)?;
-                let mut hit_location =
-                    Vec3::from_array(self.actor_vector(class, instance, "Location")?);
-                time_left -= time_left * hit.fraction;
-                move_delta = movement_velocity * time_left;
-                self.try_move_actor(actor, class, (-step_up).to_array(), instance, actions)?;
-
-                if hit.fraction < f32::EPSILON {
-                    hit = self.try_move_actor(
-                        actor,
-                        class,
-                        move_delta.to_array(),
-                        instance,
-                        actions,
-                    )?;
-                    hit_location =
-                        Vec3::from_array(self.actor_vector(class, instance, "Location")?);
-                    time_left -= time_left * hit.fraction;
-                }
-                if hit.fraction < 1.0 {
-                    if player
-                        && self.try_mount(actor, class, instance, hit, hit_location, actions)?
-                    {
-                        return Ok(());
-                    }
-                    let pushable = if let (true, Some(other)) = (player, hit.actor)
-                        && self
-                            .actor_has_class(other, "Decoration")
-                            .map_err(|error| error.to_string())?
-                        && self.other_actor_bool(other, "bPushable")?
-                        && hit.normal.dot(move_delta) < -0.9
-                    {
-                        Some(other)
-                    } else {
-                        None
-                    };
-                    if should_slide_walking_collision(pushable.is_some(), hit.normal) {
-                        self.call_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
-                        let aligned = (move_delta - hit.normal * move_delta.dot(hit.normal))
-                            * (1.0 - hit.fraction);
-                        if move_delta.dot(aligned) >= 0.0 {
-                            hit = self.try_move_actor(
-                                actor,
-                                class,
-                                aligned.to_array(),
-                                instance,
-                                actions,
-                            )?;
-                            time_left -= time_left * hit.fraction;
-                            if hit.fraction < 1.0 {
-                                self.call_hit_wall(
-                                    actor, class, instance, hit.normal, hit.actor, actions,
-                                )?;
-                            }
-                        } else {
-                            time_left = 0.0;
-                        }
-                    } else if let Some(other) = pushable {
-                        let mass = self.actor_float(class, instance, "Mass")?;
-                        let other_mass = self.other_actor_float(other, "Mass")?;
-                        self.set_actor_value(
-                            class,
-                            instance,
-                            "bJustTeleported",
-                            Value::Bool(true),
-                        )?;
-                        velocity *= mass / (mass + other_mass);
-                        self.set_actor_value(
-                            class,
-                            instance,
-                            "Velocity",
-                            Value::Vector(velocity.to_array()),
-                        )?;
-                        self.call_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
-                        time_left = 0.0;
-                    }
-                }
-
-                if self.actor_byte(class, instance, "Physics")? != PHYS_WALKING {
-                    return Ok(());
-                }
-                if !self.walk_to_floor(actor, class, instance, step_down, actions)? {
-                    return Ok(());
-                }
-            }
-        } else {
-            self.walk_to_floor(actor, class, instance, step_down, actions)?;
-        }
-
-        if !self.actor_bool(class, instance, "bJustTeleported")? {
-            let location = Vec3::from_array(self.actor_vector(class, instance, "Location")?);
-            velocity = (location - Vec3::from_array(old_location)) / elapsed;
-        }
-        velocity.z = 0.0;
-        self.set_actor_value(
-            class,
-            instance,
-            "Velocity",
-            Value::Vector(velocity.to_array()),
-        )?;
-        Ok(())
-    }
-
-    fn walk_to_floor(
-        &mut self,
-        actor: usize,
-        class: &ResolvedObject,
-        instance: &mut InstanceState,
-        step_down: Vec3,
-        actions: &mut Vec<ActorAction>,
-    ) -> std::result::Result<bool, String> {
-        let floor = self.single_line_check_actor(actor, class, step_down.to_array(), instance)?;
-        if floor.fraction == 1.0 || floor.normal.z < WALKABLE_FLOOR_Z {
-            self.start_falling(actor, class, instance, actions)?;
-            return Ok(false);
-        }
-        let base = match floor.actor {
-            Some(actor) => self.actor_objects.get(&actor).cloned(),
-            None if floor.node.is_some() => self.actor_object(class, instance, "Level")?,
-            None => None,
-        };
-        let same_base = self.actor_object(class, instance, "Base")? == base;
-        let delta = walking_floor_delta(step_down, floor.fraction, same_base);
-        if delta != Vec3::ZERO {
-            let floor = self.try_move_actor(actor, class, delta.to_array(), instance, actions)?;
-            if delta == step_down && floor.fraction != 1.0 {
-                let base = match floor.actor {
-                    Some(actor) => self.actor_objects.get(&actor).cloned(),
-                    None if floor.node.is_some() => self.actor_object(class, instance, "Level")?,
-                    None => None,
-                };
-                self.set_actor_base(actor, class, instance, base, actions, true)?;
-            }
-        }
-        Ok(true)
-    }
-
-    fn start_falling(
-        &mut self,
-        actor: usize,
-        class: &ResolvedObject,
-        instance: &mut InstanceState,
-        actions: &mut Vec<ActorAction>,
-    ) -> std::result::Result<(), String> {
-        self.set_actor_physics(actor, class, instance, PHYS_FALLING, None, actions)
-    }
-
     /// `AActor::setPhysics(NewPhysics, NewFloor)` (HP1 `Engine.dll`
     /// `0x103e5140`, HP2 `0x103f25c0`; identical apart from field offsets).
     /// Setting the current mode does nothing. Otherwise, after writing
@@ -701,24 +442,6 @@ impl ScriptRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn player_can_slide_along_non_pushable_actor_collision() {
-        assert!(should_slide_walking_collision(false, Vec3::X));
-        assert!(!should_slide_walking_collision(true, Vec3::X));
-        assert!(!should_slide_walking_collision(false, Vec3::Z));
-    }
-
-    #[test]
-    fn walking_floor_clearance_matches_original_engine_band() {
-        let step_down = Vec3::NEG_Z * 27.0;
-
-        assert_eq!(walking_floor_delta(step_down, 0.0, true), Vec3::Z * 2.1);
-        assert_eq!(walking_floor_delta(step_down, 2.0 / 27.0, true), Vec3::ZERO);
-        assert_eq!(walking_floor_delta(step_down, 2.4 / 27.0, true), Vec3::ZERO);
-        assert_eq!(walking_floor_delta(step_down, 2.5 / 27.0, true), step_down);
-        assert_eq!(walking_floor_delta(step_down, 0.0, false), step_down);
-    }
 
     #[test]
     fn two_wall_adjustment_matches_original_corner_branches() {

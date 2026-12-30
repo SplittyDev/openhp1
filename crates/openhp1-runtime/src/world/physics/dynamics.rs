@@ -613,7 +613,7 @@ impl ScriptRuntime {
                 self.try_mount(actor, class, instance, hit, hit_location, actions)?;
             }
             if calls_hit_wall {
-                self.call_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
+                self.process_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
             }
             if hit.normal.z < WALKABLE_FLOOR_Z {
                 let mut aligned =
@@ -633,7 +633,7 @@ impl ScriptRuntime {
                             )?;
                             return Ok(());
                         }
-                        self.call_hit_wall(
+                        self.process_hit_wall(
                             actor,
                             class,
                             instance,
@@ -781,7 +781,7 @@ impl ScriptRuntime {
         {
             return Ok(());
         }
-        let old_location = self.actor_vector(class, instance, "Location")?;
+        let mut old_location = self.actor_vector(class, instance, "Location")?;
         // `APawn::physFlying` (HP2 `0x103fdc10`): a world-colliding pawn outside
         // the world is destroyed, unless it is a player, which stays put.
         if !swimming
@@ -875,7 +875,30 @@ impl ScriptRuntime {
                 } else {
                     false
                 };
-                if pushable {
+                // `physFlying`: a wall the pawn does not rise or dive into is
+                // stepped over like a stair (HP1 and HP2).
+                let gravity_direction = Vec3::Z * if zone.gravity.z > 0.0 { 1.0 } else { -1.0 };
+                let descent = velocity.normalize_or_zero().dot(gravity_direction);
+                if !swimming && hit.normal.z.abs() < 0.2 && descent > -0.2 && descent < 0.5 {
+                    let height = self.actor_vector(class, instance, "Location")?[2];
+                    self.step_up(
+                        actor,
+                        class,
+                        instance,
+                        gravity_direction,
+                        move_delta.normalize_or_zero(),
+                        move_delta * (1.0 - hit.fraction),
+                        hit,
+                        actions,
+                    )?;
+                    old_location[2] += self.actor_vector(class, instance, "Location")?[2] - height;
+                    self.set_actor_value(
+                        class,
+                        instance,
+                        "OldLocation",
+                        Value::Vector(old_location),
+                    )?;
+                } else if pushable {
                     let other = hit.actor.unwrap();
                     let mass = self.actor_float(class, instance, "Mass")?;
                     let other_mass = self.other_actor_float(other, "Mass")?;
@@ -887,9 +910,9 @@ impl ScriptRuntime {
                         "Velocity",
                         Value::Vector(velocity.to_array()),
                     )?;
-                    self.call_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
+                    self.process_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
                 } else {
-                    self.call_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
+                    self.process_hit_wall(actor, class, instance, hit.normal, hit.actor, actions)?;
                     let aligned = (move_delta - hit.normal * move_delta.dot(hit.normal))
                         * (1.0 - hit.fraction);
                     if move_delta.dot(aligned) >= 0.0 {
@@ -901,7 +924,7 @@ impl ScriptRuntime {
                             actions,
                         )?;
                         if slide.fraction < 1.0 {
-                            self.call_hit_wall(
+                            self.process_hit_wall(
                                 actor,
                                 class,
                                 instance,

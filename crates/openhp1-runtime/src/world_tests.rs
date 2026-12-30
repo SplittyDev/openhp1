@@ -5365,6 +5365,128 @@ fn pawn_on_a_block(
     (runtime, class, instance, fields, root)
 }
 
+fn vector_of(instance: &InstanceState, field: &ObjectId) -> Vec3 {
+    match instance.get(field) {
+        Some(StoredValue::Value(Value::Vector(value))) => Vec3::from_array(*value),
+        other => panic!("not a vector: {other:?}"),
+    }
+}
+
+#[test]
+fn walking_pawn_keeps_its_height_above_the_floor() {
+    let push = StoredValue::Value(Value::Vector([100.0, 0.0, 0.0]));
+    let (mut runtime, class, mut instance, fields, root) = pawn_on_a_block(
+        "walking-floor",
+        openhp1_package::GameProfile::HP2,
+        &[
+            (
+                "Velocity",
+                StoredValue::Value(Value::Vector([50.0, 0.0, 0.0])),
+            ),
+            ("Acceleration", push),
+        ],
+    );
+    for _ in 0..3 {
+        runtime
+            .tick_walking(1, &class, &mut instance, 0.02, &mut Vec::new())
+            .unwrap();
+    }
+    let location = vector_of(&instance, &fields["Location"]);
+    assert!(location.x > 2.0, "{location}");
+    // Its feet stay 1.9 to 2.4 units above the floor's collision, which lies
+    // slightly above the plane itself.
+    assert!((14.3..=14.9).contains(&location.z), "{location}");
+    assert_eq!(
+        instance[&fields["Physics"]],
+        StoredValue::Value(Value::Byte(physics::PHYS_WALKING))
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pawn_that_cannot_jump_never_walks_off_a_ledge() {
+    for (can_jump, stays) in [(false, true), (true, false)] {
+        let (mut runtime, class, mut instance, fields, root) = pawn_on_a_block(
+            "walking-ledge",
+            openhp1_package::GameProfile::HP2,
+            &[
+                (
+                    "Velocity",
+                    StoredValue::Value(Value::Vector([100.0, 0.0, 0.0])),
+                ),
+                ("bCanJump", StoredValue::Value(Value::Bool(can_jump))),
+            ],
+        );
+        for _ in 0..30 {
+            instance.insert(
+                fields["Acceleration"].clone(),
+                StoredValue::Value(Value::Vector([1000.0, 0.0, 0.0])),
+            );
+            runtime
+                .tick_walking(1, &class, &mut instance, 0.02, &mut Vec::new())
+                .unwrap();
+            if instance[&fields["Physics"]]
+                != StoredValue::Value(Value::Byte(physics::PHYS_WALKING))
+            {
+                break;
+            }
+        }
+        let location = vector_of(&instance, &fields["Location"]);
+        assert_eq!(
+            instance[&fields["Physics"]] == StoredValue::Value(Value::Byte(physics::PHYS_WALKING)),
+            stays,
+            "bCanJump={can_jump} at {location}"
+        );
+        if stays {
+            assert!((14.3..=14.9).contains(&location.z), "{location}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn unhandled_wall_hits_end_a_latent_move_only_in_hp1() {
+    use openhp1_package::GameProfile;
+    let vector = |value| StoredValue::Value(Value::Vector(value));
+    let forward = [100.0, 0.0, 0.0];
+    let head_on = Vec3::NEG_X;
+    let glancing = Vec3::new(-0.1, -0.99, 0.0);
+    // (profile, Acceleration, wall normal, expected bFromWall, MoveTimer)
+    for (profile, acceleration, normal, from_wall, timer) in [
+        (GameProfile::HP1, forward, head_on, true, -1.0),
+        (GameProfile::HP2, forward, head_on, true, 1.0),
+        (GameProfile::HP2, forward, glancing, false, 1.0),
+        (GameProfile::HP2, [0.0; 3], head_on, false, 1.0),
+    ] {
+        let (mut runtime, class, mut instance, fields, root) = pawn_on_a_block(
+            "wall-hit",
+            profile,
+            &[
+                ("Acceleration", vector(acceleration)),
+                ("Destination", vector([100.0, 0.0, 14.6])),
+            ],
+        );
+        let class_id = object_id(&class.package, class.export_index);
+        runtime
+            .function_lookups
+            .insert(FunctionLookup::new(class_id, None, "HitWall", 0), None);
+        runtime
+            .process_hit_wall(1, &class, &mut instance, normal, None, &mut Vec::new())
+            .unwrap();
+        assert_eq!(
+            instance[&fields["bFromWall"]],
+            StoredValue::Value(Value::Bool(from_wall)),
+            "{profile:?} {acceleration:?} {normal}"
+        );
+        assert_eq!(
+            instance[&fields["MoveTimer"]],
+            StoredValue::Value(Value::Float(timer)),
+            "{profile:?} {acceleration:?} {normal}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
 #[test]
 fn bone_frame_follows_the_owner_since_the_last_pose() {
     let (mut runtime, _, mut instance, fields, root) =
