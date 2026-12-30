@@ -189,7 +189,9 @@ impl ActorProperties {
                 }
                 ("MultiSkins", PropertyKind::Object, _) => {
                     let index = property.array_index.unwrap_or_default();
-                    properties.multi_skins.resize(index + 1, None);
+                    if properties.multi_skins.len() <= index {
+                        properties.multi_skins.resize(index + 1, None);
+                    }
                     properties.multi_skins[index] = Some(value.read_object_reference()?);
                 }
                 ("Style", PropertyKind::Byte, _) => {
@@ -348,6 +350,21 @@ mod tests {
                 .properties
                 .default_texture,
             Some(ObjectReference::Export(0))
+        );
+    }
+
+    #[test]
+    fn decodes_multi_skins_in_any_order() {
+        let names = ["MultiSkins", "None", "Core", "Class", "Actor", "Pawn"];
+        // Slot 1 comes before slot 0.
+        let package = synthetic_actor_package(&names, vec![0, 0x85, 1, 1, 0, 0x05, 1, 1]);
+
+        assert_eq!(
+            super::Actor::decode(&package, 0)
+                .unwrap()
+                .properties
+                .multi_skins,
+            [Some(ObjectReference::Export(0)); 2]
         );
     }
 

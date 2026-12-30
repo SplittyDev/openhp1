@@ -3887,7 +3887,10 @@ impl ActorState {
             let Some(reference) = reference else {
                 continue;
             };
-            self.multi_skins.resize(index + 1, None);
+            // A class may set one slot and inherit the ones after it.
+            if self.multi_skins.len() <= index {
+                self.multi_skins.resize(index + 1, None);
+            }
             self.multi_skins[index] = packages.resolve(source, *reference)?.map(Into::into);
         }
         if let Some(style) = properties.style {
@@ -8645,6 +8648,44 @@ mod tests {
                 indices: 6..9,
                 translucent_pass: true,
             }]
+        );
+    }
+
+    #[test]
+    fn a_class_setting_the_first_skin_keeps_the_inherited_ones() {
+        let root = std::env::temp_dir().join(format!(
+            "openhp1-scene-inherited-skins-{}",
+            std::process::id()
+        ));
+        let system = root.join("System");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("Default.ini"), "[Core.System]\nPaths=*.u\n").unwrap();
+        let mut packages =
+            PackageStore::scan_game_root(&root, &openhp1_package::GameProfile::HP1.settings())
+                .unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        let package = Arc::new(synthetic_mesh_package("All"));
+        let skins = |export_indices: &[usize]| super::ActorProperties {
+            multi_skins: export_indices
+                .iter()
+                .map(|&index| Some(ObjectReference::Export(index)))
+                .collect(),
+            ..Default::default()
+        };
+
+        let mut state = super::ActorState::default();
+        state
+            .apply(&mut packages, &package, &skins(&[1, 2]))
+            .unwrap();
+        state.apply(&mut packages, &package, &skins(&[3])).unwrap();
+
+        assert_eq!(
+            state
+                .multi_skins
+                .iter()
+                .map(|skin| skin.as_ref().map(|skin| skin.export_index))
+                .collect::<Vec<_>>(),
+            [Some(3), Some(2)]
         );
     }
 

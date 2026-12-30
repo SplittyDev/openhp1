@@ -519,7 +519,9 @@ scene work or capability reporting, including inherited and typed zero
 defaults. Effective `DrawType`, `Mesh`, `Style`, `Skin`, `MultiSkins`,
 `Texture`, and `SkelAnim` changes reuse the ordinary actor assembly path. A
 mesh material slot draws its `MultiSkins` entry ahead of `Skin` and the mesh's
-own texture, as for map-placed actors. HP2's spell lessons depend on this:
+own texture, as for map-placed actors. Array defaults inherit slot by slot:
+HP2's `GFemGry2` sets only `MultiSkins[0]` and keeps its parent's robe in slot 1.
+HP2's spell lessons depend on this:
 `SpellLessonInterpolationPoint.SetArrowTexture` assigns `MultiSkins[0]` the
 idle, hit, or miss arrow it loaded from `SpellShapes` in `PostBeginPlay`, so
 without it the lesson shows only the arrow mesh's default skin. `Texture` is what a
